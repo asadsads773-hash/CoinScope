@@ -1,0 +1,40 @@
+{
+  "repository": "https://github.com/vnpy/vnpy",
+  "commit": "c6e231caf32b7fc97e6459817fff66458cf7e7c4",
+  "ref": "master",
+  "retrievedOn": "2026-10-10",
+  "license": "MIT",
+  "purpose": "Pinned upstream reference for CoinScope trading workspace adaptation; Python/Qt files are not installed or executed.",
+  "files": [
+    {
+      "path": "LICENSE",
+      "url": "https://raw.githubusercontent.com/vnpy/vnpy/c6e231caf32b7fc97e6459817fff66458cf7e7c4/LICENSE",
+      "sha256": "81294e5bcba945564df8586f1d789b016001b7b43eb4de97736679dd882cf191",
+      "bytes": 1087
+    },
+    {
+      "path": "vnpy/trader/constant.py",
+      "url": "https://raw.githubusercontent.com/vnpy/vnpy/c6e231caf32b7fc97e6459817fff66458cf7e7c4/vnpy/trader/constant.py",
+      "sha256": "1361eb485eda9fd97bee3e68324d9b08a96fe927c37a99f8b74de981141e7a0f",
+      "bytes": 4425
+    },
+    {
+      "path": "vnpy/trader/object.py",
+      "url": "https://raw.githubusercontent.com/vnpy/vnpy/c6e231caf32b7fc97e6459817fff66458cf7e7c4/vnpy/trader/object.py",
+      "sha256": "8647fff38edbf4ab3e42e4310d7af9fb76c7cc87078c17eb076199c560e4fb7f",
+      "bytes": 10525
+    },
+    {
+      "path": "vnpy/trader/ui/widget.py",
+      "url": "https://raw.githubusercontent.com/vnpy/vnpy/c6e231caf32b7fc97e6459817fff66458cf7e7c4/vnpy/trader/ui/widget.py",
+      "sha256": "aaefdafaf5fc99c344ea516aa184c36d451ab80c12658bfc42683d7b172f8e49",
+      "bytes": 63875
+    },
+    {
+      "path": "vnpy/trader/ui/mainwindow.py",
+      "url": "https://raw.githubusercontent.com/vnpy/vnpy/c6e231caf32b7fc97e6459817fff66458cf7e7c4/vnpy/trader/ui/mainwindow.py",
+      "sha256": "cbab4704580d040d42d6606d18886081e962656008418c4c39f50d20a6da8d38",
+      "bytes": 12213
+    }
+  ]
+}

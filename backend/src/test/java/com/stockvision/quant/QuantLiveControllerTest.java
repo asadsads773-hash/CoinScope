@@ -1,0 +1,46 @@
+package com.stockvision.quant;
+
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
+import com.stockvision.common.ApiExceptionHandler;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.http.HttpStatus;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.web.server.ResponseStatusException;
+
+class QuantLiveControllerTest {
+    private QuantLiveService service;
+    private MockMvc mvc;
+    @BeforeEach void setUp() { service = mock(QuantLiveService.class); mvc = MockMvcBuilders.standaloneSetup(new QuantLiveController(service)).setControllerAdvice(new ApiExceptionHandler()).build(); }
+    @Test void allLiveEndpointsRequireTheOwnerHeader() throws Exception {
+        mvc.perform(get("/api/quant/live/state")).andExpect(status().isBadRequest()).andExpect(jsonPath("$.detail").value("缺少 X-Paper-Account 模拟账户 UUID。"));
+        mvc.perform(post("/api/quant/live/sessions").contentType("application/json").content("{}" )).andExpect(status().isBadRequest());
+        mvc.perform(post("/api/quant/live/sessions/00000000-0000-0000-0000-000000000000/stop")).andExpect(status().isBadRequest());
+        verifyNoInteractions(service);
+    }
+    @Test void publicInstrumentMetadataNeedsNoOwnerHeaderOrExecutionRequest() throws Exception {
+        when(service.instrument("QQQ-USDT-SWAP")).thenReturn(new com.fasterxml.jackson.databind.ObjectMapper()
+                .createObjectNode().put("instId", "QQQ-USDT-SWAP").put("tickSz", "0.01"));
+        mvc.perform(get("/api/quant/live/instruments/QQQ-USDT-SWAP")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.instId").value("QQQ-USDT-SWAP"));
+        verify(service).instrument("QQQ-USDT-SWAP"); verify(service, never()).start(anyString(), any());
+    }
+    @Test void malformedRequestNeverStartsAnExchangeStrategy() throws Exception {
+        mvc.perform(post("/api/quant/live/sessions").header("X-Paper-Account", "00000000-0000-0000-0000-000000000000").contentType("application/json").content("{ broken"))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.detail").value("实时策略请求 JSON 格式无效。")); verifyNoInteractions(service);
+    }
+    @Test void unavailableCredentialsPropagateAReadable503() throws Exception {
+        when(service.start(anyString(), any())).thenThrow(new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "请先配置 OKX 模拟盘 API 凭据。"));
+        mvc.perform(post("/api/quant/live/sessions").header("X-Paper-Account", "00000000-0000-0000-0000-000000000000").contentType("application/json").content("{}"))
+                .andExpect(status().isServiceUnavailable()).andExpect(jsonPath("$.detail").value("请先配置 OKX 模拟盘 API 凭据。"));
+    }
+    @Test void anotherOwnerCannotStopTheStrategy() throws Exception {
+        when(service.stop(anyString(), anyString())).thenThrow(new ResponseStatusException(HttpStatus.NOT_FOUND, "当前用户没有此策略实例。"));
+        mvc.perform(post("/api/quant/live/sessions/00000000-0000-0000-0000-000000000000/stop").header("X-Paper-Account", "ffffffff-ffff-ffff-ffff-ffffffffffff"))
+                .andExpect(status().isNotFound()).andExpect(jsonPath("$.detail").value("当前用户没有此策略实例。"));
+    }
+}

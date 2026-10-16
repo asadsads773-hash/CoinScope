@@ -1,0 +1,46 @@
+{
+  "files": [
+    {
+      "url": "https://raw.githubusercontent.com/vnpy/vnpy_ctastrategy/7a8768de9784dda35a7b261a7ade1dbfbff50919/LICENSE",
+      "bytes": 1087,
+      "sha256": "81294e5bcba945564df8586f1d789b016001b7b43eb4de97736679dd882cf191",
+      "path": "LICENSE"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/vnpy/vnpy_ctastrategy/7a8768de9784dda35a7b261a7ade1dbfbff50919/vnpy_ctastrategy/template.py",
+      "bytes": 13789,
+      "sha256": "6fd1d64133ccde02a527adc4a0865c5cf96defa035ae254e18f2c6242e81737e",
+      "path": "vnpy_ctastrategy/template.py"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/vnpy/vnpy_ctastrategy/7a8768de9784dda35a7b261a7ade1dbfbff50919/vnpy_ctastrategy/backtesting.py",
+      "bytes": 42693,
+      "sha256": "e8743c2310777f91eba121557ebac1036cd5843afbbd7cdeb54dc6ed8dff155e",
+      "path": "vnpy_ctastrategy/backtesting.py"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/vnpy/vnpy_ctastrategy/7a8768de9784dda35a7b261a7ade1dbfbff50919/vnpy_ctastrategy/strategies/double_ma_strategy.py",
+      "bytes": 2983,
+      "sha256": "3d62b0f0cf535a67672619dfe2b76f41ea8c02f5ebaaa069b05be30d43d7ddfa",
+      "path": "vnpy_ctastrategy/strategies/double_ma_strategy.py"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/vnpy/vnpy_ctastrategy/7a8768de9784dda35a7b261a7ade1dbfbff50919/vnpy_ctastrategy/strategies/boll_channel_strategy.py",
+      "bytes": 3785,
+      "sha256": "4a8f717506c68ea46138ccca13491aa8e5b6336a71ce2d0dd3e0d3faa3b46332",
+      "path": "vnpy_ctastrategy/strategies/boll_channel_strategy.py"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/vnpy/vnpy_ctastrategy/7a8768de9784dda35a7b261a7ade1dbfbff50919/pyproject.toml",
+      "bytes": 2518,
+      "sha256": "604a87ef110c50e80b89e8a8fc902897f6348367a20d514bc9622e1fce706e91",
+      "path": "pyproject.toml"
+    }
+  ],
+  "commit": "7a8768de9784dda35a7b261a7ade1dbfbff50919",
+  "license": "MIT",
+  "ref": "main",
+  "retrievedOn": "2026-10-10",
+  "purpose": "Pinned original CTA strategy and BacktestingEngine sources used by the headless quantitative service.",
+  "repository": "https://github.com/vnpy/vnpy_ctastrategy"
+}

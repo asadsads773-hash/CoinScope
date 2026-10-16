@@ -1,0 +1,58 @@
+package com.stockvision.quant;
+
+import static org.junit.jupiter.api.Assertions.*;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import java.math.BigDecimal;
+import java.util.List;
+import org.junit.jupiter.api.Test;
+import org.springframework.web.server.ResponseStatusException;
+
+class QuantLiveRequestTest {
+    private final ObjectMapper mapper = new ObjectMapper();
+    @Test void allNineBuiltInTemplatesValidateWithTheirRequiredRealWarmup() {
+        for (String template : List.of("double-ma", "boll-channel", "atr-rsi", "dual-thrust", "king-keltner", "multi-signal", "multi-timeframe", "test-strategy", "turtle-signal")) {
+            QuantLiveRequest parsed = QuantLiveRequest.parse(input().put("templateId", template).put("bar", "1m"), mapper);
+            assertEquals("BTC-USDT-SWAP", parsed.history().instId());
+            assertTrue(parsed.history().bars() >= 300 && parsed.history().bars() <= 3000);
+            assertEquals(QuantBacktestRequest.minimumBars(template, "1m"), parsed.history().bars());
+        }
+    }
+    @Test void rejectsSpotMalformedOrRemovedSwapsAndCallerSelectedFundsOrOrderSources() {
+        for (String instrument : List.of("BTC-USDT", "SOL-USDT-SWAP", "XRP-USDT-SWAP", "BTC-USD-SWAP", "QQQ-USDT-SWAP?x=1")) {
+            assertThrows(ResponseStatusException.class, () -> QuantLiveRequest.parse(input().put("instId", instrument), mapper));
+        }
+        for (String key : List.of("capital", "rate", "slippage", "candles", "gateway", "apiKey", "bars")) {
+            assertThrows(ResponseStatusException.class, () -> QuantLiveRequest.parse(input().put(key, 1), mapper));
+        }
+    }
+    @Test void arbitraryWatchlistSwapsPassIdentifierValidationAndRetainRealContractId() {
+        for (String instrument : List.of("XAU-USDT-SWAP", "QQQ-USDT-SWAP", "DOGE-USDT-SWAP", "1INCH-USDT-SWAP")) {
+            QuantLiveRequest parsed = QuantLiveRequest.parse(input().put("instId", instrument), mapper);
+            assertEquals(instrument, parsed.history().instId());
+            assertEquals(300, parsed.history().bars());
+        }
+    }
+    @Test void unitVolumeAndTickMustBeRealPositiveFiniteNumbersWithExchangeSafePrecision() {
+        for (String field : List.of("unitVolume", "priceTick")) {
+            for (String value : List.of("0", "-1", "0.000000001", "10001")) {
+                assertThrows(ResponseStatusException.class, () -> QuantLiveRequest.parse(input().put(field, new BigDecimal(value)), mapper));
+            }
+            assertThrows(ResponseStatusException.class, () -> QuantLiveRequest.parse(input().put(field, "1"), mapper));
+            assertThrows(ResponseStatusException.class, () -> QuantLiveRequest.parse(input().putNull(field), mapper));
+        }
+    }
+    @Test void defaultsOneContractPerStrategyUnitAndRequiresActualTickMetadata() {
+        ObjectNode input = input(); input.remove("unitVolume");
+        assertEquals(0, BigDecimal.ONE.compareTo(QuantLiveRequest.parse(input, mapper).unitVolume()));
+        input.remove("priceTick"); assertThrows(ResponseStatusException.class, () -> QuantLiveRequest.parse(input, mapper));
+    }
+    @Test void wrongStrategyPeriodUnknownParametersAndFastSlowRelationRemainStrict() {
+        assertThrows(ResponseStatusException.class, () -> QuantLiveRequest.parse(input().put("templateId", "multi-timeframe"), mapper));
+        ObjectNode unknown = input(); unknown.putObject("parameters").put("code", 1);
+        assertThrows(ResponseStatusException.class, () -> QuantLiveRequest.parse(unknown, mapper));
+        ObjectNode fast = input(); fast.putObject("parameters").put("fast_window", 20);
+        assertThrows(ResponseStatusException.class, () -> QuantLiveRequest.parse(fast, mapper));
+    }
+    private ObjectNode input() { return mapper.createObjectNode().put("templateId", "double-ma").put("instId", "BTC-USDT-SWAP").put("bar", "15m").put("unitVolume", 1).put("priceTick", new BigDecimal("0.1")); }
+}

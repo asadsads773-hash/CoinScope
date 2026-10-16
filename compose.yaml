@@ -1,0 +1,150 @@
+x-logging: &bounded-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  mysql:
+    image: mysql:8.4
+    environment:
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-stockvision}
+      MYSQL_USER: ${MYSQL_USER:-stockvision}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-stockvision_dev}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-stockvision_root_dev}
+    ports:
+      - "127.0.0.1:${MYSQL_PORT:-3307}:3306"
+    logging: *bounded-logging
+    volumes:
+      - mysql-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p\"$${MYSQL_ROOT_PASSWORD}\" --silent"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  clickhouse:
+    image: clickhouse/clickhouse-server:25.8.33.6
+    logging: *bounded-logging
+    environment:
+      CLICKHOUSE_DB: ${CLICKHOUSE_DB:-coinscope}
+      CLICKHOUSE_USER: ${CLICKHOUSE_USER:-coinscope}
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:?Set CLICKHOUSE_PASSWORD in .env}
+      CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: 1
+    ports:
+      - "127.0.0.1:${CLICKHOUSE_PORT:-8123}:8123"
+    volumes:
+      - clickhouse-data:/var/lib/clickhouse
+      - clickhouse-logs:/var/log/clickhouse-server
+    ulimits:
+      nofile:
+        soft: 262144
+        hard: 262144
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8123/ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  quant:
+    build:
+      context: .
+      dockerfile: quant/Dockerfile
+    logging: *bounded-logging
+    ports:
+      - "127.0.0.1:8091:8091"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8091/health', timeout=3).read()"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+  ml-service:
+    profiles: [research]
+    image: coinscope-prediction:latest
+    build:
+      context: .
+      dockerfile: ml-service/Dockerfile
+    logging: *bounded-logging
+    environment:
+      PREDICTION_MODEL_DIR: /models
+      OMP_NUM_THREADS: "1"
+      OPENBLAS_NUM_THREADS: "1"
+      MKL_NUM_THREADS: "1"
+    volumes:
+      - prediction-models:/models
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3).read()"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+  backend:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    logging: *bounded-logging
+    dns:
+      - ${CONTAINER_DNS_SERVER:-1.1.1.1}
+      - ${CONTAINER_DNS_FALLBACK_SERVER:-8.8.8.8}
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/${MYSQL_DATABASE:-stockvision}?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC&rewriteBatchedStatements=true
+      SPRING_DATASOURCE_USERNAME: ${MYSQL_USER:-stockvision}
+      SPRING_DATASOURCE_PASSWORD: ${MYSQL_PASSWORD:-stockvision_dev}
+      OKX_API_BASE_URL: ${OKX_API_BASE_URL:-https://openapi.okx.com}
+      OKX_DEMO_API_KEY: ${OKX_DEMO_API_KEY:-}
+      OKX_DEMO_SECRET_KEY: ${OKX_DEMO_SECRET_KEY:-}
+      OKX_DEMO_PASSPHRASE: ${OKX_DEMO_PASSPHRASE:-}
+      MARKET_STORAGE_ENABLED: ${MARKET_STORAGE_ENABLED:-true}
+      CANDLE_HOT_DAYS: ${CANDLE_HOT_DAYS:-2}
+      CANDLE_ARCHIVE_BATCH_SIZE: ${CANDLE_ARCHIVE_BATCH_SIZE:-1000}
+      QUANT_SERVICE_URL: http://quant:8091
+      PUBLIC_MARKET_SOURCE_URL: http://quant:8091
+      PREDICTION_SERVICE_URL: http://ml-service:8000
+      CLICKHOUSE_URL: http://clickhouse:8123
+      CLICKHOUSE_DB: ${CLICKHOUSE_DB:-coinscope}
+      CLICKHOUSE_USER: ${CLICKHOUSE_USER:-coinscope}
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:?Set CLICKHOUSE_PASSWORD in .env}
+    ports:
+      - "8080:8080"
+    depends_on:
+      mysql:
+        condition: service_healthy
+      clickhouse:
+        condition: service_healthy
+      quant:
+        condition: service_healthy
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    logging: *bounded-logging
+    environment:
+      VITE_API_PROXY_TARGET: http://backend:8080
+      VITE_RESEARCH_API_PROXY_TARGET: ${RESEARCH_API_PROXY_TARGET:-http://backend:8080}
+      VITE_DOCKER_WATCH_POLLING: "true"
+      VITE_OKX_WS_URL: ${OKX_WS_URL:-/okx-ws/ws/v5/public}
+      VITE_OKX_WS_PROXY_TARGET: ${OKX_WS_PROXY_TARGET:-wss://ws.okx.com}
+    ports:
+      - "5173:5173"
+    volumes:
+      - ./frontend:/app
+      - frontend-node-modules:/app/node_modules
+    depends_on:
+      - backend
+    healthcheck:
+      test: ["CMD", "node", "-e", "const http=require('http');const req=http.get('http://127.0.0.1:5173/',res=>{res.resume();process.exit(res.statusCode===200?0:1)});req.on('error',()=>process.exit(1));req.setTimeout(2000,()=>{req.destroy();process.exit(1)})"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
+volumes:
+  mysql-data:
+  clickhouse-data:
+  clickhouse-logs:
+  frontend-node-modules:
+  prediction-models:

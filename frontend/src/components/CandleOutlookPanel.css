@@ -1,0 +1,53 @@
+.candle-outlook { min-width: 0; padding: 20px; scroll-margin-top: 84px; }
+.candle-outlook-heading { display: flex; align-items: center; justify-content: space-between; gap: 15px; }
+.candle-outlook-heading h2 { margin: 6px 0 0; font: 600 18px/1.5 var(--display); }
+.candle-outlook-heading p { margin: 7px 0 0; color: var(--muted); font-size: 12px; line-height: 1.8; }
+.candle-outlook-heading > button { flex: 0 0 auto; font-size: 12px; }
+.candle-outlook-controls { display: flex; align-items: end; flex-wrap: wrap; gap: 12px 16px; padding: 17px 0; margin-top: 16px; border-block: 1px solid var(--line); }
+.candle-outlook-controls label { display: grid; gap: 8px; min-width: 0; }
+.candle-outlook-controls label > span { color: var(--muted); font-size: 11px; }
+.candle-outlook-controls select, .candle-outlook-controls input { width: 100%; min-width: 0; min-height: 38px; padding: 7px 10px; color: var(--ink); border: 1px solid var(--line-strong); border-radius: 5px; background: var(--surface); font: 12px var(--mono); }
+.candle-outlook-controls select { min-width: 115px; }
+.candle-outlook-controls .text-action { min-height: 38px; font-size: 12px; }
+.candle-outlook button:focus-visible, .candle-outlook select:focus-visible, .candle-outlook input:focus-visible { outline: 2px solid var(--green); outline-offset: 3px; }
+.candle-outlook-scope { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 16px; padding: 14px 0; color: var(--muted); font-size: 11px; line-height: 1.8; }
+.candle-outlook-scope strong { color: var(--ink); font-weight: 500; }
+.candle-outlook-result { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; padding: 16px 0; }
+.candle-outlook-result > div > span { display: block; margin-bottom: 10px; color: var(--muted); font-size: 11px; }
+.candle-outlook-result strong { color: var(--ink); font: 600 21px/1.5 var(--display); overflow-wrap: anywhere; }
+.candle-outlook-result > div:last-child strong { font: 500 22px/1.5 var(--mono); }
+.candle-outlook-result strong small { color: var(--muted); font-size: 11px; }
+.candle-outlook-result strong.positive { color: var(--green); }
+.candle-outlook-result strong.negative { color: var(--red); }
+.candle-outlook-result p { margin: 6px 0 0; color: var(--faint); font-size: 10px; }
+.candle-outlook-summary { margin: 0 0 17px; color: var(--ink); font-size: 13px; line-height: 1.9; }
+.candle-outlook-window { padding: 14px 0; border-top: 1px solid var(--line); }
+.candle-outlook-window > div { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 7px; color: var(--muted); font-size: 10px; line-height: 1.8; }
+.candle-outlook-window small { color: var(--faint); font: 10px var(--mono); }
+.candle-outlook-window svg { display: block; width: 100%; height: 95px; margin: 12px 0; overflow: visible; }
+.candle-outlook-window svg line { stroke: var(--line); stroke-width: 1; stroke-dasharray: 4 5; }
+.candle-outlook-window svg polyline { fill: none; stroke: var(--green); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+.candle-outlook-window .candle-outlook-window-times { color: var(--faint); font: 10px/1.8 var(--mono); }
+.candle-outlook-ma, .candle-outlook-explanation p { margin: 12px 0; color: var(--muted); font-size: 12px; line-height: 1.9; }
+.candle-outlook-indicators { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 18px; margin: 0; padding: 15px 0; border-block: 1px solid var(--line); }
+.candle-outlook-indicators > div { min-width: 0; }
+.candle-outlook-indicators dt { color: var(--muted); font-size: 10px; }
+.candle-outlook-indicators dd { margin: 8px 0 0; color: var(--ink); font: 11px/1.8 var(--mono); overflow-wrap: anywhere; }
+.candle-outlook-explanation { margin-top: 14px; color: var(--muted); font-size: 11px; }
+.candle-outlook-explanation summary { width: fit-content; cursor: pointer; }
+.candle-outlook-warning, .candle-outlook-empty { color: var(--muted); font-size: 12px; line-height: 1.8; }
+.candle-outlook-error { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; color: var(--red); font-size: 12px; line-height: 1.8; }
+.candle-outlook-error button { flex: 0 0 auto; font-size: 11px; }
+.candle-outlook-footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 7px 14px; margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--line); color: var(--faint); font-size: 10px; line-height: 1.8; }
+@media (max-width: 760px) { .candle-outlook-indicators { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 600px) {
+  .candle-outlook { padding: 17px 16px; }
+  .candle-outlook-controls { gap: 12px; }
+  .candle-outlook-controls label:first-child { flex: 0 0 95px; }
+  .candle-outlook-controls select { min-width: 0; }
+  .candle-outlook-date { flex: 1 1 180px; }
+  .candle-outlook-controls input { max-width: 100%; font-size: 11px; }
+  .candle-outlook-result { gap: 15px; }
+  .candle-outlook-result strong, .candle-outlook-result > div:last-child strong { font-size: 18px; }
+  .candle-outlook-summary { font-size: 12px; }
+}

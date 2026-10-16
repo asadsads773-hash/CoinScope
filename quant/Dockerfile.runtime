@@ -1,0 +1,8 @@
+# Reuse a locally verified dependency image when rebuilding only strategy code.
+ARG QUANT_RUNTIME_BASE=real-time-quotes-quant:latest
+FROM ${QUANT_RUNTIME_BASE}
+WORKDIR /app
+COPY --chown=quant:quant quant/ /app/
+USER quant
+EXPOSE 8091
+CMD ["python", "server.py"]

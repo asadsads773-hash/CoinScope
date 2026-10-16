@@ -1,0 +1,12 @@
+numpy==2.5.3
+pandas==3.0.6
+TA-Lib==0.8.1
+deap==1.4.4
+plotly==7.1.0
+tqdm==4.70.1
+tzlocal==5.4.4
+loguru==0.7.3
+pyzmq==27.2.0
+requests==2.34.2
+qrcode==8.2
+pillow==12.3.0

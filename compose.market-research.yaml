@@ -1,0 +1,94 @@
+x-research-logging: &research-bounded-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  market-research-preview:
+    image: real-time-quotes-frontend:latest
+    restart: unless-stopped
+    logging: *research-bounded-logging
+    profiles: [research-preview]
+    environment:
+      VITE_API_PROXY_TARGET: http://market-research-backend:8080
+      VITE_RESEARCH_API_PROXY_TARGET: http://market-research-backend:8080
+      VITE_DOCKER_WATCH_POLLING: "true"
+      VITE_OKX_WS_URL: ${OKX_WS_URL:-/okx-ws/ws/v5/public}
+      VITE_OKX_WS_PROXY_TARGET: ${OKX_WS_PROXY_TARGET:-wss://ws.okx.com}
+    ports:
+      - "5174:5173"
+    volumes:
+      - ./frontend:/app
+      - frontend-node-modules:/app/node_modules
+    networks: [market-research]
+    healthcheck:
+      test: ["CMD", "node", "-e", "const http=require('http');const req=http.get('http://127.0.0.1:5173/',res=>{res.resume();process.exit(res.statusCode===200?0:1)});req.on('error',()=>process.exit(1));req.setTimeout(2000,()=>{req.destroy();process.exit(1)})"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+  market-research-mysql:
+    image: mysql:8.4
+    restart: unless-stopped
+    logging: *research-bounded-logging
+    environment:
+      MYSQL_DATABASE: market_research
+      MYSQL_ROOT_PASSWORD: ${MARKET_RESEARCH_DB_PASSWORD:?Set MARKET_RESEARCH_DB_PASSWORD in .env}
+    volumes:
+      - market-research-mysql-data:/var/lib/mysql
+    networks: [market-research]
+    healthcheck:
+      test: ["CMD-SHELL", "MYSQL_PWD=$$MYSQL_ROOT_PASSWORD mysqladmin ping -h localhost -uroot --silent"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+  market-research-quant:
+    image: real-time-quotes-quant:strategy-candidate
+    restart: unless-stopped
+    logging: *research-bounded-logging
+    networks: [market-research]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8091/health', timeout=3).read()"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+  market-research-backend:
+    image: real-time-quotes-backend:strategy-candidate
+    restart: unless-stopped
+    logging: *research-bounded-logging
+    dns:
+      - ${CONTAINER_DNS_SERVER:-1.1.1.1}
+      - ${CONTAINER_DNS_FALLBACK_SERVER:-8.8.8.8}
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:mysql://market-research-mysql:3306/market_research?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC
+      SPRING_DATASOURCE_USERNAME: root
+      SPRING_DATASOURCE_PASSWORD: ${MARKET_RESEARCH_DB_PASSWORD:?Set MARKET_RESEARCH_DB_PASSWORD in .env}
+      MARKET_STORAGE_ENABLED: "true"
+      CLICKHOUSE_URL: http://clickhouse:8123
+      CLICKHOUSE_DB: ${WATCHLIST_CLICKHOUSE_DB:-coinscope_watchlist}
+      CLICKHOUSE_USER: ${CLICKHOUSE_USER:-coinscope}
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:?Set CLICKHOUSE_PASSWORD in .env}
+      WATCHLIST_HISTORY_ENABLED: ${WATCHLIST_HISTORY_ENABLED:-true}
+      OKX_API_BASE_URL: ${OKX_API_BASE_URL:-https://openapi.okx.com}
+      QUANT_SERVICE_URL: http://market-research-quant:8091
+      PUBLIC_MARKET_SOURCE_URL: http://market-research-quant:8091
+    ports:
+      - "127.0.0.1:8180:8080"
+    networks: [market-research, default]
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "--show-error", "--max-time", "3", "http://127.0.0.1:8080/actuator/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    depends_on:
+      market-research-mysql:
+        condition: service_healthy
+      market-research-quant:
+        condition: service_healthy
+networks:
+  market-research:
+volumes:
+  market-research-mysql-data:

@@ -1,0 +1,14 @@
+.env
+.env.*
+!.env.example
+**/node_modules/
+**/dist/
+**/target/
+.idea/
+.vscode/
+*.iml
+*.log
+output/
+.playwright-cli/
+**/__pycache__/
+ml-service/models/

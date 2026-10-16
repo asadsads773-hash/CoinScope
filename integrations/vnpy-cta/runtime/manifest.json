@@ -1,0 +1,26 @@
+{
+  "purpose": "Unmodified original Python package directories for headless backtesting; original UI and live trading modules are retained but not invoked.",
+  "repositories": [
+    {
+      "archiveUrl": "https://codeload.github.com/vnpy/vnpy/zip/c6e231caf32b7fc97e6459817fff66458cf7e7c4",
+      "archiveSha256": "c0c95c46bc6af1fb64a8192bd69731abaf03f2b7ed3ac47888ff4cd12d843d69",
+      "archiveBytes": 10420397,
+      "commit": "c6e231caf32b7fc97e6459817fff66458cf7e7c4",
+      "repository": "https://github.com/vnpy/vnpy",
+      "package": "vnpy",
+      "license": "licenses/vnpy-LICENSE.txt",
+      "verifiedOriginalFiles": 77
+    },
+    {
+      "archiveUrl": "https://codeload.github.com/vnpy/vnpy_ctastrategy/zip/7a8768de9784dda35a7b261a7ade1dbfbff50919",
+      "archiveSha256": "53e669151bb0f9a0d6974112517cd27edd35cddb4fc880c1b1b7d3d0836038d0",
+      "archiveBytes": 78283,
+      "commit": "7a8768de9784dda35a7b261a7ade1dbfbff50919",
+      "repository": "https://github.com/vnpy/vnpy_ctastrategy",
+      "package": "vnpy_ctastrategy",
+      "license": "licenses/vnpy_ctastrategy-LICENSE.txt",
+      "verifiedOriginalFiles": 25
+    }
+  ],
+  "retrievedOn": "2026-10-10"
+}

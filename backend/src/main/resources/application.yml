@@ -1,0 +1,45 @@
+server:
+  port: ${SERVER_PORT:8080}
+
+spring:
+  application:
+    name: coinscope-api
+  datasource:
+    url: ${SPRING_DATASOURCE_URL:jdbc:mysql://localhost:3306/stockvision?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC}
+    username: ${SPRING_DATASOURCE_USERNAME:stockvision}
+    password: ${SPRING_DATASOURCE_PASSWORD:stockvision_dev}
+    hikari:
+      connection-init-sql: "SET time_zone = '+00:00'"
+  jpa:
+    hibernate:
+      ddl-auto: update
+    open-in-view: false
+    properties:
+      hibernate:
+        format_sql: true
+  jackson:
+    default-property-inclusion: non_null
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+
+coinscope:
+  watchlist-history:
+    enabled: ${WATCHLIST_HISTORY_ENABLED:true}
+    page-delay-ms: 500
+  storage:
+    enabled: ${MARKET_STORAGE_ENABLED:false}
+    hot-days: ${CANDLE_HOT_DAYS:2}
+    archive-batch-size: ${CANDLE_ARCHIVE_BATCH_SIZE:1000}
+    archive-delay-ms: 1000
+    clickhouse:
+      url: ${CLICKHOUSE_URL:http://localhost:8123}
+      database: ${CLICKHOUSE_DB:coinscope}
+      username: ${CLICKHOUSE_USER:coinscope}
+      password: ${CLICKHOUSE_PASSWORD:}
+  okx:
+    base-url: ${OKX_API_BASE_URL:https://openapi.okx.com}
+    timeout: 8s

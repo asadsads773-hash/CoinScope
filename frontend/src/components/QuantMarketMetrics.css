@@ -1,0 +1,83 @@
+.quant-market-metrics { min-width: 0; overflow: hidden; }
+.qmm-heading, .qmm-options-heading { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 18px 20px; }
+.qmm-eyebrow { color: var(--faint); font-size: 10px; letter-spacing: .5px; }
+.qmm-heading h2 { margin: 5px 0 0; font: 600 17px/1.4 var(--display); }
+.qmm-heading h2 small { margin-left: 8px; color: var(--green); font: 11px var(--mono); }
+.qmm-heading-scope { margin: 6px 0 0; color: var(--muted); font-size: 10px; line-height: 1.7; }
+.qmm-heading > button, .qmm-options-heading > button { flex: 0 0 auto; font-size: 11px; }
+.qmm-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); border-top: 1px solid var(--line); }
+.qmm-card { min-width: 0; padding: 17px 20px; border-bottom: 1px solid var(--line); }
+.qmm-card:nth-child(odd) { border-right: 1px solid var(--line); }
+.qmm-label { display: flex; flex-wrap: wrap; align-items: baseline; gap: 5px 9px; }
+.qmm-label h3, .qmm-options-heading h3 { margin: 0; color: var(--muted); font-size: 12px; font-weight: 500; }
+.qmm-label > span { color: var(--faint); font: 9px var(--mono); }
+.qmm-value { display: block; margin: 12px 0 8px; font: 500 24px/1.3 var(--mono); font-variant-numeric: tabular-nums; letter-spacing: -.5px; overflow-wrap: anywhere; }
+.qmm-value > small { margin-left: 6px; color: var(--faint); font: 10px 'Segoe UI', 'Microsoft YaHei', sans-serif; letter-spacing: 0; }
+.qmm-volume-value { font-size: clamp(16px, 1.25vw, 22px); }
+.qmm-secondary { margin: 7px 0 0; color: var(--ink); font: 11px/1.7 var(--mono); overflow-wrap: anywhere; }
+.qmm-secondary > span { margin-left: 5px; color: var(--faint); font: 10px 'Segoe UI', 'Microsoft YaHei', sans-serif; }
+.qmm-scope { margin: 7px 0 8px; color: var(--muted); font-size: 10px; line-height: 1.65; overflow-wrap: anywhere; }
+.qmm-update { display: block; margin-top: 10px; color: var(--faint); font-size: 9px; font-variant-numeric: tabular-nums; }
+.qmm-window { margin: 6px 0; color: var(--faint); font: 9px/1.6 var(--mono); overflow-wrap: anywhere; }
+.qmm-book-bar { height: 3px; overflow: hidden; margin: 12px 0 7px; border-radius: 3px; background: var(--red); }
+.qmm-book-bar > i { display: block; height: 100%; background: var(--green); }
+.qmm-book-sides { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 10px; font: 10px/1.6 var(--mono); color: var(--muted); }
+.qmm-book-sides > span:first-child { color: var(--green); }
+.qmm-book-sides > span:last-child { color: var(--red); }
+.qmm-error { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-top: 10px; color: var(--red); font-size: 10px; line-height: 1.7; overflow-wrap: anywhere; }
+.qmm-error > button { flex: 0 0 auto; padding: 0; border: 0; color: var(--green); background: none; font-size: 10px; cursor: pointer; }
+.qmm-error > button:disabled { cursor: default; opacity: .5; }
+.qmm-warning { margin: 8px 0 0; color: #966114; font-size: 10px; line-height: 1.7; }
+.qmm-flow { border-bottom: 1px solid var(--line); }
+.qmm-flow-grid { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, .9fr); gap: 20px; padding: 0 20px 6px; }
+.qmm-taker, .qmm-cvd { min-width: 0; }
+.qmm-taker { padding-right: 20px; border-right: 1px solid var(--line); }
+.qmm-flow-label { color: var(--muted); font-size: 11px; }
+.qmm-flow-label small { margin-left: 4px; color: var(--faint); font: 9px var(--mono); }
+.qmm-taker-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 13px; }
+.qmm-taker-pair span { color: var(--faint); font-size: 10px; }
+.qmm-taker-pair strong { display: block; margin-top: 6px; font: 500 clamp(14px, 1.4vw, 20px)/1.5 var(--mono); overflow-wrap: anywhere; }
+.qmm-cvd .qmm-value { font-size: clamp(17px, 1.6vw, 24px); }
+.qmm-flow-scope, .qmm-flow-note, .qmm-flow-empty { margin: 8px 20px 13px; color: var(--faint); font-size: 10px; line-height: 1.8; }
+.qmm-flow-note { margin-top: 0; }
+.qmm-flow-partial { margin: 8px 20px 13px; padding: 10px 12px; border-left: 2px solid #966114; background: color-mix(in srgb, #966114 5%, var(--surface)); color: #966114; font-size: 10px; line-height: 1.8; }
+.qmm-flow > .qmm-error, .qmm-flow > .qmm-warning { margin: 8px 20px 13px; }
+.quant-market-metrics button:focus-visible { outline: 2px solid var(--green); outline-offset: 4px; }
+.qmm-options-heading { padding-bottom: 14px; }
+.qmm-options-heading h3 { color: var(--ink); font-size: 13px; }
+.qmm-options-heading p { margin: 5px 0 0; color: var(--faint); font: 10px var(--mono); }
+.qmm-options-grid { display: grid; grid-template-columns: minmax(0, .85fr) minmax(0, 1.15fr); padding: 0 20px 16px; gap: 20px; }
+.qmm-options-oi, .qmm-options-iv { min-width: 0; }
+.qmm-options-oi { padding-right: 20px; border-right: 1px solid var(--line); }
+.qmm-options-oi > span, .qmm-options-iv > span { color: var(--muted); font-size: 11px; }
+.qmm-options-oi > span > small, .qmm-options-iv > span > small { margin-left: 4px; color: var(--faint); font: 9px var(--mono); }
+.qmm-options-oi > strong { display: block; margin: 12px 0 8px; font: 500 20px/1.35 var(--mono); letter-spacing: -.3px; overflow-wrap: anywhere; }
+.qmm-options-oi > strong > small { color: var(--faint); font: 10px 'Segoe UI', 'Microsoft YaHei', sans-serif; }
+.qmm-options-oi p, .qmm-options-iv p { margin: 5px 0; color: var(--muted); font: 10px/1.65 var(--mono); overflow-wrap: anywhere; }
+.qmm-iv-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin: 12px 0 10px; }
+.qmm-iv-pair > div { min-width: 0; }
+.qmm-iv-pair span, .qmm-iv-pair small { display: block; color: var(--faint); font-size: 10px; }
+.qmm-iv-pair strong { display: block; margin: 6px 0; font: 500 21px/1.3 var(--mono); overflow-wrap: anywhere; }
+.qmm-iv-pair .qmm-option-id { margin-top: 5px; font: 9px/1.6 var(--mono); overflow-wrap: anywhere; }
+.qmm-liquidations { margin: 0 20px 18px; }
+.qmm-options > .qmm-error, .qmm-options > .qmm-warning { margin: 0 20px 12px; }
+.qmm-options-footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px 12px; padding: 10px 20px; border-top: 1px solid var(--line); color: var(--faint); font-size: 9px; line-height: 1.6; }
+.positive { color: var(--green); }
+.negative { color: var(--red); }
+@media (max-width: 600px) {
+  .qmm-heading, .qmm-options-heading { padding: 16px; }
+  .qmm-grid { grid-template-columns: minmax(0, 1fr); }
+  .qmm-card { padding: 16px; }
+  .qmm-card:nth-child(odd) { border-right: 0; }
+  .qmm-volume-value { font-size: 22px; }
+  .qmm-options-grid { grid-template-columns: minmax(0, 1fr); padding: 0 16px 14px; gap: 16px; }
+  .qmm-options-oi { padding: 0 0 14px; border-right: 0; border-bottom: 1px solid var(--line); }
+  .qmm-options > .qmm-error, .qmm-options > .qmm-warning { margin-left: 16px; margin-right: 16px; }
+  .qmm-options-footer { padding: 10px 16px; }
+  .qmm-liquidations { margin: 0 16px 16px; }
+  .qmm-flow-grid { grid-template-columns: minmax(0, 1fr); padding: 0 16px 6px; gap: 14px; }
+  .qmm-taker { border-right: 0; border-bottom: 1px solid var(--line); padding: 0 0 8px; }
+  .qmm-taker-pair strong, .qmm-cvd .qmm-value { font-size: 22px; }
+  .qmm-flow-scope, .qmm-flow-note, .qmm-flow-empty, .qmm-flow > .qmm-error, .qmm-flow > .qmm-warning { margin-left: 16px; margin-right: 16px; }
+  .qmm-flow-partial { margin-left: 16px; margin-right: 16px; }
+}

@@ -1,0 +1,49 @@
+package com.stockvision.quant;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import java.math.BigDecimal;
+import java.util.Set;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.server.ResponseStatusException;
+
+record QuantLiveRequest(QuantBacktestRequest history, BigDecimal unitVolume, BigDecimal priceTick) {
+    private static final Set<String> FIELDS = Set.of("templateId", "instId", "bar", "parameters", "unitVolume", "priceTick");
+    static QuantLiveRequest parse(JsonNode input, ObjectMapper mapper) {
+        if (input == null || !input.isObject()) throw invalid("策略启动请求必须是 JSON 对象。");
+        input.fieldNames().forEachRemaining(key -> {
+            if (!FIELDS.contains(key)) throw invalid("不支持的实时策略字段：" + key + "。");
+        });
+        BigDecimal unit = input.has("unitVolume") ? decimal(input, "unitVolume", "100") : BigDecimal.ONE;
+        BigDecimal tick = decimal(input, "priceTick", "10000");
+        ObjectNode base = mapper.createObjectNode();
+        for (String key : Set.of("templateId", "instId", "bar", "parameters", "priceTick")) {
+            if (input.has(key)) base.set(key, input.get(key));
+        }
+        if (!input.path("instId").isTextual() || !QuantInstruments.swap(input.path("instId").asText())) {
+            throw invalid("OKX 模拟交易需要有效的 USDT 永续合约，启动前须通过实际合约规格和账户检查。");
+        }
+        String swap = input.path("instId").asText();
+        base.put("instId", swap.substring(0, swap.length() - 5));
+        // Validate parameters and allowed periods before any account writes or history fetch.
+        base.put("bars", 3000);
+        QuantBacktestRequest validated = QuantBacktestRequest.parse(base, mapper);
+        base.put("bars", QuantBacktestRequest.minimumBars(validated.templateId(), validated.bar()));
+        QuantBacktestRequest parsed = QuantBacktestRequest.parse(base, mapper);
+        ObjectNode payload = parsed.payload().deepCopy().put("instId", swap);
+        return new QuantLiveRequest(new QuantBacktestRequest(parsed.templateId(), swap, parsed.bar(), parsed.bars(), payload), unit, tick);
+    }
+    private static BigDecimal decimal(JsonNode input, String key, String max) {
+        JsonNode node = input.get(key);
+        if (node == null || !node.isNumber()) throw invalid(key + " 必须是数字。");
+        BigDecimal value;
+        try { value = node.decimalValue(); } catch (RuntimeException exception) { throw invalid(key + " 必须是有限数字。"); }
+        if (value.compareTo(new BigDecimal("0.00000001")) < 0 || value.compareTo(new BigDecimal(max)) > 0
+                || value.stripTrailingZeros().scale() > 8) {
+            throw invalid(key + " 必须在 0.00000001 至 " + max + " 之间，最多 8 位小数。");
+        }
+        return value;
+    }
+    private static ResponseStatusException invalid(String message) { return new ResponseStatusException(HttpStatus.BAD_REQUEST, message); }
+}
