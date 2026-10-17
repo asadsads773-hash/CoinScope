@@ -8,6 +8,7 @@ import { useMarketStore } from '../stores/market'
 import { usePaperTradingStore } from '../stores/paperTrading'
 import { useTickerPolling } from '../composables/useTickerPolling'
 import { usePaperTradingPolling } from '../composables/usePaperTradingPolling'
+import { createBrowserUuid } from '../utils/browserUuid'
 
 const instruments = ['BTC-USDT', 'ETH-USDT', 'XAUT-USDT']
 const instrumentNames = { 'BTC-USDT': '比特币', 'ETH-USDT': '以太坊', 'XAUT-USDT': '黄金代币' }
@@ -164,7 +165,7 @@ async function submitOrder() {
   const submittedDirection = direction.value
   const submittedBase = baseCurrency.value
   try {
-    clientOrderId.value ||= crypto.randomUUID()
+    clientOrderId.value ||= createBrowserUuid()
     const payload = { clientOrderId: clientOrderId.value, instId: selected.value, direction: direction.value, type: orderType.value, volume: volume.value }
     if (orderType.value === 'LIMIT') payload.price = limitPrice.value
     const order = await paper.placeOrder(payload)

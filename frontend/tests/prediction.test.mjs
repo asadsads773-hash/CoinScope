@@ -12,13 +12,16 @@ import { availableBacktests, backtestTasks, compatibleModels, emaValues, equityD
 const filename = fileURLToPath(new URL('../src/stores/prediction.js', import.meta.url))
 const source = readFileSync(filename, 'utf8').replace(/^import .*$/gm, '').replace('export const ', 'const ')
 const accountFilename = fileURLToPath(new URL('../src/utils/paperAccount.js', import.meta.url))
-const accountSource = readFileSync(accountFilename, 'utf8').replace('export function ', 'function ')
+const accountSource = readFileSync(accountFilename, 'utf8').replace(/^import .*$/gm, '').replace('export function ', 'function ')
+const uuidFilename = fileURLToPath(new URL('../src/utils/browserUuid.js', import.meta.url))
+const uuidSource = readFileSync(uuidFilename, 'utf8').replace('export function ', 'function ')
 const snapshot = overrides => ({ instrument: 'BTC-USDT-SWAP', bar: '1H', defaults: predictionDefaults,
   data: { count: 2000, contiguousCount: 2000, gaps: 0, latestCandles: [] }, strategies: [], models: [], predictions: [], tasks: [],
   service: { available: true }, ...overrides })
 function createStore(api, localStorage = { getItem: () => null, setItem() {} }) {
   setActivePinia(createPinia())
   const context = vm.createContext({ defineStore, ref, api, localStorage, crypto: webcrypto, AbortController, compatibleModels, predictionDefaults })
+  vm.runInContext(uuidSource, context, { filename: uuidFilename })
   vm.runInContext(accountSource, context, { filename: accountFilename })
   vm.runInContext(`${source}\nglobalThis.createStore = usePredictionStore`, context, { filename })
   return context.createStore()

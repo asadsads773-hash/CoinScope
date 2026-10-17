@@ -10,12 +10,15 @@ import { createPinia, defineStore, setActivePinia } from 'pinia'
 const filename = fileURLToPath(new URL('../src/stores/paperTrading.js', import.meta.url))
 const source = readFileSync(filename, 'utf8').replace(/^import .*$/gm, '').replace('export const ', 'const ')
 const accountFilename = fileURLToPath(new URL('../src/utils/paperAccount.js', import.meta.url))
-const accountSource = readFileSync(accountFilename, 'utf8').replace('export function ', 'function ')
+const accountSource = readFileSync(accountFilename, 'utf8').replace(/^import .*$/gm, '').replace('export function ', 'function ')
+const uuidFilename = fileURLToPath(new URL('../src/utils/browserUuid.js', import.meta.url))
+const uuidSource = readFileSync(uuidFilename, 'utf8').replace('export function ', 'function ')
 const snapshot = balance => ({ account: { balance }, positions: [], orders: [], trades: [], symbols: ['BTC-USDT'], feeRate: 0.001 })
 
 function createStore(api, localStorage = { getItem: () => null, setItem() {} }) {
   setActivePinia(createPinia())
   const context = vm.createContext({ defineStore, ref, api, localStorage, crypto: webcrypto, AbortController })
+  vm.runInContext(uuidSource, context, { filename: uuidFilename })
   vm.runInContext(accountSource, context, { filename: accountFilename })
   vm.runInContext(`${source}\nglobalThis.createStore = usePaperTradingStore`, context, { filename })
   return context.createStore()
