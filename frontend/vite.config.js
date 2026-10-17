@@ -1,5 +1,6 @@
 import { defineConfig } from 'vite'
 import vue from '@vitejs/plugin-vue'
+import { createOkxWebSocketProxy } from './config/okxWebSocketProxy.js'
 
 const apiTarget = process.env.VITE_API_PROXY_TARGET || 'http://localhost:8080'
 const researchTarget = process.env.VITE_RESEARCH_API_PROXY_TARGET || apiTarget
@@ -35,12 +36,10 @@ export default defineConfig({
         target: apiTarget,
         changeOrigin: true,
       },
-      '/okx-ws': {
+      '/okx-ws': createOkxWebSocketProxy({
         target: process.env.VITE_OKX_WS_PROXY_TARGET || 'wss://ws.okx.com',
-        changeOrigin: true,
-        ws: true,
-        rewrite: (path) => path.replace(/^\/okx-ws/, ''),
-      },
+        httpProxy: process.env.OKX_WS_HTTP_PROXY,
+      }),
     },
   },
 })

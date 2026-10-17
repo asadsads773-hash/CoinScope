@@ -1,0 +1,48 @@
+services:
+  market-proxy:
+    image: docker.io/daitcl/mihomo:v1.19.32@sha256:135c5a84aaecea1c119ca842ace4425906ff328f737a0ce256fd8e8bc0adfe4c
+    restart: unless-stopped
+    entrypoint: ["/bin/sh", "-ec"]
+    # A plain copy omits the image binary's file capabilities, allowing cap_drop: ALL.
+    command:
+      - >-
+        cp /usr/local/bin/mihomo /run/market-proxy/mihomo &&
+        exec /run/market-proxy/mihomo -d /root/.config/mihomo -f /etc/mihomo/config.yaml
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs:
+      - /run/market-proxy:rw,exec,nosuid,nodev,size=128m,mode=0700
+    healthcheck:
+      disable: true
+    logging:
+      driver: none
+    volumes:
+      - type: bind
+        source: ${MARKET_PROXY_CONFIG:?Set MARKET_PROXY_CONFIG to a private config outside the repository}
+        target: /etc/mihomo/config.yaml
+        read_only: true
+        bind:
+          create_host_path: false
+      - market-proxy-cache:/root/.config/mihomo
+    networks: [default, market-research]
+
+  backend:
+    environment:
+      OKX_HTTP_PROXY: http://market-proxy:7890
+    depends_on:
+      market-proxy:
+        condition: service_started
+
+  frontend:
+    environment:
+      OKX_WS_HTTP_PROXY: http://market-proxy:7890
+    depends_on:
+      market-proxy:
+        condition: service_started
+
+networks:
+  market-research: {}
+
+volumes:
+  market-proxy-cache:

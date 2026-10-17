@@ -94,6 +94,7 @@ services:
       SPRING_DATASOURCE_USERNAME: ${MYSQL_USER:-stockvision}
       SPRING_DATASOURCE_PASSWORD: ${MYSQL_PASSWORD:-stockvision_dev}
       OKX_API_BASE_URL: ${OKX_API_BASE_URL:-https://openapi.okx.com}
+      OKX_HTTP_PROXY: ${OKX_HTTP_PROXY:-}
       OKX_DEMO_API_KEY: ${OKX_DEMO_API_KEY:-}
       OKX_DEMO_SECRET_KEY: ${OKX_DEMO_SECRET_KEY:-}
       OKX_DEMO_PASSPHRASE: ${OKX_DEMO_PASSPHRASE:-}
@@ -128,6 +129,7 @@ services:
       VITE_DOCKER_WATCH_POLLING: "true"
       VITE_OKX_WS_URL: ${OKX_WS_URL:-/okx-ws/ws/v5/public}
       VITE_OKX_WS_PROXY_TARGET: ${OKX_WS_PROXY_TARGET:-wss://ws.okx.com}
+      OKX_WS_HTTP_PROXY: ${OKX_WS_HTTP_PROXY:-}
     ports:
       - "5173:5173"
     volumes:

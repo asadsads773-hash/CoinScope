@@ -42,4 +42,5 @@ coinscope:
       password: ${CLICKHOUSE_PASSWORD:}
   okx:
     base-url: ${OKX_API_BASE_URL:https://openapi.okx.com}
+    http-proxy: ${OKX_HTTP_PROXY:}
     timeout: 8s

@@ -16,6 +16,7 @@ services:
       VITE_DOCKER_WATCH_POLLING: "true"
       VITE_OKX_WS_URL: ${OKX_WS_URL:-/okx-ws/ws/v5/public}
       VITE_OKX_WS_PROXY_TARGET: ${OKX_WS_PROXY_TARGET:-wss://ws.okx.com}
+      OKX_WS_HTTP_PROXY: ${OKX_WS_HTTP_PROXY:-}
     ports:
       - "5174:5173"
     volumes:
@@ -72,6 +73,7 @@ services:
       CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:?Set CLICKHOUSE_PASSWORD in .env}
       WATCHLIST_HISTORY_ENABLED: ${WATCHLIST_HISTORY_ENABLED:-true}
       OKX_API_BASE_URL: ${OKX_API_BASE_URL:-https://openapi.okx.com}
+      OKX_HTTP_PROXY: ${OKX_HTTP_PROXY:-}
       QUANT_SERVICE_URL: http://market-research-quant:8091
       PUBLIC_MARKET_SOURCE_URL: http://market-research-quant:8091
     ports:

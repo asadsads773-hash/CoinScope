@@ -4,6 +4,8 @@
 
 当前部署、数据流、数据库和预测模块接入方案见 [架构说明](docs/ARCHITECTURE.md)；全部业务源文件职责见 [代码索引](docs/CODE_MAP.md)。数万个品种的表结构、容量和迁移见 [数据库设计](docs/DATABASE_DESIGN.md)。
 
+服务器需要通过订阅代理访问公共行情 REST 与 WebSocket 时，按 [公共行情代理部署](docs/MARKET_PROXY.md) 配置独立代理容器。
+
 ## 快速启动
 
 需要 Docker Desktop（含 Docker Compose）。在项目根目录执行：
