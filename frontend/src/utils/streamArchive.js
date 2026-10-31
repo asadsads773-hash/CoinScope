@@ -8,8 +8,21 @@ const pendingCandles = new Map()
 let timer
 let inFlight = false
 let retryDelay = 500
+let stopped = false
+
+export function stopStreamArchive() {
+  stopped = true
+  if (timer) window.clearTimeout(timer)
+  timer = undefined
+  pendingTickers.clear()
+  pendingCandles.clear()
+  archiveError.value = ''
+}
+
+if (typeof window !== 'undefined') window.addEventListener?.('coinscope:session-ended', stopStreamArchive)
 
 export function queueStreamTickers(tickers) {
+  if (stopped) return
   for (const ticker of tickers) {
     if (isValidInstrument(ticker?.instId) && Number(ticker.ts) > 0 && Number(ticker.last) > 0) {
       const previous = pendingTickers.get(ticker.instId)
@@ -20,7 +33,8 @@ export function queueStreamTickers(tickers) {
 }
 
 export function queueStreamCandles(instId, bar, rows) {
-  if (!isValidInstrument(instId) || !['1m', '15m', '1H', '4H'].includes(bar)) return
+  if (stopped) return
+  if (!isValidInstrument(instId) || !['1m', '15m', '1H', '4H', '1W'].includes(bar)) return
   for (const data of rows) {
     if (!Array.isArray(data) || data.length < 9 || !['0', '1'].includes(String(data[8]))) continue
     const key = `${instId}|${bar}|${data[0]}`
@@ -31,13 +45,13 @@ export function queueStreamCandles(instId, bar, rows) {
 }
 
 function scheduleSave() {
-  if (timer || inFlight || !pendingTickers.size && !pendingCandles.size) return
+  if (stopped || timer || inFlight || !pendingTickers.size && !pendingCandles.size) return
   timer = window.setTimeout(savePending, retryDelay)
 }
 
 async function savePending() {
   timer = undefined
-  if (inFlight) return
+  if (stopped || inFlight) return
   const tickers = [...pendingTickers.entries()].slice(0, 32)
   const candles = [...pendingCandles.entries()].slice(0, 128)
   if (!tickers.length && !candles.length) return
@@ -48,7 +62,8 @@ async function savePending() {
     for (const [key, value] of candles) if (pendingCandles.get(key) === value) pendingCandles.delete(key)
     retryDelay = 500
     archiveError.value = ''
-  } catch {
+  } catch (failure) {
+    if (stopped || failure?.response?.status === 401) { stopStreamArchive(); return }
     archiveError.value = '行情保存暂未完成，正在自动重试。'
     retryDelay = Math.min(Math.max(retryDelay * 2, 1000), 30_000)
   } finally {

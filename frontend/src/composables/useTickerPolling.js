@@ -4,7 +4,7 @@ import { queueStreamTickers } from '../utils/streamArchive'
 import { useCandleArchive } from './useCandleArchive'
 import { useMarketMetrics } from './useMarketMetrics'
 
-const FALLBACK_REFRESH_MS = 200
+const FALLBACK_REFRESH_MS = 5000
 const UI_UPDATE_MS = 200
 const CONNECT_TIMEOUT_MS = 10_000
 const WS_PATH = import.meta.env.VITE_OKX_WS_URL || '/okx-ws/ws/v5/public'

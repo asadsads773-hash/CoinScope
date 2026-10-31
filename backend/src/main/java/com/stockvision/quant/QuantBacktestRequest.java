@@ -120,6 +120,19 @@ record QuantBacktestRequest(String templateId, String instId, String bar, int ba
         return TEMPLATES.get(templateId).minimumBars().get(bar);
     }
 
+    /** Keep aligned with quant/runner.py warmup_count; no market access required. */
+    static int warmupBars(String templateId, String bar) {
+        if (customTemplate(templateId)) return 120;
+        return switch (templateId) {
+            case "test-strategy" -> 0;
+            case "dual-thrust" -> "1m".equals(bar) ? 2880 : "15m".equals(bar) ? 192 : 100;
+            case "king-keltner", "multi-signal" -> 505;
+            case "multi-timeframe" -> 1515;
+            case "boll-channel" -> "1m".equals(bar) ? 1515 : 100;
+            default -> 100;
+        };
+    }
+
     static QuantBacktestRequest parse(JsonNode input, ObjectMapper mapper) {
         if (input == null || !input.isObject()) throw invalid("回测请求必须是 JSON 对象。");
         input.fieldNames().forEachRemaining(name -> {

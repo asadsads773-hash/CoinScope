@@ -25,6 +25,7 @@ class VolatilityTargetStrategy(CtaTemplate):
         self.history = []
         self.pending = set()
         self.snapshot = None
+        self.indicator_evaluator = evaluate_indicators
         self.coinscope_bar = getattr(cta_engine, "bar", "15m")
 
     def on_init(self):
@@ -45,7 +46,7 @@ class VolatilityTargetStrategy(CtaTemplate):
         if len(self.history) < WARMUP_BARS:
             return
         settings = {name: getattr(self, name) for name in self.parameters}
-        self.snapshot = evaluate_indicators(self.history, self.coinscope_bar, settings)
+        self.snapshot = self.indicator_evaluator(self.history, self.coinscope_bar, settings)
         self.adx = self.snapshot["adx"]
         self.regime = self.snapshot["regime"]
         self.momentum = self.snapshot["momentum"]

@@ -282,8 +282,55 @@ class LiveTests(unittest.TestCase):
             self.assertEqual(failure.exception.status, 409)
         competing = copy.deepcopy(payload)
         competing["sessionId"] = str(uuid.uuid4())
-        with self.assertRaises(InputError) as failure: registry.start(competing)
-        self.assertEqual(failure.exception.status, 409)
+        second = registry.start(competing)
+        self.assertEqual(second["status"], "RUNNING")
+        self.assertNotEqual(second["sessionId"], first["sessionId"])
+        self.assertEqual(registry.get(payload["sessionId"]), first)
+
+    def test_registry_accepts_more_than_fifty_same_contract_instances_without_evicting_any(self):
+        payload, clock = live_request()
+        registry = LiveRegistry(clock)
+        ids = []
+        for _ in range(60):
+            request_body = copy.deepcopy(payload)
+            request_body["sessionId"] = str(uuid.uuid4())
+            response = registry.start(request_body)
+            ids.append(response["sessionId"])
+            self.assertEqual(response["status"], "RUNNING")
+            self.assertEqual(response["intents"], [])
+        self.assertEqual(len(registry.sessions), 60)
+        self.assertEqual(len(set(ids)), 60)
+        for session_id in (ids[0], ids[49], ids[50], ids[-1]):
+            self.assertEqual(registry.get(session_id)["status"], "RUNNING")
+
+    def test_same_contract_sessions_keep_projected_positions_orders_and_stop_commands_separate(self):
+        payload, clock = live_request()
+        registry = LiveRegistry(clock)
+        first = registry.start(payload)
+        another = copy.deepcopy(payload)
+        another["sessionId"] = str(uuid.uuid4())
+        second = registry.start(another)
+        a, b = registry._engine(first["sessionId"]), registry._engine(second["sessionId"])
+        place(a, volume=2)
+        place(b, direction="SHORT")
+        a_filled = acknowledge(a, clock, intents(a, "PLACE")[0], 2, 100, "ALLTRADED", 2)
+        b_filled = acknowledge(b, clock, intents(b, "PLACE")[0], 1, 100, "ALLTRADED", -1)
+        clock.advance()
+        # Their exchange net would be +1; Java supplies each owned virtual book.
+        registry.perform("step", {"sessionId": a.session_id, **step_payload(clock, account=snapshot(2, [a_filled]))})
+        registry.perform("step", {"sessionId": b.session_id, **step_payload(clock, account=snapshot(-1, [b_filled]))})
+        self.assertEqual(a.position, Decimal(2))
+        self.assertEqual(b.position, Decimal(-1))
+        self.assertEqual((a.status, b.status), ("RUNNING", "RUNNING"))
+        place(a, price=80)
+        place(b, price=120, direction="SHORT")
+        a_pending = acknowledge(a, clock, intents(a, "PLACE")[0], position=2)
+        b_pending = acknowledge(b, clock, intents(b, "PLACE")[0], position=-1)
+        stopped = registry.perform("stop", {"sessionId": a.session_id, "snapshot": snapshot(2, [a_filled, a_pending])})
+        self.assertEqual({row["clientOrderId"] for row in stopped["intents"] if row["action"] == "CANCEL"}, {a_pending["clientOrderId"]})
+        self.assertEqual(b.status, "RUNNING")
+        self.assertTrue(b.orders[b_pending["clientOrderId"]]["order"].is_active())
+        self.assertEqual(b.position, Decimal(-1))
 
     def test_stop_prunes_places_and_cancels_only_owned_orders_preserving_real_position(self):
         engine, clock = make_engine()

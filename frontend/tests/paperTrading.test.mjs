@@ -14,10 +14,11 @@ const accountSource = readFileSync(accountFilename, 'utf8').replace(/^import .*$
 const uuidFilename = fileURLToPath(new URL('../src/utils/browserUuid.js', import.meta.url))
 const uuidSource = readFileSync(uuidFilename, 'utf8').replace('export function ', 'function ')
 const snapshot = balance => ({ account: { balance }, positions: [], orders: [], trades: [], symbols: ['BTC-USDT'], feeRate: 0.001 })
+const authenticatedUser = { username: 'admin', accountId: 'abcdef01-2345-4abc-9def-0123456789ab' }
 
-function createStore(api, localStorage = { getItem: () => null, setItem() {} }) {
+function createStore(api, localStorage = { getItem: () => null, setItem() {} }, user = authenticatedUser) {
   setActivePinia(createPinia())
-  const context = vm.createContext({ defineStore, ref, api, localStorage, crypto: webcrypto, AbortController })
+  const context = vm.createContext({ defineStore, ref, api, localStorage, crypto: webcrypto, AbortController, getCurrentUser: () => user })
   vm.runInContext(uuidSource, context, { filename: uuidFilename })
   vm.runInContext(accountSource, context, { filename: accountFilename })
   vm.runInContext(`${source}\nglobalThis.createStore = usePaperTradingStore`, context, { filename })
@@ -30,7 +31,7 @@ function deferred() {
   return { promise, resolve }
 }
 
-test('account reads share a pending request and persist the same browser account', async () => {
+test('account reads share a pending request and use the authenticated server account', async () => {
   const response = deferred()
   const calls = []
   let saved
@@ -39,13 +40,14 @@ test('account reads share a pending request and persist the same browser account
   const first = store.refresh()
   const second = store.refresh()
   assert.equal(calls.length, 1)
-  assert.equal(calls[0].headers['X-Paper-Account'], saved)
+  assert.equal(calls[0].headers['X-Paper-Account'], authenticatedUser.accountId)
   response.resolve({ data: snapshot(100000) })
   assert.equal(await first, true)
   assert.equal(await second, true)
   const reopened = createStore({ get: async (_, config) => { calls.push(config); return { data: snapshot(100000) } } }, storage)
   await reopened.refresh()
-  assert.equal(calls[1].headers['X-Paper-Account'], saved)
+  assert.equal(calls[1].headers['X-Paper-Account'], authenticatedUser.accountId)
+  assert.equal(saved, undefined)
 })
 
 test('a read started before a successful order cannot replace its refreshed account', async () => {
@@ -98,24 +100,24 @@ test('a lost order response is marked uncertain so the UI can retry the same id'
   assert.equal(store.actionCount, 0)
 })
 
-test('unavailable browser storage prevents requests with an unpersisted account', async () => {
+test('an anonymous session prevents trading requests', async () => {
   let calls = 0
   const store = createStore({ get: async () => { calls += 1 } }, {
     getItem() { throw new Error('blocked') }, setItem() {},
-  })
+  }, null)
   assert.equal(await store.refresh(), false)
   assert.equal(await store.refresh(), false)
   assert.equal(calls, 0)
-  assert.match(store.error, /本地存储/)
+  assert.match(store.error, /重新登录/)
   assert.equal(store.loading, false)
 })
 
-test('an invalid stored owner is replaced with a persisted UUID before any request', async () => {
+test('a caller supplied browser owner cannot replace the authenticated account', async () => {
   let saved = 'invalid-owner'
   const storage = { getItem: () => saved, setItem: (_, value) => { saved = value } }
   let requested
   const store = createStore({ get: async (_, config) => { requested = config.headers['X-Paper-Account']; return { data: snapshot(0) } } }, storage)
   assert.equal(await store.refresh(), true)
-  assert.match(saved, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i)
-  assert.equal(requested, saved)
+  assert.equal(saved, 'invalid-owner')
+  assert.equal(requested, authenticatedUser.accountId)
 })

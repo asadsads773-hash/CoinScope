@@ -87,7 +87,8 @@ function setSort(key) {
 
 <template>
   <div class="quote-table-wrap">
-    <table class="quote-table">
+    <div v-if="!rows.length" class="quote-table-empty"><div class="empty-state-copy" role="status">{{ emptyMessage }}</div></div>
+    <table v-else class="quote-table">
       <caption class="sr-only">行情品种，可通过列标题排序。</caption>
       <thead>
         <tr>
@@ -119,10 +120,14 @@ function setSort(key) {
           <td v-if="hasPerpetual" class="mono funding-cell" :title="market.metricErrors[row.instId + '|funding-rate'] || market.fundingRates[row.instId]?.warning || '结算前的预估费率；正值多头付空头，负值空头付多头。'">{{ row.instId.endsWith('-SWAP') ? fundingPercent(market.fundingRates[row.instId]?.fundingRate) : '—' }}<span v-if="row.instId.endsWith('-SWAP') && market.fundingRates[row.instId]" class="quote-subline">{{ market.fundingRates[row.instId].stale || market.metricErrors[row.instId + '|funding-rate'] ? '缓存 · ' : '' }}结算 {{ timeLabel(market.fundingRates[row.instId].fundingTime) }}</span></td>
           <td v-if="removable"><button class="icon-button remove-button" type="button" :aria-label="`移除 ${row.instId}`" @click="emit('remove', row.instId)"><AppIcon name="close" /></button></td>
         </tr>
-        <tr v-if="!rows.length"><td class="empty-table" :colspan="1 + columns.length + (removable ? 1 : 0)"><div class="empty-state-copy" role="status">{{ emptyMessage }}</div></td></tr>
       </tbody>
     </table>
     <div v-if="rows.length && errorMessage" class="quote-table-state notice error-notice" role="alert">{{ errorMessage }}{{ hasQuotes ? ' 已显示最近一次报价。' : ' 请刷新重试。' }}</div>
     <div v-else-if="rows.length && !hasQuotes" class="quote-table-state" role="status">{{ loading ? '正在读取行情…' : '尚未获取报价，请刷新重试。' }}</div>
   </div>
 </template>
+
+<style scoped>
+.quote-table-empty { display: grid; place-items: center; min-width: 0; min-height: 120px; padding: 28px 16px; text-align: center; white-space: normal; overflow-wrap: anywhere; }
+.quote-table-empty > .empty-state-copy { width: 100%; min-width: 0; color: var(--muted); font-size: 13px; line-height: 1.7; }
+</style>

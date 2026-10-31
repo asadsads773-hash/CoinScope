@@ -21,9 +21,20 @@ test('each actual chart bar closes after its own interval, including the five mi
     })
   }
   assert.deepEqual(candleAnalysisSelection(click(), [closed(open)], '5m', now), { bar: '5m', asOf: '2026-10-12T16:05:00.000Z' })
-  for (const rangeAlias of ['1W', '1M', '3M', '1Y', 'unsupported']) {
+  for (const rangeAlias of ['bar:1W', '1M', '3M', '1Y', 'unsupported']) {
     assert.equal(candleAnalysisSelection(click(), [closed(open)], rangeAlias, now), null)
   }
+})
+
+test('a weekly candle is selectable only at the following Monday midnight in Beijing', () => {
+  const candle = closed('2026-10-05T00:00:00+08:00')
+  const closedAt = Date.parse('2026-10-12T00:00:00+08:00')
+  assert.equal(candleAnalysisSelection(click(), [candle], '1W', closedAt - 1), null)
+  assert.deepEqual(candleAnalysisSelection(click(), [candle], '1W', closedAt), {
+    bar: '1W', asOf: '2026-10-11T16:00:00.000Z',
+  })
+  assert.equal(candleAnalysisSelection(click(), [{ ...candle, provisional: true }], '1W', closedAt), null)
+  assert.equal(candleAnalysisSelection(click(), [{ ...candle, confirmed: false }], '1W', closedAt), null)
 })
 
 test('a Shanghai daily candle stays ineligible until the following Shanghai midnight', () => {

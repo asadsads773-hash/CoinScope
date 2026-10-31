@@ -22,7 +22,7 @@ from vnpy_ctastrategy.strategies.multi_timeframe_strategy import MultiTimeframeS
 from vnpy_ctastrategy.strategies.test_strategy import TestStrategy
 from vnpy_ctastrategy.strategies.turtle_signal_strategy import TurtleSignalStrategy
 from strategies import AdxRegimeStrategy, TsmomStrategy, ZscoreReversionStrategy, SupertrendStrategy, SqueezeStrategy
-from indicators import BOUNDS as INDICATOR_BOUNDS, WARMUP_BARS
+from indicators import BOUNDS as INDICATOR_BOUNDS, WARMUP_BARS, _evaluate_validated_indicators
 from instruments import valid_spot
 
 CTA_COMMIT = "7a8768de9784dda35a7b261a7ade1dbfbff50919"
@@ -316,7 +316,12 @@ def clean_number(value):
 def run_backtest(payload):
     spec, bars, settings = validate(payload)
     count = warmup_count(spec, payload["bar"])
-    engine = DatasetEngine(bars[:count])
+    return _run_validated(payload, spec, bars, settings, count)
+
+
+def _run_validated(payload, spec, bars, settings, count, engine_factory=DatasetEngine):
+    """Run already validated candles; callers must provide only preceding warmup."""
+    engine = engine_factory(bars[:count])
     engine.set_parameters(vt_symbol=f"{payload['instId']}.LOCAL", interval=bars[0].interval,
                           start=bars[count].datetime, end=bars[-1].datetime,
                           rate=settings["rate"], slippage=settings["slippage"], size=settings["size"],
@@ -324,6 +329,7 @@ def run_backtest(payload):
     engine.add_strategy(spec["class"], settings["parameters"])
     if spec.get("origin") == "coinscope":
         engine.strategy.coinscope_bar = payload["bar"]
+        engine.strategy.indicator_evaluator = _evaluate_validated_indicators
     if payload["templateId"] == "boll-channel" and payload["bar"] == "15m":
         # Data is already 15-minute OHLC. Dispatch its original 15-minute callback
         # instead of aggregating a second time; keep upstream strategy source intact.
@@ -343,12 +349,25 @@ def run_backtest(payload):
         engine.strategy.on_bar = on_test_bar
     engine.history_data = bars[count:]
     engine.run_backtesting()
+    if getattr(engine, "input_error", None) is not None:
+        raise engine.input_error
     if engine.datetime != bars[-1].datetime or any("Traceback (most recent call last)" in item for item in engine.messages):
         raise RuntimeError("官方策略运行未完成，请检查回测参数。")
     frame = engine.calculate_result()
-    raw_stats = engine.calculate_statistics(output=False)
+    engine.calculate_statistics(output=False)
     if frame.empty:
         raise RuntimeError("没有生成回测结果。")
+    # The upstream daily high-water mark starts at the first day's balance.
+    # Include initial capital so a loss on day one is not reported as zero DD.
+    frame["highlevel"] = frame["balance"].cummax().clip(lower=settings["capital"])
+    frame["drawdown"] = frame["balance"] - frame["highlevel"]
+    frame["ddpercent"] = frame["drawdown"] / frame["highlevel"] * 100
+    sharpe = None
+    if len(frame) > 1 and frame["balance"].min() > 0:
+        returns = (frame["balance"] / frame["balance"].shift(1).fillna(settings["capital"])).map(math.log)
+        deviation = float(returns.std())
+        if deviation > 0:
+            sharpe = clean_number(float(returns.mean()) / deviation * math.sqrt(365))
     equity = [{"date": str(day), "balance": clean_number(row["balance"]),
                "drawdown": clean_number(row["drawdown"]), "netPnl": clean_number(row["net_pnl"])} for day, row in frame.iterrows()]
     end_balance = float(frame["balance"].iloc[-1])
@@ -358,7 +377,7 @@ def run_backtest(payload):
         "maxDrawdown": float(frame["drawdown"].min()), "maxDdPercent": float(frame["ddpercent"].min()),
         "totalTradeCount": len(engine.trades), "totalCommission": float(frame["commission"].sum()),
         "totalSlippage": float(frame["slippage"].sum()), "totalDays": len(frame),
-        "sharpeRatio": clean_number(raw_stats.get("sharpe_ratio")) if len(frame) > 1 and frame["balance"].min() > 0 else None,
+        "sharpeRatio": sharpe,
     }
     trades = [{"tradeId": trade.tradeid, "datetime": trade.datetime.isoformat(),
                "direction": trade.direction.name, "offset": trade.offset.name,

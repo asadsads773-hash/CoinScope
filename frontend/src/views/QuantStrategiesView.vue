@@ -1,12 +1,14 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import AppIcon from '../components/AppIcon.vue'
+import QuantRobustnessPanel from '../components/QuantRobustnessPanel.vue'
 import api from '../utils/api'
 import { paperAccountHeaders } from '../utils/paperAccount'
 import { allowedQuantBars, quantBars, quantParameterGroups, quantSourceUrl, quantTemplateGroups, quantTemplateOrigin } from '../utils/quantBacktest'
 import { activeLiveSession, liveLogText, liveOrderStatusLabels, liveStatusLabels, quantLiveParameterLabel, quantLivePayload, quantLiveValidation, quantLiveVariableLabel } from '../utils/quantLive'
 import { useMarketStore } from '../stores/market'
 import { researchInstrumentOptions } from '../utils/researchInstruments'
+import { getCurrentUser } from '../utils/authSession'
 
 const templates = ref([])
 const market = useMarketStore()
@@ -16,6 +18,7 @@ const selectedSessionId = ref('')
 const templateLoading = ref(true)
 const templateError = ref('')
 const stateLoading = ref(false)
+const stateAttempted = ref(false)
 const stateError = ref('')
 const actionError = ref('')
 const feedback = ref('')
@@ -39,6 +42,7 @@ const instrument = computed(() => instrumentMetadata.value[form.instId] || instr
 const instrumentOptions = computed(() => researchInstrumentOptions(market.watchlist, instruments.value.map(item => item.instId), form.instId))
 const broker = computed(() => liveState.value.exchange || liveState.value.broker || {})
 const connection = computed(() => liveState.value.connection || broker.value.connection || {})
+const tradingAllowed = computed(() => getCurrentUser()?.canTrade === true)
 const account = computed(() => broker.value.account)
 const positions = computed(() => (broker.value.positions || []).filter(position => Number(position.volume) !== 0))
 const sessions = computed(() => liveState.value.sessions || [])
@@ -56,18 +60,29 @@ const visibleRecords = computed(() => records.value.slice((recordPage.value - 1)
 const sessionVariables = computed(() => Object.entries(session.value?.variables || {}).filter(([, value]) => value !== null && typeof value !== 'object'))
 const waitingStops = computed(() => (session.value?.stops || []).filter(order => order.status === 'WAITING'))
 const validation = computed(() => instrumentError.value || (instrumentLoading.value ? '正在确认所选永续合约规格…' : quantLiveValidation(template.value, form, parameters, instrument.value)))
-const symbolBusy = computed(() => activeSessions.value.some(item => item.instId === form.instId))
-const existingPosition = computed(() => positions.value.some(item => item.instId === form.instId))
 const netMode = computed(() => connection.value.posMode === 'net_mode' || connection.value.posMode === 'net')
 const connectionHint = computed(() => {
+  if (!tradingAllowed.value) return '当前账户没有模拟盘交易权限。行情研究和策略验证仍可使用。'
+  if (stateError.value) return '账户状态暂未更新，请重试连接后启动。'
   if (!connection.value.configured) return '先连接 OKX 模拟盘，账户就绪后即可启动策略。'
   if (!connection.value.connected) return connection.value.message || '模拟盘尚未连接，请检查服务端配置后重试。'
   if (!netMode.value) return '账户需使用单向持仓模式（net），请在 OKX 模拟盘调整后重试连接。'
-  if (stateError.value) return '账户状态暂未更新，请重试连接后启动。'
-  if (symbolBusy.value) return '该品种已有策略在运行，请先停止现有策略。'
-  if (existingPosition.value) return '该品种已有持仓，请先在 OKX 模拟盘处理持仓后启动新策略。'
   return ''
 })
+const connectionActionLabel = computed(() => !tradingAllowed.value ? '无交易权限' : stateLoading.value
+  ? stateAttempted.value ? '正在刷新…' : '连接中…'
+  : instrumentLoading.value ? '读取规格…' : '重试连接')
+const connectionPanelTitle = computed(() => {
+  if (!tradingAllowed.value) return '当前账户没有模拟盘交易权限'
+  if (!stateAttempted.value && stateLoading.value) return '正在读取模拟盘状态'
+  if (typeof connection.value.configured !== 'boolean') return '模拟盘连接状态尚未确认'
+  return connection.value.configured ? connection.value.connected ? '请调整模拟盘持仓模式' : '等待 OKX 模拟盘连接' : '连接你的 OKX 模拟盘'
+})
+const connectionPanelDescription = computed(() => !tradingAllowed.value
+  ? '行情研究和策略验证仍可使用；模拟盘由获授权的管理员管理。'
+  : typeof connection.value.configured !== 'boolean'
+  ? stateError.value || '正在确认账户连接状态；公开行情和策略稳健性验证可独立使用。'
+  : connection.value.configured ? connectionHint.value : '在服务端配置模拟盘 API，随后在这里读取账户并启动策略。')
 const canStart = computed(() => !starting.value && !stoppingId.value && !templateLoading.value && !templateError.value && !validation.value && !connectionHint.value)
 const setupCommand = 'docker compose up -d --force-recreate backend'
 let disposed = false
@@ -77,6 +92,7 @@ let metadataController
 let instrumentController
 let instrumentReadSequence = 0
 let readSequence = 0
+let stateFailures = 0
 
 watch(template, current => {
   if (!current) return
@@ -88,6 +104,7 @@ watch(template, current => {
 watch([activeTab, selectedSessionId], () => { recordPage.value = 1 })
 watch(pages, count => { if (recordPage.value > count) recordPage.value = count })
 watch(() => form.instId, () => { actionError.value = ''; void loadInstrument() }, { immediate: true })
+watch(tradingAllowed, () => { void loadState() })
 
 function format(value, decimals = 2) {
   if (value === null || value === undefined || value === '' || !Number.isFinite(Number(value))) return '—'
@@ -102,6 +119,13 @@ function dateTime(value) {
   return Number.isFinite(date.getTime()) ? new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' }).format(date) : '—'
 }
 function barLabel(value) { return quantBars.find(bar => bar.value === value)?.label || value }
+function shortSessionId(value) {
+  const id = String(value || '')
+  return id.length > 12 ? `${id.slice(0, 8)}…${id.slice(-4)}` : id || '—'
+}
+function instanceActionLabel(action, current) {
+  return `${action} ${current.strategyName} · ${current.instId} · ${barLabel(current.bar)} · 实例 ${current.sessionId}`
+}
 function readableError(error, fallback) {
   const message = error?.response?.data?.detail || error?.response?.data?.message || error?.message || ''
   return /[\u4e00-\u9fff]/.test(message) ? message : fallback
@@ -129,8 +153,10 @@ async function loadInstrument() {
 }
 function schedulePoll() {
   stopPolling()
-  if (disposed || document.visibilityState === 'hidden') return
-  pollTimer = window.setTimeout(() => { void loadState() }, Math.max(3, Number(liveState.value.pollSeconds) || 5) * 1000)
+  if (disposed || !tradingAllowed.value || document.visibilityState === 'hidden') return
+  const normalSeconds = Math.max(3, Number(liveState.value.pollSeconds) || 5)
+  const delaySeconds = stateFailures ? Math.min(60, Math.max(15, normalSeconds) * 2 ** Math.min(stateFailures - 1, 3)) : normalSeconds
+  pollTimer = window.setTimeout(() => { void loadState() }, delaySeconds * 1000)
 }
 async function loadTemplates() {
   metadataController?.abort()
@@ -151,8 +177,15 @@ async function loadTemplates() {
 async function loadState() {
   stopPolling()
   stateController?.abort()
-  stateController = new AbortController()
   const sequence = ++readSequence
+  if (!tradingAllowed.value) {
+    liveState.value = { sessions: [], exchange: null, connection: null, instruments: [], pollSeconds: 5 }
+    stateAttempted.value = true
+    stateLoading.value = false
+    stateError.value = ''
+    return
+  }
+  stateController = new AbortController()
   stateLoading.value = true
   try {
     const response = await api.get('/quant/live/state', { headers: paperAccountHeaders(), signal: stateController.signal, timeout: 30000 })
@@ -162,11 +195,16 @@ async function loadState() {
     // Existing state responses already contain validated contract metadata.
     if (instruments.value.some(item => item.instId === form.instId)) instrumentError.value = ''
     stateError.value = ''
+    stateFailures = connection.value.configured && !connection.value.connected ? Math.min(stateFailures + 1, 4) : 0
     if (!sessions.value.some(item => item.sessionId === selectedSessionId.value)) selectedSessionId.value = activeSessions.value[0]?.sessionId || sessions.value[0]?.sessionId || ''
   } catch (error) {
-    if (!disposed && sequence === readSequence && error?.code !== 'ERR_CANCELED') stateError.value = readableError(error, '模拟盘状态暂未更新，请重试连接。')
+    if (!disposed && sequence === readSequence && error?.code !== 'ERR_CANCELED') {
+      if (error?.response?.status === 403) liveState.value = { sessions: [], exchange: null, connection: null, instruments: [], pollSeconds: 5 }
+      stateFailures = Math.min(stateFailures + 1, 4)
+      stateError.value = readableError(error, '模拟盘状态暂未更新，请重试连接。')
+    }
   } finally {
-    if (!disposed && sequence === readSequence) { stateLoading.value = false; schedulePoll() }
+    if (!disposed && sequence === readSequence) { stateAttempted.value = true; stateLoading.value = false; schedulePoll() }
   }
 }
 async function startStrategy() {
@@ -186,7 +224,7 @@ async function startStrategy() {
   finally { if (!disposed) starting.value = false }
 }
 async function stopStrategy(current) {
-  if (!current || stoppingId.value || starting.value || !activeLiveSession(current)) return
+  if (!tradingAllowed.value || !current || stoppingId.value || starting.value || !activeLiveSession(current)) return
   stoppingId.value = current.sessionId
   actionError.value = ''
   feedback.value = ''
@@ -210,13 +248,13 @@ onBeforeUnmount(() => { disposed = true; stopPolling(); metadataController?.abor
   <div class="quant-page quant-live-page page-stack">
     <header class="terminal-page-head quant-page-head">
       <div><div class="eyebrow"><span class="eyebrow-line"></span>STRATEGY TERMINAL</div><h1>量化策略</h1><p>选择交易规则与仓位参数，管理策略实例、委托和持仓。</p></div>
-      <div class="quant-live-heading-actions"><RouterLink class="outline-action" :to="{ name: 'market-research', query: { instId: form.instId, bar: form.bar } }"><AppIcon name="chart" />市场研究</RouterLink><span :class="['quant-connection-badge', { connected: connection.connected }]"><i></i>OKX 模拟盘 · 实时交易</span><button class="outline-action" type="button" :disabled="stateLoading || instrumentLoading" @click="retryConnection"><AppIcon name="wallet" />{{ stateLoading || instrumentLoading ? '连接中…' : '重试连接' }}</button></div>
+      <div class="quant-live-heading-actions"><RouterLink class="outline-action" :to="{ name: 'market-research', query: { instId: form.instId, bar: form.bar } }"><AppIcon name="chart" />市场研究</RouterLink><span :class="['quant-connection-badge', { connected: connection.connected }]"><i></i>OKX 模拟盘 · 实时交易</span><button class="outline-action" type="button" :disabled="!tradingAllowed || stateLoading || instrumentLoading" @click="retryConnection"><AppIcon name="wallet" />{{ connectionActionLabel }}</button></div>
     </header>
 
     <div v-if="stateError" class="quant-notice quant-error" role="alert"><AppIcon name="help" /><span>{{ stateError }}</span><button class="text-action" :disabled="stateLoading" @click="retryConnection">重新读取</button></div>
     <section v-if="!connection.configured || !connection.connected || !netMode" class="panel quant-connection-panel" aria-label="模拟盘连接">
-      <div class="quant-connection-heading"><span class="quant-connection-icon"><AppIcon name="wallet" /></span><div><h2>{{ connection.configured ? connection.connected ? '请调整模拟盘持仓模式' : '等待 OKX 模拟盘连接' : '连接你的 OKX 模拟盘' }}</h2><p>{{ connection.configured ? connectionHint : '在服务端配置模拟盘 API，随后在这里读取账户并启动策略。' }}</p></div><button type="button" class="text-action" :aria-expanded="setupOpen" @click="setupOpen = !setupOpen">{{ setupOpen ? '收起配置步骤' : '查看配置步骤' }}<AppIcon :name="setupOpen ? 'arrowUp' : 'arrowDown'" /></button></div>
-      <div v-if="setupOpen" class="quant-setup-steps"><p>在 OKX 的「模拟交易」中创建 API，授予读取和交易权限，并将以下变量写入项目本地的 <code>.env</code> 文件：</p><pre>OKX_DEMO_API_KEY=你的模拟盘 API Key
+      <div class="quant-connection-heading"><span class="quant-connection-icon"><AppIcon name="wallet" /></span><div><h2>{{ connectionPanelTitle }}</h2><p>{{ connectionPanelDescription }}</p></div><button v-if="tradingAllowed" type="button" class="text-action" :aria-expanded="setupOpen" @click="setupOpen = !setupOpen">{{ setupOpen ? '收起配置步骤' : '查看配置步骤' }}<AppIcon :name="setupOpen ? 'arrowUp' : 'arrowDown'" /></button></div>
+      <div v-if="tradingAllowed && setupOpen" class="quant-setup-steps"><p>在 OKX 的「模拟交易」中创建 API，授予读取和交易权限，并将以下变量写入项目本地的 <code>.env</code> 文件：</p><pre>OKX_DEMO_API_KEY=你的模拟盘 API Key
 OKX_DEMO_SECRET_KEY=你的模拟盘 Secret Key
 OKX_DEMO_PASSPHRASE=你的模拟盘 Passphrase</pre><p>保存后在项目目录执行：</p><pre>{{ setupCommand }}</pre><p>然后点击「重试连接」。账户持仓模式选择「单向持仓（net）」。密钥只保存在服务端本地配置。</p></div>
     </section>
@@ -241,6 +279,7 @@ OKX_DEMO_PASSPHRASE=你的模拟盘 Passphrase</pre><p>保存后在项目目录�
           <div class="quant-section-label">交易品种与数量</div>
           <div class="quant-fields quant-fields-two"><label class="quant-field"><span>模拟永续合约</span><select v-model="form.instId" aria-label="模拟永续合约"><option v-for="item in instrumentOptions" :key="item.instId" :value="item.instId">{{ item.label }}</option></select></label><label class="quant-field"><span>信号 K 线周期</span><select v-model="form.bar"><option v-for="bar in bars" :key="bar.value" :value="bar.value">{{ bar.label }}</option></select></label></div>
           <p class="quant-field-hint">自选现货对应到永续候选；确认该合约实际存在、数量规格及模拟盘交易条件后才能启动。</p>
+          <p class="quant-field-hint">同合约可运行多个实例，各实例分别记录委托和策略持仓；交易所单向账户展示合并净仓。</p>
           <label class="quant-field quant-full-field"><span>每策略单位数量<small>合约张数</small></span><div class="quant-input-unit"><input v-model="form.unitVolume" aria-label="每策略单位数量" type="number" :min="instrument?.minSz || 0.00000001" max="100" :step="instrument?.lotSz || 'any'" required /><span>张</span></div></label>
           <p class="quant-field-hint">实际委托张数 = 策略信号数量 × 每策略单位数量。<span v-if="instrument?.ctVal">每张合约代表 {{ quantity(instrument.ctVal) }} {{ instrument.ctValCcy }}。</span></p>
           <dl class="quant-contract-spec"><div><dt>最小委托</dt><dd>{{ quantity(instrument?.minSz) }} 张</dd></div><div><dt>数量步长</dt><dd>{{ quantity(instrument?.lotSz) }} 张</dd></div><div><dt>价格步长</dt><dd>{{ quantity(instrument?.tickSz) }} USDT</dd></div></dl>
@@ -257,14 +296,15 @@ OKX_DEMO_PASSPHRASE=你的模拟盘 Passphrase</pre><p>保存后在项目目录�
       <section class="quant-results" aria-label="实时策略运行">
         <div v-if="actionError" class="quant-notice quant-error" role="alert"><AppIcon name="help" /><span>{{ actionError }}</span></div>
         <div v-else-if="feedback" class="quant-notice quant-progress" role="status"><AppIcon name="command" /><span>{{ feedback }}</span><button class="text-action" aria-label="关闭操作提示" @click="feedback = ''"><AppIcon name="close" /></button></div>
+        <QuantRobustnessPanel :template="template" :form="form" :parameters="parameters" :instrument="instrument" />
         <section class="panel quant-session-panel">
           <div class="quant-live-section-heading"><div><span class="eyebrow">策略运行</span><h2>{{ activeSessions.length ? `${activeSessions.length} 个策略正在处理行情` : '等待策略启动' }}</h2></div><span class="quant-update-note">{{ stateLoading ? '正在更新…' : `每 ${liveState.pollSeconds || 5} 秒同步` }}</span></div>
           <div v-if="!sessions.length" class="quant-session-empty"><div class="quant-live-flow"><span><AppIcon name="chart" />实时行情</span><AppIcon name="arrowRight" /><span><AppIcon name="command" />策略信号</span><AppIcon name="arrowRight" /><span><AppIcon name="wallet" />模拟委托</span></div><h3>把交易规则交给策略执行</h3><p>选择模板、品种与参数，启动后在这里查看<br />运行状态、委托、成交和日志。</p></div>
-          <div v-else class="quant-session-list"><button v-for="item in sessions" :key="item.sessionId" type="button" :class="['quant-session-item', { selected: selectedSessionId === item.sessionId }]" :aria-pressed="selectedSessionId === item.sessionId" @click="selectedSessionId = item.sessionId"><span><strong>{{ item.strategyName }}</strong><small>{{ item.instId }} · {{ barLabel(item.bar) }}</small></span><span :class="['quant-session-status', `status-${String(item.status).toLowerCase()}`]"><i></i>{{ liveStatusLabels[item.status] || item.status }}</span></button></div>
+          <div v-else class="quant-session-list"><button v-for="item in sessions" :key="item.sessionId" type="button" :class="['quant-session-item', { selected: selectedSessionId === item.sessionId }]" :aria-pressed="selectedSessionId === item.sessionId" :aria-label="instanceActionLabel('选择', item)" @click="selectedSessionId = item.sessionId"><span><strong>{{ item.strategyName }}</strong><small>{{ item.instId }} · {{ barLabel(item.bar) }}</small><small :title="item.sessionId">实例 {{ shortSessionId(item.sessionId) }}</small></span><span :class="['quant-session-status', `status-${String(item.status).toLowerCase()}`]"><i></i>{{ liveStatusLabels[item.status] || item.status }}</span></button></div>
         </section>
 
         <section v-if="session" class="panel quant-runtime-panel">
-          <div class="quant-runtime-heading"><div><h3>{{ session.strategyName }}</h3><p>{{ session.instId }}<span>{{ barLabel(session.bar) }}</span></p></div><button v-if="activeLiveSession(session)" type="button" class="quant-stop-button" :disabled="Boolean(stoppingId) || starting" @click="stopStrategy(session)"><AppIcon name="close" />{{ stoppingId === session.sessionId || session.status === 'STOPPING' ? '正在停止…' : '停止策略' }}</button><span v-else :class="['quant-session-status', `status-${String(session.status).toLowerCase()}`]">{{ liveStatusLabels[session.status] || session.status }}</span></div>
+          <div class="quant-runtime-heading"><div><h3>{{ session.strategyName }}</h3><p>{{ session.instId }}<span>{{ barLabel(session.bar) }}</span><span :title="session.sessionId">实例 {{ shortSessionId(session.sessionId) }}</span></p></div><button v-if="activeLiveSession(session)" type="button" class="quant-stop-button" :aria-label="instanceActionLabel('停止', session)" :disabled="Boolean(stoppingId) || starting" @click="stopStrategy(session)"><AppIcon name="close" />{{ stoppingId === session.sessionId || session.status === 'STOPPING' ? '正在停止…' : '停止策略' }}</button><span v-else :class="['quant-session-status', `status-${String(session.status).toLowerCase()}`]">{{ liveStatusLabels[session.status] || session.status }}</span></div>
           <p :class="['quant-runtime-message', { negative: ['ERROR', 'FAILED'].includes(session.status) }]" role="status">{{ session.message || (session.status === 'RUNNING' ? '正在接收实时行情，等待策略交易信号。' : '策略状态已同步。') }}</p>
           <dl class="quant-runtime-data"><div><dt>最新收盘 K 线</dt><dd>{{ dateTime(session.lastBarTime) }}</dd></div><div><dt>最新实时报价</dt><dd>{{ dateTime(session.lastTickTime) }}</dd></div><div><dt>策略净持仓</dt><dd>{{ quantity(session.positionUnits) }} <small>单位</small></dd></div><div><dt>每策略单位</dt><dd>{{ quantity(session.unitVolume) }} <small>张</small></dd></div><div><dt>策略委托</dt><dd>{{ sessionOrders.length }} <small>笔</small></dd></div><div><dt>开始时间</dt><dd>{{ dateTime(session.createdAt) }}</dd></div></dl>
           <div v-if="waitingStops.length" class="quant-trigger-orders"><h4>等待触发委托 <span>{{ waitingStops.length }} 笔</span></h4><ul><li v-for="order in waitingStops" :key="order.stopId"><span :class="order.direction === 'LONG' ? 'positive' : 'negative'">{{ order.direction === 'LONG' ? '买入' : '卖出' }}</span><span>触发价 {{ quantity(order.price) }} USDT</span><span>{{ quantity(order.volume) }} 张</span></li></ul><p>行情触及触发价后，由策略提交模拟盘市价委托。</p></div>

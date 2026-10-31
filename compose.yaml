@@ -93,6 +93,12 @@ services:
       SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/${MYSQL_DATABASE:-stockvision}?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC&rewriteBatchedStatements=true
       SPRING_DATASOURCE_USERNAME: ${MYSQL_USER:-stockvision}
       SPRING_DATASOURCE_PASSWORD: ${MYSQL_PASSWORD:-stockvision_dev}
+      AUTH_BOOTSTRAP_USERNAME: ${AUTH_BOOTSTRAP_USERNAME:-}
+      AUTH_BOOTSTRAP_PASSWORD: ${AUTH_BOOTSTRAP_PASSWORD:-}
+      AUTH_COOKIE_SECURE: ${AUTH_COOKIE_SECURE:-false}
+      AUTH_DATASOURCE_URL: ${AUTH_DATASOURCE_URL:-jdbc:mysql://mysql:3306/${MYSQL_DATABASE:-stockvision}?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC}
+      AUTH_DATASOURCE_USERNAME: ${AUTH_DATASOURCE_USERNAME:-${MYSQL_USER:-stockvision}}
+      AUTH_DATASOURCE_PASSWORD: ${AUTH_DATASOURCE_PASSWORD:-${MYSQL_PASSWORD:-stockvision_dev}}
       OKX_API_BASE_URL: ${OKX_API_BASE_URL:-https://openapi.okx.com}
       OKX_HTTP_PROXY: ${OKX_HTTP_PROXY:-}
       OKX_DEMO_API_KEY: ${OKX_DEMO_API_KEY:-}

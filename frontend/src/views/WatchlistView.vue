@@ -104,9 +104,10 @@ function removeInstrument(instId) {
 
 <template>
   <div class="page-stack">
-    <section class="page-intro">
-      <div><div class="eyebrow"><span class="eyebrow-line"></span>自选清单</div><h1>我的自选</h1><p>现货与永续合约分别收藏和管理，点击品种查看 K 线与选定时点的研判。</p></div>
+    <section class="page-intro watch-page-head">
+      <div><div class="eyebrow"><span class="eyebrow-line"></span>自选清单</div><h1>我的自选</h1></div>
       <button class="outline-action" type="button" :disabled="market.loading || !visibleInstIds.length" @click="refreshWatchlist"><AppIcon name="clock" />{{ market.loading ? '刷新中' : '刷新行情' }}</button>
+      <p class="watch-intro-copy">现货与永续合约分别收藏和管理，点击品种查看 K 线与选定时点的研判。</p>
     </section>
     <div class="watch-market-toolbar">
       <div class="instrument-type-switch" role="group" aria-label="自选市场切换">
@@ -138,6 +139,9 @@ function removeInstrument(instId) {
 </template>
 
 <style scoped>
+.watch-page-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 7px 16px; }
+.watch-page-head > .outline-action { align-self: center; }
+.watch-page-head .watch-intro-copy { grid-column: 1 / -1; margin: 0; line-height: 1.7; }
 .watch-market-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 16px; }
 .watch-market-note { color: var(--muted); font-size: 12px; line-height: 1.7; }
 .watch-history { padding: 24px; }
@@ -152,5 +156,12 @@ function removeInstrument(instId) {
 .watch-history-jobs article > div { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; font-size: 12px; }
 .watch-history-jobs b { margin-left: auto; color: var(--muted); font-size: 11px; font-weight: 500; }
 @media(max-width:600px) { .watch-market-toolbar { align-items: flex-start; flex-direction: column; gap: 8px; } .watch-market-note { font-size: 11px; } }
+@media(max-width:480px) {
+  .watch-page-head > .outline-action { min-height: 40px; }
+  .add-watch-panel { display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: 8px; padding: 8px 10px; }
+  .add-watch-panel input { width: 100%; height: 38px; }
+  .add-watch-panel .primary-action { grid-column: 1 / -1; width: 100%; min-height: 42px; }
+  .watch-history-heading > span { white-space: normal; }
+}
 @media(max-width:700px) { .watch-history { padding: 18px; } .watch-history-heading { flex-direction: column; gap: 0; } .watch-history-heading > span { padding-top: 0; } .watch-history-jobs { grid-template-columns: 1fr; } }
 </style>

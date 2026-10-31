@@ -1,5 +1,14 @@
 server:
   port: ${SERVER_PORT:8080}
+  servlet:
+    session:
+      timeout: 30m
+      cookie:
+        name: COINSCOPE_SESSION
+        http-only: true
+        secure: ${AUTH_COOKIE_SECURE:false}
+        same-site: lax
+        path: /
 
 spring:
   application:
@@ -19,6 +28,10 @@ spring:
         format_sql: true
   jackson:
     default-property-inclusion: non_null
+  session:
+    timeout: 30m
+    jdbc:
+      initialize-schema: never
 
 management:
   endpoints:
@@ -27,6 +40,13 @@ management:
         include: health,info
 
 coinscope:
+  auth:
+    bootstrap-username: ${AUTH_BOOTSTRAP_USERNAME:}
+    bootstrap-password: ${AUTH_BOOTSTRAP_PASSWORD:}
+    datasource:
+      url: ${AUTH_DATASOURCE_URL:${spring.datasource.url}}
+      username: ${AUTH_DATASOURCE_USERNAME:${spring.datasource.username}}
+      password: ${AUTH_DATASOURCE_PASSWORD:${spring.datasource.password}}
   watchlist-history:
     enabled: ${WATCHLIST_HISTORY_ENABLED:true}
     page-delay-ms: 500

@@ -5,19 +5,20 @@ import { candleSelectionError, validCandleOutlook } from '../utils/candleOutlook
 export function useCandleOutlook(resolveSelection) {
   const data = ref(null), loading = ref(false), error = ref('')
   let active = false, disposed = false, generation = 0, controller, timer
-  const selection = () => { const value = resolveSelection(); return { instId: value.instId, bar: value.bar, asOf: value.asOf || '' } }
-  const identity = value => `${value.instId}|${value.bar}|${value.asOf}`
+  const selection = () => { const value = resolveSelection(); return { instId: value.instId, bar: value.bar, asOf: value.asOf || '', enabled: value.enabled !== false } }
+  const identity = value => `${value.instId}|${value.bar}|${value.asOf}|${value.enabled}`
   function stop() {
     window.clearTimeout(timer); timer = undefined; generation += 1
     controller?.abort(); controller = undefined; loading.value = false
   }
   function schedule() {
-    if (active && !disposed && !selection().asOf && document.visibilityState !== 'hidden') timer = window.setTimeout(() => { void refresh() }, 60000)
+    if (active && !disposed && selection().enabled && !selection().asOf && document.visibilityState !== 'hidden') timer = window.setTimeout(() => { void refresh() }, 60000)
   }
   async function refresh() {
     stop()
     if (!active || disposed || document.visibilityState === 'hidden') return false
     const requested = selection()
+    if (!requested.enabled) { data.value = null; error.value = ''; return false }
     const invalid = candleSelectionError(requested)
     if (invalid) { data.value = null; error.value = invalid; return false }
     const requestGeneration = generation, requestController = new AbortController()

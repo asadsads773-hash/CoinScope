@@ -67,6 +67,19 @@ class QuantServiceClientTest {
         assertTrue(error.getReason().contains("quant 服务已启动"));
     }
 
+    @Test void robustnessUsesDedicatedReadOnlyRouteWithUtf8Length() throws Exception {
+        var payload = mapper.createObjectNode().put("templateId", "tsmom").put("instId", "BTC-USDT-SWAP");
+        payload.put("slippageBps", 2).put("unitVolume", 1);
+        byte[] bytes = mapper.writeValueAsBytes(payload);
+        server.expect(requestTo("http://quant.test/robustness")).andExpect(method(HttpMethod.POST))
+                .andExpect(header(HttpHeaders.CONTENT_TYPE, "application/json"))
+                .andExpect(header(HttpHeaders.CONTENT_LENGTH, Integer.toString(bytes.length)))
+                .andExpect(content().bytes(bytes))
+                .andRespond(withSuccess("{\"templateId\":\"tsmom\",\"instId\":\"BTC-USDT-SWAP\"}", MediaType.APPLICATION_JSON));
+        assertEquals("tsmom", client.robustness(payload).path("templateId").asText());
+        server.verify();
+    }
+
     @Test void passesSafePythonValidationDetailToClient() {
         server.expect(requestTo("http://quant.test/backtests")).andExpect(method(HttpMethod.POST))
                 .andExpect(content().json("{\"parameters\":{\"fast_window\":100,\"slow_window\":20}}"))

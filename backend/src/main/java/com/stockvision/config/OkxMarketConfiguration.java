@@ -29,7 +29,7 @@ public class OkxMarketConfiguration {
         return builder.baseUrl(baseUrl).requestFactory(requestFactory).build();
     }
 
-    static Proxy parseHttpProxy(String value) {
+    public static Proxy parseHttpProxy(String value) {
         if (value == null || value.isBlank()) {
             return null;
         }

@@ -25,12 +25,12 @@ const props = defineProps({
 const emit = defineEmits(['candle-select', 'bar-change'])
 const market = useMarketStore()
 const ranges = [
-  { value: '1m', label: '1分钟' },
   { value: '15m', label: '15分钟' },
   { value: '1H', label: '1小时' },
   { value: '4H', label: '4小时' },
+  { value: 'bar:1W', bar: '1W', label: '1周' },
 ]
-const range = ref('1m')
+const range = ref('15m')
 const activityMetric = ref('volume')
 const activityUnit = computed(() => activityMetric.value === 'volume' ? instrumentVolumeUnit(props.instId) : props.instId.split('-')[1])
 const chartElement = ref(null)
@@ -55,10 +55,10 @@ let historyDrag = null
 let pendingHistoryPan = 0
 
 const intervalByRange = {
-  '1m': 60_000,
   '15m': 15 * 60_000,
   '1H': 60 * 60_000,
   '4H': 4 * 60 * 60_000,
+  'bar:1W': 7 * 24 * 60 * 60_000,
   '1D': 5 * 60_000,
   '1W': 60 * 60_000,
   '1M': 4 * 60 * 60_000,
@@ -67,11 +67,11 @@ const intervalByRange = {
 }
 
 const selectedHistoryRange = computed(() => historyRanges.some((item) => item.value === range.value) ? range.value : '')
-const currentBar = computed(() => historyRanges.find(item => item.value === range.value)?.bar || range.value)
+const currentBar = computed(() => ranges.find(item => item.value === range.value)?.bar || historyRanges.find(item => item.value === range.value)?.bar || range.value)
 const resetViewTitle = computed(() => selectedHistoryRange.value ? `恢复近${historyRanges.find(item => item.value === range.value).label}的完整视图` : '恢复最近 100 根 K 线的默认视图')
 const currentIntervalLabel = computed(() => {
   const historyRange = historyRanges.find((item) => item.value === range.value)
-  return historyRange?.intervalLabel || ranges.find((item) => item.value === range.value)?.label || '1分钟'
+  return historyRange?.intervalLabel || ranges.find((item) => item.value === range.value)?.label || '15分钟'
 })
 const currentViewLabel = computed(() => {
   const historyRange = historyRanges.find((item) => item.value === range.value)
@@ -189,7 +189,7 @@ function selectHistoryRange(value) {
 }
 
 function historyParams() {
-  return ranges.some(item => item.value === range.value) ? { bar: range.value } : { range: range.value }
+  return ranges.some(item => item.value === range.value) ? { bar: currentBar.value } : { range: range.value }
 }
 
 function usableCandles(values) {
@@ -325,14 +325,14 @@ function renderChart() {
       axisTick: { show: false },
       axisLabel: {
         show: false, color: '#64748b', fontFamily: axisFont, fontSize: 13, hideOverlap: true, margin: 14,
-        formatter: (value) => formatDate(value, intervalByRange[range.value] < 60 * 60_000 ? 'time' : 'short'),
+        formatter: (value) => formatDate(value, currentBar.value === '1W' ? 'date' : intervalByRange[range.value] < 60 * 60_000 ? 'time' : 'short'),
       },
       splitLine: { show: false },
     }, {
       type: 'category', gridIndex: 1, data: dates, boundaryGap: true,
       axisLine: { lineStyle: { color: '#e4e9ef' } }, axisTick: { show: false },
       axisLabel: { color: '#64748b', fontFamily: axisFont, fontSize: 12, hideOverlap: true,
-        formatter: value => formatDate(value, intervalByRange[range.value] < 3_600_000 ? 'time' : 'short') },
+        formatter: value => formatDate(value, currentBar.value === '1W' ? 'date' : intervalByRange[range.value] < 3_600_000 ? 'time' : 'short') },
     }],
     yAxis: [{
       ...priceWindow, scale: true, position: 'right',

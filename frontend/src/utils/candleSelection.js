@@ -5,6 +5,7 @@ const intervals = {
   '1H': 3_600_000,
   '4H': 14_400_000,
   '1D': 86_400_000,
+  '1W': 604_800_000,
 }
 
 // Chart timestamps describe the start of a candle; research uses its close.

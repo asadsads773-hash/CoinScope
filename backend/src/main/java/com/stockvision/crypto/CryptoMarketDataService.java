@@ -133,19 +133,19 @@ public class CryptoMarketDataService {
             tickers.add(toTicker(raw, instId, volume24h.toPlainString(), volumeCcy24h == null ? null : volumeCcy24h.toPlainString()));
         }
         for (StreamCandle raw : rawCandles) {
-            if (raw == null || raw.bar() == null || !Set.of("1m", "15m", "1H", "4H").contains(raw.bar())) {
+            if (raw == null || raw.bar() == null || !Set.of("1m", "15m", "1H", "4H", "1W").contains(raw.bar())) {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid candle stream period.");
             }
             String instId = validateInstId(raw.instId());
             HistorySelection selection = historySelection(null, raw.bar());
             String bar = selection.bar();
             JsonNode row = raw.data();
-            if (!Set.of("1m", "15m", "1H", "4H").contains(raw.bar()) || row == null || !row.isArray() || row.size() < 9
+            if (!Set.of("1m", "15m", "1H", "4H", "1W").contains(raw.bar()) || row == null || !row.isArray() || row.size() < 9
                     || !Set.of("0", "1").contains(row.path(8).asText())) {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid candle stream record.");
             }
             Instant candleTime = validateStreamTimestamp(row.path(0).asText());
-            if (candleTime.toEpochMilli() % selection.intervalMillis() != 0) {
+            if (!CandleTimeframes.aligned(candleTime, bar, selection.intervalMillis())) {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Candle timestamp does not match its period.");
             }
             BigDecimal open = validateMarketDecimal(row.path(1), true);
@@ -265,6 +265,7 @@ public class CryptoMarketDataService {
                     int previousSize = apiByTime.size();
                     var fetchedPage = new TreeMap<String, Candle>();
                     addCandles(fetchedPage, values);
+                    validateWeeklyCandles(selection.bar(), fetchedPage.values());
                     if (fetchedPage.isEmpty()) {
                         if (!historical) {
                             // The recent endpoint only exposes 1440 candles. Its
@@ -354,8 +355,9 @@ public class CryptoMarketDataService {
                 case "15m" -> new HistorySelection("15m", 300, 900_000L);
                 case "1H" -> new HistorySelection("1H", 300, 3_600_000L);
                 case "4H" -> new HistorySelection("4H", 300, 14_400_000L);
+                case "1W" -> new HistorySelection("1W", 300, 604_800_000L);
                 default -> throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
-                        "Bar must be one of 1m, 15m, 1H or 4H.");
+                        "Bar must be one of 1m, 15m, 1H, 4H or 1W.");
             };
         } else {
             String range = rawRange == null ? "1M" : rawRange.toUpperCase(Locale.ROOT);
@@ -386,9 +388,21 @@ public class CryptoMarketDataService {
     }
 
     private List<Candle> readCachedCandles(String instId, String bar, Long before, int limit) {
-        return candleHistoryRepository.readDescending(instId, bar, before, limit).stream()
+        List<Candle> candles = candleHistoryRepository.readDescending(instId, bar, before, limit).stream()
                 .sorted(java.util.Comparator.comparing(Candle::datetime))
                 .toList();
+        validateWeeklyCandles(bar, candles);
+        return candles;
+    }
+
+    private static void validateWeeklyCandles(String bar, java.util.Collection<Candle> candles) {
+        if (!"1W".equals(bar)) return;
+        for (Candle candle : candles) {
+            if (!CandleTimeframes.aligned(Instant.parse(candle.datetime()), bar, 604_800_000L)) {
+                throw new ResponseStatusException(HttpStatus.BAD_GATEWAY,
+                        "Weekly candles must open at Monday 00:00 in Asia/Shanghai.");
+            }
+        }
     }
 
     private JsonNode requestData(String path, String instId, String bar, Integer limit, String after) {

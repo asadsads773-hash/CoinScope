@@ -4,7 +4,7 @@ import { queueStreamCandles } from '../utils/streamArchive'
 import { isValidInstrument } from '../utils/instruments'
 import { useMarketStore } from '../stores/market'
 
-const BARS = ['1m', '15m', '1H', '4H']
+const BARS = ['15m', '1H', '4H', '1W']
 const PUBLIC_PATH = import.meta.env.VITE_OKX_WS_URL || '/okx-ws/ws/v5/public'
 const CANDLE_PATH = import.meta.env.VITE_OKX_CANDLE_WS_URL || PUBLIC_PATH.replace(/\/public\/?$/, '/business')
 const WS_URL = /^wss?:\/\//i.test(CANDLE_PATH) ? CANDLE_PATH

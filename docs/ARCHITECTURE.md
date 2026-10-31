@@ -8,7 +8,7 @@
 
 | 部分 | 技术与运行方式 | 本机入口 | 存储 |
 | --- | --- | --- | --- |
-| 页面 | Vue 3、Pinia、Vue Router、ECharts；浏览器执行 Vue | `http://localhost:5173`；可选预览 5174 | 自选由匿名 Cookie 隔离并持久化到研究库；localStorage 保留迁移来源与失败重试队列 |
+| 页面 | Vue 3、Pinia、Vue Router、ECharts；浏览器执行 Vue | `http://localhost:5173`；可选预览 5174 | 账号密码登录，以 HttpOnly Cookie 维持会话；自选按登录账号持久化到研究库，localStorage 按账号保留失败重试队列 |
 | 前端容器 | Node 24 + Vite 开发服务器，源码挂载到 `/app` | 5173 | `frontend-node-modules` 依赖卷 |
 | 后端容器 | Java 21、Spring Boot 3.5.16、Spring MVC、Spring Data JPA、JdbcTemplate | 8080 | K 线写入 MySQL 并归档到 ClickHouse |
 | 量化容器 | Python 3.13、官方 vn.py 4.5.0 / CTA 1.5.0，无桌面实时策略及回测 | 仅本机 8091，由 Java 调用 | 实时实例状态及委托归属由 Java 写 MySQL；回测独立返回结果 |
@@ -45,7 +45,7 @@ flowchart LR
         RD[(专用 MySQL market_research)]
         RH[(ClickHouse coinscope_watchlist)]
         V -->|自选 / 研究 / 历史读取| RA
-        RA -->|匿名收藏 / 六周期断点 / 热层| RD
+        RA -->|账号收藏 / 六周期断点 / 热层| RD
         RA -->|已收盘归档 / 历史读取| RH
         RA -->|只读研究计算| RC
     end
@@ -79,7 +79,7 @@ WebSocket 数据目前先到浏览器，由浏览器通过 `/api/crypto/stream/a
 
 自选页 `/watchlist` 分开管理现货与永续，点击品种进入详情，按所选周期和截止日期查看 MA50／MA120、RSI14、MACD、布林带与行情倾向。默认最新已收盘日线，也可点击正式 K 线选择收盘时点；列表不再批量展示研判。无需模型训练；`/paper-trading` 跳转到自选页。旧模型工作台源码及结果、虚拟现货账本和 API 保留，不迁移或删除历史账户与成交；原适配归属见 [VNPY_INTEGRATION.md](VNPY_INTEGRATION.md)。
 
-收藏使用服务端匿名 HttpOnly、SameSite=Lax Cookie，同一浏览器访问 localhost 的 5173／5174 共用自选身份。按精确 `instId` 添加／删除，现货与永续互不联删；首次合并旧 localStorage 时保留服务端删除标记，旧标签页不能以整份旧列表覆盖新收藏或复活删除项。失败时保留本地收藏与逐品种待提交操作，恢复后重试；迟到读取不能覆盖刚完成的修改。该 Cookie 提供访客隔离，不代表正式登录。
+收藏归属由服务端登录账号确定，同一浏览器访问 localhost 的 5173／5174 共用 HttpOnly、SameSite=Lax 登录 Cookie。主后端和独立研究后端通过共享认证数据库读取相同用户与 Spring Session JDBC 会话。按精确 `instId` 添加／删除，现货与永续互不联删；服务端删除标记避免旧标签页复活删除项。失败时按账号保留本地收藏与逐品种待提交操作，恢复后重试；迟到读取不能覆盖刚完成的修改。配置和接口见 [登录模块](LOGIN.md)。
 
 市场研究与量化策略选项加入自选品种。现货自选可显式映射对应永续作为候选，不自动建立合约收藏。合法 USDT 永续的 P0/P1 使用该合约真实 K 线；BTC／ETH 配对模型和高级公开指标按实际覆盖范围显示 `unsupported`，不拿其他品种的数据替代。模拟启动仍需所选合约自己的规格与交易后台校验，实际运行服务的支持范围以该服务为准。
 
@@ -87,7 +87,9 @@ WebSocket 数据目前先到浏览器，由浏览器通过 `/api/crypto/stream/a
 
 原 `BacktestingEngine` 与 `/api/quant/backtests` 历史回测接口继续保留，资金模型和结果独立于 OKX 模拟账户；规则见 [QUANT_STRATEGIES.md](QUANT_STRATEGIES.md)。
 
-新闻、个人中心仍为占位页面；正式登录和真实资金下单尚未实现。预测服务只提供研究结果，官方模拟盘 CTA 策略继续独立执行和记录。
+量化页独立的 `/api/quant/robustness` 使用真实 SWAP 历史和公开合约规格，对当前固定参数检查全区间、连续三段和双倍交易成本。它不读取账户或调用实时策略注册表，复用历史读取及官方撮合，并按实时适配器数量约束处理合约单位。结果包括末仓退出成本和从初始本金开始的日末回撤，方法及限制见 [QUANT_ROBUSTNESS.md](QUANT_ROBUSTNESS.md)。
+
+已实现管理员配置账号密码登录、BCrypt 密码哈希、Cookie 会话与 CSRF 校验；新闻仍为占位页面，真实资金下单尚未实现。预测服务只提供研究结果，官方模拟盘 CTA 策略继续独立执行和记录。
 
 ## 3. 代码分层与数据流
 
@@ -201,11 +203,11 @@ flowchart TD
 
 `OKXDemoGateway` 的私有请求按 ISO 毫秒 UTC 时间、方法、包含查询的路径和原始 JSON body 做 HMAC-SHA256 / Base64 签名。所有请求的 `x-simulated-trading` 固定为 `1`，域名限定官方 HTTPS，认证不跟随重定向。后端读取三项 `OKX_DEMO_*` 凭据；浏览器及 Python 不接收密钥。
 
-启动要求支持合约的账户模式、`net_mode`、品种空仓且无挂单；数据库唯一键确保同品种仅一个运行实例。合约数量以张计，实际委托单位为 `策略单位 × unitVolume`；`lotSz`、`minSz`、`tickSz` 来自官方模拟合约规格，`ctVal` 单独解释合约面值。下单使用 cross / net，平仓带 `reduceOnly`，不修改用户账户模式和杠杆。
+启动要求支持合约的账户模式及 `net_mode`，实例不设固定数量上限，同合约和模板可同时运行多个实例；活动键按实例 ID 唯一。委托按实例持久归属，策略持仓来自自身累计成交，账户净仓与全部受管策略合并持仓对账。合约数量以张计，实际委托单位为 `策略单位 × unitVolume`；`lotSz`、`minSz`、`tickSz` 来自官方模拟合约规格，`ctVal` 单独解释合约面值。下单使用 cross / net；共享合约的虚拟平仓按组合净仓路由并持久化最终 `reduceOnly` 参数，不修改用户账户模式和杠杆。
 
 客户端 UUID 委托归属在 HTTP 下单之前写入 `quant_live_order`。查询不确定时不换 ID 重发；委托接受后查询真实状态，按实际累计成交和均价计算官方回调的增量成交。策略外挂单或持续的持仓不一致会停止实例。
 
-停止只撤自身订单与本地停止单，保留已成交持仓；撤单未确认保持 `STOPPING` 并重试。Java 或 Python 重启后旧策略进入停止清理，不自动继续执行，用户处理残留持仓后重新启动。详细流程和已验证范围见 [实时量化说明](QUANT_LIVE_TRADING.md)。
+停止只撤自身订单与本地停止单，保留已成交持仓及其原实例账本；撤单未确认保持 `STOPPING` 并重试。Java 或 Python 重启后旧策略进入停止清理，不自动继续执行；可以另开实例，原成交仓位继续计入受管合并净仓。详细流程和已验证范围见 [实时量化说明](QUANT_LIVE_TRADING.md)。
 
 ## 4. 数据库
 
@@ -224,7 +226,7 @@ K 线已采用 MySQL + ClickHouse 分层结构：
 | 自选身份与收藏 | 专用 MySQL `market_research` 中的 `market_watchlist_owner / market_watchlist_item` | 匿名访客版本、精确品种收藏及永久删除标记；旧浏览器列表迁移不复活删除项 |
 | 自选历史断点 | 专用 MySQL `market_research.market_watchlist_history_job` | 六周期回补与增量游标、重试时间、实际写入或更新计数 |
 | 自选历史冷热层 | 研究 MySQL `market_candle_hot / market_candle_outbox`；ClickHouse `coinscope_watchlist.market_candle_history` | 独立行情与归档范围；复用冷热读写、版本去重和回读核对 |
-| 实时策略实例 | MySQL `quant_live_session` | 参数、生命周期、行情游标、运行变量、日志和同品种唯一运行键 |
+| 实时策略实例 | MySQL `quant_live_session` | 参数、生命周期、行情游标、运行变量、日志和实例唯一运行键 |
 | 实时委托归属 | MySQL `quant_live_order` | 客户端 UUID、交易所订单 ID、实际状态和停止／重启撤单依据 |
 
 新 K 线量额改为 DECIMAL(36,18)，价格精度不变。state=0/1/2 分别为未知／未收盘／已收盘；训练只用2。迁移旧 NULL 状态不会推定为已收盘。

@@ -101,12 +101,100 @@ class CandleOutlookServiceTest {
         assertEquals("2026-10-07T16:00:00Z", beforeMidnight.candleCloseTime());
     }
 
-    @ParameterizedTest @ValueSource(strings = {"1m", "5m", "15m", "1H", "4H", "1D"})
+    @ParameterizedTest @ValueSource(strings = {"1m", "5m", "15m", "1H", "4H", "1D", "1W"})
     void everySupportedPeriodReportsItsActualClosedWindow(String bar) {
         seed(NOW, bar, 200);
         var value = service.getOutlook("BTC-USDT", bar, NOW.toString());
         assertEquals("READY", value.status()); assertEquals(bar, value.timeframe());
         assertEquals(Instant.ofEpochMilli(boundary(NOW, bar)).toString(), value.candleCloseTime());
+        if ("4H".equals(bar)) assertEquals("READY", value.tradePlan().status());
+        else assertNull(value.tradePlan());
+    }
+
+    @Test void weeklyOutlookClosesExactlyAtMondayMidnightInBeijing() {
+        Instant monday = Instant.parse("2026-10-04T16:00:00Z"); seed(monday, "1W", 200);
+        var atClose = service.getOutlook("BTC-USDT", "1W", "2026-10-05T00:00:00+08:00");
+        assertEquals("READY", atClose.status()); assertEquals("2026-09-27T16:00:00Z", atClose.candleOpenTime());
+        assertEquals(monday.toString(), atClose.candleCloseTime()); assertNull(atClose.tradePlan());
+        assertTrue(atClose.summary().contains("周 K 线")); assertFalse(atClose.summary().contains("日线"));
+        assertTrue(atClose.candles().stream().allMatch(candle -> Instant.parse(candle.datetime()).atOffset(ZoneOffset.ofHours(8))
+                .getDayOfWeek() == java.time.DayOfWeek.MONDAY));
+        Instant before = monday.minusMillis(1); seed(before, "1W", 200);
+        var beforeClose = service.getOutlook("BTC-USDT", "1W", before.toString());
+        assertEquals("2026-09-27T16:00:00Z", beforeClose.candleCloseTime());
+        verify(client, never()).get(eq("/api/v5/market/ticker"), anyMap());
+    }
+
+    @Test void weeklyWindowRequiresEnoughContinuousClosedCandlesAndRejectsUtcMondayAlignment() {
+        seed(NOW, "1W", 60);
+        var shortHistory = service.getOutlook("QQQ-USDT-SWAP", "1W", NOW.toString());
+        assertEquals("INSUFFICIENT_DATA", shortHistory.status()); assertEquals(60, shortHistory.barCount());
+        assertNull(shortHistory.indicators().ma120()); assertNull(shortHistory.tradePlan());
+        seed(NOW, "1W", 200); rows.remove(80);
+        var gap = service.getOutlook("ETH-USDT", "1W", NOW.toString());
+        assertEquals("INSUFFICIENT_DATA", gap.status()); assertNull(gap.indicators().ma50());
+        seed(NOW, "1W", 200);
+        long invalid = Instant.parse("2026-09-28T00:00:00Z").toEpochMilli();
+        rows.get(0).set(0, mapper.getNodeFactory().textNode(Long.toString(invalid)));
+        var failure = assertThrows(ResponseStatusException.class, () -> service.getOutlook("BTC-USDT", "1W", NOW.toString()));
+        assertEquals(502, failure.getStatusCode().value());
+    }
+
+    @Test void weeklyCacheExpiresAtTheNextBeijingMondayBoundary() {
+        now = Instant.parse("2026-10-04T15:59:50Z"); seed(now, "1W", 200);
+        var before = service.getOutlook("BTC-USDT", "1W", null);
+        assertEquals("2026-09-27T16:00:00Z", before.candleCloseTime());
+        now = now.plusSeconds(5);
+        assertEquals(before.updatedAt(), service.getOutlook("BTC-USDT", "1W", null).updatedAt());
+        verify(client, times(2)).get(anyString(), anyMap());
+        now = Instant.parse("2026-10-04T16:00:00Z"); seed(now, "1W", 200);
+        assertEquals(now.toString(), service.getOutlook("BTC-USDT", "1W", null).candleCloseTime());
+        verify(client, times(4)).get(anyString(), anyMap());
+    }
+
+    @Test void fourHourTradePlanUsesHistoricalClosedWindowAndCannotReadCurrentOrFutureSpikes() {
+        Instant asOf = NOW.minusSeconds(86_400); seed(asOf, "4H", 200);
+        var baseline = service.getOutlook("BTC-USDT-SWAP", "4H", asOf.toString());
+        assertEquals("READY", baseline.tradePlan().status());
+        assertEquals(baseline.price(), baseline.tradePlan().referencePrice());
+        assertEquals(baseline.candleCloseTime(), baseline.tradePlan().candleCloseTime());
+        assertEquals(Instant.parse(baseline.candleCloseTime()).plusSeconds(14_400).toString(), baseline.tradePlan().validUntil());
+        service = new CandleOutlookService(client, clock);
+        doAnswer(invocation -> {
+            Map<String, String> query = invocation.getArgument(1);
+            ArrayNode result = page(query);
+            if (query.get("after").equals(Long.toString(asOf.toEpochMilli()))) {
+                long boundary = boundary(asOf, "4H");
+                result.set(98, row(boundary, 99999999, false));
+                result.set(99, row(boundary + 14_400_000, 88888888, true));
+            }
+            return result;
+        }).when(client).get(anyString(), anyMap());
+        var filtered = service.getOutlook("BTC-USDT-SWAP", "4H", asOf.toString());
+        assertEquals(baseline.tradePlan(), filtered.tradePlan());
+        assertEquals(baseline.price(), filtered.price()); assertEquals(200, filtered.barCount());
+        verify(client, never()).get(eq("/api/v5/market/ticker"), anyMap());
+    }
+
+    @Test void fourHourCachedCopyKeepsOriginalPlanAndMissingOrShortWindowSuppressesLevels() {
+        seed(NOW, "4H", 200);
+        var first = service.getOutlook("BTC-USDT", "4H", null);
+        now = NOW.plusSeconds(5);
+        var cached = service.getOutlook("BTC-USDT", "4H", null);
+        assertSame(first.tradePlan(), cached.tradePlan()); assertEquals(now.toString(), cached.asOf());
+        verify(client, times(2)).get(anyString(), anyMap());
+        seed(NOW, "4H", 200); rows.remove(80);
+        var gap = service.getOutlook("ETH-USDT", "4H", NOW.toString());
+        assertEquals("INSUFFICIENT_DATA", gap.status()); assertEquals("UNAVAILABLE", gap.tradePlan().status());
+        assertTrue(gap.tradePlan().setups().isEmpty()); assertNull(gap.tradePlan().support());
+        seed(NOW, "4H", 60);
+        var shortHistory = service.getOutlook("ETH-USDT-SWAP", "4H", NOW.toString());
+        assertEquals("UNAVAILABLE", shortHistory.tradePlan().status()); assertNull(shortHistory.tradePlan().atr14());
+        assertEquals(shortHistory.price(), shortHistory.tradePlan().referencePrice());
+        seed(NOW, "4H", 0);
+        var empty = service.getOutlook("BTC-USDT-SWAP", "4H", NOW.toString());
+        assertEquals("UNAVAILABLE", empty.tradePlan().status()); assertNull(empty.tradePlan().referencePrice());
+        assertNull(empty.tradePlan().candleCloseTime());
     }
 
     @Test void missingLatestClosedCandleOrInternalGapDisablesBiasInsteadOfUsingAnEarlierOrDisconnectedWindow() {
@@ -229,9 +317,14 @@ class CandleOutlookServiceTest {
     }
     private static long interval(String bar) {
         return switch (bar) { case "1m" -> 60_000; case "5m" -> 300_000; case "15m" -> 900_000;
-            case "1H" -> 3_600_000; case "4H" -> 14_400_000; case "1D" -> 86_400_000; default -> throw new IllegalArgumentException(); };
+            case "1H" -> 3_600_000; case "4H" -> 14_400_000; case "1D" -> 86_400_000;
+            case "1W" -> 604_800_000; default -> throw new IllegalArgumentException(); };
     }
     private static long boundary(Instant at, String bar) {
+        if ("1W".equals(bar)) {
+            long mondayAnchor = Instant.parse("2026-10-04T16:00:00Z").toEpochMilli();
+            return mondayAnchor + Math.floorDiv(at.toEpochMilli() - mondayAnchor, interval(bar)) * interval(bar);
+        }
         long phase = "1D".equals(bar) ? 28_800_000 : 0;
         return Math.floorDiv(at.toEpochMilli() + phase, interval(bar)) * interval(bar) - phase;
     }

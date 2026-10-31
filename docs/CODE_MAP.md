@@ -1,6 +1,6 @@
 # 全部业务代码索引
 
-更新：2026-10-14。源码按职责列出，生成目录 `backend/target`、`frontend/dist`、依赖目录及截图产物不作为业务源码。架构与自动技术面见 [ARCHITECTURE.md](ARCHITECTURE.md)。
+更新：2026-10-25。源码按职责列出，生成目录 `backend/target`、`frontend/dist`、依赖目录及截图产物不作为业务源码。架构与自动技术面见 [ARCHITECTURE.md](ARCHITECTURE.md)，账号配置见 [LOGIN.md](LOGIN.md)。
 
 ## 后端：`backend/src/main/java/com/stockvision/`
 
@@ -8,6 +8,10 @@
 | --- | --- |
 | `CoinScopeApplication.java` | Spring Boot启动和组件扫描；不自动启动历史导入 |
 | `common/ApiExceptionHandler.java` | 将 `ResponseStatusException` 转成 ProblemDetail 错误 |
+| `auth/AuthController.java`、`AuthSecurityConfiguration.java` | 本站账号密码登录、会话状态、退出、CSRF 校验、业务 API 鉴权及登录失败限流 |
+| `auth/AuthStore.java`、`AuthPrincipal.java` | 管理员初始账号、BCrypt 哈希、稳定账户 UUID 和可持久化的登录身份 |
+| `auth/AuthDataConfiguration.java` | 独立共享认证数据源和 Spring Session JDBC 表；研究、交易业务库保持独立 |
+| `auth/AccountIdentityFilter.java` | 用登录身份覆盖账户请求头，避免客户端伪造账户归属 |
 | `config/OkxMarketConfiguration.java` | 公共 RestClient，配置上游域名、连接／读取8秒超时 |
 | `crypto/OkxPublicClient.java` | 共享 REST 传输、上游响应code处理，报价／K线／资金费率共用 |
 | `crypto/TechnicalOutlook.java`、`TechnicalOutlookController.java`、`TechnicalOutlookService.java`、`TechnicalOutlookCalculator.java` | 兼容自动日线接口与共用 MA50／120、Wilder RSI、MACD、布林带计算；原批量卡片已退出自选页 |
@@ -19,7 +23,7 @@
 | `crypto/CryptoOptionsMetrics.java`、`CryptoOptionsService.java`、`CryptoOptionsController.java` | BTC / ETH 当前未到期期权 OI 与最近到期近似平值 Call / Put IV；元数据核对覆盖范围，到期时缓存失效，缺失覆盖不返回部分汇总冒充总量 |
 | `crypto/CryptoMarketController.java` | HTTP入口；委托报价历史、导入、成交额、资金费率服务 |
 | `crypto/CryptoMarketDataService.java` | 品种校验、报价转换、REST保存、历史分页/数据库合并、实时批次校验与入库；不计算预测 |
-| `crypto/WatchlistController.java`、`WatchlistRegistry.java` | 匿名 HttpOnly / SameSite=Lax Cookie 自选身份、跨 localhost 端口共用收藏；按精确品种单项添加／删除、事务行锁和版本号；旧收藏合并迁移保留删除墓碑 |
+| `crypto/WatchlistController.java`、`WatchlistRegistry.java` | 登录账户自选身份、跨 localhost 端口共用收藏；按精确品种单项添加／删除、事务行锁和版本号；旧收藏合并迁移保留删除墓碑 |
 | `crypto/WatchlistHistoryJobStore.java` | 专用 MySQL `market_watchlist_history_job`：六周期回补／增量游标、写入或更新计数、已存范围、重试状态；最后一位访客删除后停止调度，记录与行情保留 |
 | `crypto/WatchlistHistorySyncService.java` | 独立线程逐页回补自选全部可用 `1m / 5m / 15m / 1H / 4H / 1D` 历史，校验正式已收盘数据；写入成功后推进持久断点，完成后追更／停机补齐，不恢复旧 48 个 PAUSED 批量任务 |
 | `crypto/CryptoTicker.java` | 报价 DTO，包含24h量、币种量、现货成交额 |
@@ -88,15 +92,18 @@
 | `QuantServiceClient.java` | 内部模板、回测、实时 start / step / ack / stop 调用和错误转换 |
 | `QuantTradingService.java` | 历史分页、排序去重和连续性检查；回测结果来源范围及实时永续预热／新增已收盘 K 线 |
 | `QuantTradingController.java` | `/api/quant/templates` 和 `/api/quant/backtests` |
+| `QuantRobustnessRequest.java`、`QuantRobustnessService.java`、`QuantRobustnessController.java` | `/api/quant/robustness` 固定参数时间分段研究；输入早拒绝、公开合约规格与真实 SWAP 行情，不读取账户或发送交易 |
 | `OKXDemoGateway.java` | 官方模拟盘固定请求头、HTTPS 域限制、HMAC 签名、真实账户／合约／报价、幂等查单下单、撤单和实际回执规范化 |
 | `QuantLiveRequest.java` | 实时模板参数、合法 USDT 永续品种、策略单位张数与价格精度边界；保留 SOL／XRP 禁用 |
 | `QuantLiveModels.java` | 实时实例、归属记录和账户快照的 API 模型 |
-| `QuantLiveSchema.java` | `quant_live_session`、`quant_live_order` 建表及同品种唯一运行键 |
+| `QuantLiveSchema.java` | `quant_live_session`、`quant_live_order` 建表、实例活动键及订单意图兼容迁移 |
 | `QuantLiveRepository.java` | 实例状态、运行变量、客户端 UUID 委托归属、真实订单状态和重启清理标记 |
-| `QuantLiveService.java` | 空仓无挂单检查、预热启动、交易意图执行、回执核对、手动停止及重启撤自身挂单 |
+| `QuantLiveService.java` | 多实例预热启动、受管账户核对、交易意图执行、回执核对、单实例停止及重启撤自身挂单 |
+| `QuantLivePortfolio.java` | 按实例持久成交的虚拟仓位、同合约合并净仓对账、独立快照、平仓预留及持久化下单路由 |
 | `QuantLiveController.java` | `/api/quant/live/state`、`/sessions`、`/sessions/{sessionId}/stop` 与只读单合约 `/instruments/{instId}` 实际规格 |
 | `QuantLiveWorker.java` | 独立于页面的后台轮询，每轮完成后等待 5 秒，持续执行与停止清理 |
 | `quant/runner.py` | 九个原始模板与五个自定义模板注册、参数与优先级、按模板预热、调用官方回测引擎和结果序列化 |
+| `quant/robustness.py` | 按实时数量规则执行的全区间及三段回测；逐成交基础/双倍成本、末仓退出储备、从本金开始的日末回撤与输入摘要 |
 | `quant/live.py` | CTA LIVE 引擎接口、已收盘信号去重、本地停止单、真实累计成交回调；自定义动态数量向下取整与精确平仓 |
 | `quant/indicators.py`、`quant/strategies.py` | 因果 ADX、TSMOM、Z-Score、Supertrend、Squeeze 与共享波动率目标仓位缩放；独立自定义 CTA 模板 |
 | `quant/research.py` | 只读候选信号与 P2 订单流、费率、同步配对价差；样本外残差与数据充分性检查，不调用执行注册表 |
@@ -181,6 +188,7 @@
 | `utils/instruments.js` | 品种规范化、概览列表、现货／永续映射、黄金代码、名称／单位、SOL/XRP禁用规则 |
 | `utils/watchlistMarkets.js` | 已保存收藏按实际市场筛选并按交易代码去重；添加时处理黄金 XAUT／XAU 对应及 QQQ 仅合约；切换时不合并或生成另一市场收藏 |
 | `utils/researchInstruments.js` | 市场研究／量化基准与自选候选去重；现货显式映射实际永续、QQQ 仅合约、XAUT 对应 XAU；不修改收藏，不凭候选推断合约存在 |
+| `components/QuantRobustnessPanel.vue`、`composables/useQuantRobustness.js`、`utils/quantRobustness.js` | 固定参数分段/双倍成本研究面板；独立于账户连接，校验结果身份与参数，切换取消并清除旧证据 |
 | `utils/format.js` | 价格、涨跌、时间、量额和资金费率显示格式 |
 | `utils/api.js` | Axios `/api`客户端，默认12秒超时；成交额首次补齐请求单独60秒 |
 

@@ -33,6 +33,7 @@ function createMarket(api) {
   setActivePinia(createPinia())
   const { useMarketStore } = loadSource('stores/market.js', {
     defineStore, ref, api, isRemovedInstrument, isValidInstrument, normalizeInstId,
+    accountWatchlistKeys: () => ({ watchlist: 'coinscope.watchlist', pending: 'coinscope.watchlist.pending' }), claimLegacyWatchlist() {},
     archiveError: ref(''), localStorage: { getItem: () => null, setItem() {} },
   }, ['useMarketStore'])
   return useMarketStore()
@@ -207,11 +208,12 @@ function tickerFeed(acceptTicker = true) {
 test('REST ticker fallback starts while WebSocket is connecting and times out stalled handshakes', () => {
   const { runtime, refreshes } = tickerFeed()
   assert.ok(refreshes() >= 1)
-  assert.equal(runtime.has('interval', 200), true)
+  assert.equal(runtime.has('interval', 5000), true)
+  assert.equal(runtime.has('interval', 200), false)
   assert.equal(runtime.has('timeout', 10_000), true)
   runtime.run('timeout', 10_000)
   assert.equal(runtime.Socket.instances[0].readyState, runtime.Socket.CLOSED)
-  assert.equal(runtime.has('interval', 200), true)
+  assert.equal(runtime.has('interval', 5000), true)
   assert.equal(runtime.has('timeout', 1000), true)
   runtime.unmount()
 })
@@ -221,10 +223,10 @@ test('opening a socket keeps REST active until an accepted quote reaches the UI'
   const socket = runtime.Socket.instances[0]
   socket.emit('open')
   assert.equal(runtime.has('timeout', 10_000), false)
-  assert.equal(runtime.has('interval', 200), true)
+  assert.equal(runtime.has('interval', 5000), true)
   socket.emit('message', { data: JSON.stringify({ data: [rawTicker(timestamp)] }) })
   runtime.run('timeout', 200)
-  assert.equal(runtime.has('interval', 200), false)
+  assert.equal(runtime.has('interval', 5000), false)
   assert.equal(market.feedMode, 'websocket')
   assert.equal(archived.length, 1)
   assert.equal(committed(), 1)
@@ -237,7 +239,7 @@ test('rejected WebSocket quotes do not disable REST fallback', () => {
   socket.emit('open')
   socket.emit('message', { data: JSON.stringify({ data: [rawTicker(timestamp)] }) })
   runtime.run('timeout', 200)
-  assert.equal(runtime.has('interval', 200), true)
+  assert.equal(runtime.has('interval', 5000), true)
   assert.equal(archived.length, 0)
   assert.equal(committed(), 0)
   runtime.unmount()
@@ -273,9 +275,19 @@ test('candle REST fallback submits official responses for every supported bar', 
   const values = [candle(timestamp)]
   const feed = candleFeed(async (url, config) => { calls.push({ url, config }); return { data: { candles: values } } })
   await settle()
-  assert.deepEqual(calls.map(call => call.config.params.bar), ['1m', '15m', '1H', '4H'])
-  assert.deepEqual(feed.committed.map(item => item.bar), ['1m', '15m', '1H', '4H'])
+  assert.deepEqual(calls.map(call => call.config.params.bar), ['15m', '1H', '4H', '1W'])
+  assert.deepEqual(feed.committed.map(item => item.bar), ['15m', '1H', '4H', '1W'])
   assert.ok(feed.committed.every(item => item.instId === 'BTC-USDT' && item.values === values))
+  feed.runtime.unmount()
+})
+
+test('chart streaming subscribes to weekly candles instead of the removed one-minute option', () => {
+  const feed = candleFeed(async () => ({ data: { candles: [] } }))
+  const socket = feed.runtime.Socket.instances[0]
+  socket.emit('open')
+  const subscription = socket.sent.map(value => JSON.parse(value)).find(value => value.op === 'subscribe')
+  assert.deepEqual(subscription.args.map(value => value.channel), ['candle15m', 'candle1H', 'candle4H', 'candle1W'])
+  assert.ok(subscription.args.every(value => value.instId === 'BTC-USDT'))
   feed.runtime.unmount()
 })
 
@@ -318,13 +330,14 @@ test('opening candle WebSocket aborts fallback and ignores its late response', a
   feed.runtime.unmount()
 })
 
-test('page routes load lazily and the removed market list redirects to the dashboard', () => {
+test('page routes load lazily and the removed market list redirects to the dashboard', async () => {
   let beforeEach
   const { router } = loadSource('router/index.js', {
     createWebHistory: () => ({}), createRouter: options => ({ ...options, beforeEach(guard) { beforeEach = guard } }),
     isRemovedInstrument, normalizeInstId,
+    refreshSession: async () => ({ user: { username: 'admin' } }), safeReturnPath: value => value || '/',
   }, ['router'])
-  assert.deepEqual(Array.from(router.routes, route => route.path), ['/', '/markets', '/markets/:instId', '/watchlist', '/market-research', '/paper-trading', '/quant-strategies', '/news', '/profile'])
+  assert.deepEqual(Array.from(router.routes, route => route.path), ['/login', '/', '/markets', '/markets/:instId', '/watchlist', '/market-research', '/paper-trading', '/quant-strategies', '/news', '/profile'])
   const marketRoute = router.routes.find(route => route.path === '/markets')
   assert.equal(marketRoute.redirect.name, 'dashboard')
   assert.equal(marketRoute.component, undefined)
@@ -332,5 +345,5 @@ test('page routes load lazily and the removed market list redirects to the dashb
   assert.equal(retiredForecastRoute.redirect.name, 'watchlist')
   assert.equal(retiredForecastRoute.component, undefined)
   assert.ok(router.routes.filter(route => !route.redirect).every(route => typeof route.component === 'function'))
-  assert.equal(beforeEach({ name: 'crypto-detail', params: { instId: 'SOL-USDT' } }).name, 'dashboard')
+  assert.equal((await beforeEach({ name: 'crypto-detail', params: { instId: 'SOL-USDT' } })).name, 'dashboard')
 })

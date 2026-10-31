@@ -4,8 +4,12 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.stockvision.config.OkxMarketConfiguration;
 import java.io.IOException;
 import java.math.BigDecimal;
+import java.net.InetSocketAddress;
+import java.net.Proxy;
+import java.net.ProxySelector;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -38,6 +42,7 @@ public class OKXDemoGateway {
     private static final DateTimeFormatter TIMESTAMP = new DateTimeFormatterBuilder().appendInstant(3).toFormatter();
     private final ObjectMapper mapper;
     private final HttpClient client;
+    private final HttpClient publicClient;
     private final URI base;
     private final String apiKey;
     private final String secretKey;
@@ -53,17 +58,36 @@ public class OKXDemoGateway {
             @Value("${OKX_API_BASE_URL:https://openapi.okx.com}") String baseUrl,
             @Value("${OKX_DEMO_API_KEY:}") String apiKey,
             @Value("${OKX_DEMO_SECRET_KEY:}") String secretKey,
-            @Value("${OKX_DEMO_PASSPHRASE:}") String passphrase) {
+            @Value("${OKX_DEMO_PASSPHRASE:}") String passphrase,
+            @Value("${coinscope.okx.http-proxy:}") String publicHttpProxy) {
         this(mapper, HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5))
-                .followRedirects(HttpClient.Redirect.NEVER).build(), baseUrl, apiKey, secretKey, passphrase,
+                .followRedirects(HttpClient.Redirect.NEVER).build(), publicHttpClient(publicHttpProxy), baseUrl, apiKey, secretKey, passphrase,
                 Clock.systemUTC(), false);
+    }
+
+    public OKXDemoGateway(ObjectMapper mapper, String baseUrl, String apiKey, String secretKey, String passphrase) {
+        this(mapper, baseUrl, apiKey, secretKey, passphrase, "");
+    }
+
+    static HttpClient publicHttpClient(String configuredProxy) {
+        HttpClient.Builder builder = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5))
+                .followRedirects(HttpClient.Redirect.NEVER);
+        Proxy proxy = OkxMarketConfiguration.parseHttpProxy(configuredProxy);
+        if (proxy != null) builder.proxy(ProxySelector.of((InetSocketAddress) proxy.address()));
+        return builder.build();
     }
 
     /** Loopback HTTP is available only to package-local tests, never via configuration. */
     OKXDemoGateway(ObjectMapper mapper, HttpClient client, String baseUrl, String apiKey,
             String secretKey, String passphrase, Clock clock, boolean allowTestLoopback) {
+        this(mapper, client, client, baseUrl, apiKey, secretKey, passphrase, clock, allowTestLoopback);
+    }
+
+    OKXDemoGateway(ObjectMapper mapper, HttpClient client, HttpClient publicClient, String baseUrl, String apiKey,
+            String secretKey, String passphrase, Clock clock, boolean allowTestLoopback) {
         this.mapper = mapper;
         this.client = client;
+        this.publicClient = publicClient;
         this.base = safeBase(baseUrl, allowTestLoopback);
         this.apiKey = apiKey == null ? "" : apiKey;
         this.secretKey = secretKey == null ? "" : secretKey;
@@ -127,8 +151,8 @@ public class OKXDemoGateway {
 
     public JsonNode instrument(String rawInstId) {
         String instId = symbol(rawInstId);
-        CachedInstrument cached = instruments.get(instId);
-        if (cached != null && clock.instant().isBefore(cached.expiry())) return cached.data().deepCopy();
+        JsonNode cached = cachedInstrument(instId);
+        if (cached != null) return cached;
         JsonNode item = first(request("GET", "/api/v5/public/instruments?instType=SWAP&instId=" + instId, null, false, false), "合约规格");
         if (!instId.equals(item.path("instId").asText()) || !"SWAP".equals(item.path("instType").asText()))
             throw upstream("OKX 返回的合约规格与请求不符。");
@@ -142,6 +166,13 @@ public class OKXDemoGateway {
             throw bad("仅支持 OKX USDT 结算的线性永续合约。");
         instruments.put(instId, new CachedInstrument(result.deepCopy(), clock.instant().plusSeconds(3600)));
         return result;
+    }
+
+    /** No network access: account-state reads must not wait for public metadata. */
+    public JsonNode cachedInstrument(String rawInstId) {
+        String instId = symbol(rawInstId);
+        CachedInstrument cached = instruments.get(instId);
+        return cached != null && clock.instant().isBefore(cached.expiry()) ? cached.data().deepCopy() : null;
     }
 
     public JsonNode ticker(String rawInstId) {
@@ -176,8 +207,22 @@ public class OKXDemoGateway {
     public JsonNode pendingOrders(String rawInstId) {
         String instId = symbol(rawInstId);
         ArrayNode result = mapper.createArrayNode();
-        for (JsonNode item : privateRequest("GET", "/api/v5/trade/orders-pending?instType=SWAP&instId=" + instId + "&limit=100", null))
-            result.add(normalizeOrder(item));
+        java.util.Set<String> seen = new java.util.HashSet<>();
+        String after = null;
+        while (true) {
+            String path = "/api/v5/trade/orders-pending?instType=SWAP&instId=" + instId + "&limit=100"
+                    + (after == null ? "" : "&after=" + after);
+            JsonNode page = privateRequest("GET", path, null);
+            for (JsonNode item : page) {
+                String id = item.path("ordId").asText();
+                if (!instId.equals(item.path("instId").asText()) || !id.matches("[0-9]+") || !seen.add(id)) {
+                    throw upstream("OKX 挂单分页返回品种不匹配或未推进的记录。");
+                }
+                result.add(normalizeOrder(item));
+            }
+            if (page.size() < 100) break;
+            after = page.get(page.size() - 1).path("ordId").asText();
+        }
         return result;
     }
 
@@ -189,6 +234,8 @@ public class OKXDemoGateway {
         String direction = intent.path("direction").asText();
         String type = intent.path("type").asText();
         String offset = intent.path("offset").asText();
+        if (intent.has("exchangeReduceOnly") && !intent.path("exchangeReduceOnly").isBoolean()) throw bad("exchangeReduceOnly 必须是布尔值。");
+        boolean reduceOnly = intent.has("exchangeReduceOnly") ? intent.path("exchangeReduceOnly").asBoolean() : "CLOSE".equals(offset);
         if (!Set.of("LONG", "SHORT").contains(direction) || !Set.of("MARKET", "LIMIT").contains(type)
                 || !Set.of("OPEN", "CLOSE").contains(offset)) throw bad("委托方向、类型或开平仓参数无效。");
         BigDecimal volume = positive(intent.path("volume"), "委托合约张数");
@@ -198,7 +245,7 @@ public class OKXDemoGateway {
             if (!direction.equals(existing.path("direction").asText()) || !type.equals(existing.path("type").asText())
                     || existing.path("volume").isNull() || volume.compareTo(existing.path("volume").decimalValue()) != 0
                     || (price != null && (existing.path("price").isNull() || price.compareTo(existing.path("price").decimalValue()) != 0))
-                    || ("CLOSE".equals(offset) != existing.path("reduceOnly").asBoolean()))
+                    || (reduceOnly != existing.path("reduceOnly").asBoolean()))
                 throw new ResponseStatusException(HttpStatus.CONFLICT, "clientOrderId 已用于另一笔委托。");
             return existing;
         } catch (ResponseStatusException exception) {
@@ -222,7 +269,7 @@ public class OKXDemoGateway {
                 .put("posSide", "net").put("side", "LONG".equals(direction) ? "buy" : "sell")
                 .put("ordType", "MARKET".equals(type) ? "market" : "limit")
                 .put("sz", volume.stripTrailingZeros().toPlainString()).put("clOrdId", clOrdId)
-                .put("reduceOnly", "CLOSE".equals(offset));
+                .put("reduceOnly", reduceOnly);
         if (price != null) body.put("px", price.stripTrailingZeros().toPlainString());
         first(request("POST", "/api/v5/trade/order", body, true, true), "下单回执");
         // An accepted placement is not a fill. Return only the exchange's queried state.
@@ -262,7 +309,8 @@ public class OKXDemoGateway {
             if (expiring) builder.header("expTime", Long.toString(clock.millis() + 5000));
             builder.method(method, serialized.isEmpty() ? HttpRequest.BodyPublishers.noBody()
                     : HttpRequest.BodyPublishers.ofString(serialized, StandardCharsets.UTF_8));
-            HttpResponse<String> response = client.send(builder.build(), HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            HttpClient transport = authenticated ? client : publicClient;
+            HttpResponse<String> response = transport.send(builder.build(), HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
             if (response.statusCode() >= 300 && response.statusCode() < 400) throw upstream("OKX 接口返回重定向，已拒绝转发认证信息。");
             JsonNode result;
             try { result = mapper.readTree(response.body()); }
@@ -279,9 +327,10 @@ public class OKXDemoGateway {
             return data;
         } catch (InterruptedException exception) {
             Thread.currentThread().interrupt();
-            throw unavailable("OKX 模拟盘请求已中断，请稍后重试。");
+            throw unavailable(authenticated ? "OKX 模拟盘请求已中断，请稍后重试。" : "OKX 公开行情请求已中断，请稍后重试。");
         } catch (IOException | GeneralSecurityException | IllegalArgumentException exception) {
-            throw unavailable("无法连接 OKX 官方模拟盘，请检查网络、API 域名和凭据配置。");
+            throw unavailable(authenticated ? "无法连接 OKX 官方模拟盘，请检查网络、API 域名和凭据配置。"
+                    : "无法读取 OKX 公开合约行情，请检查公共行情连接后重试。");
         }
     }
 

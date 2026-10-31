@@ -146,7 +146,7 @@
 @media (max-width: 600px) { .quant-page { gap: 16px; } .quant-page-head { align-items: start; flex-wrap: wrap; gap: 12px; } .quant-page-head p { font-size: 12px; } .quant-source-link { height: 32px; padding: 0 9px; font-size: 11px; } .quant-settings fieldset { padding: 18px 16px 0; } .quant-template-list { grid-template-columns: minmax(0, 1fr); margin-top: 15px; } .quant-template-card { padding: 11px 12px; } .quant-run-action { padding: 18px 16px; } .quant-empty-results { min-height: 430px; padding: 36px 20px 21px; } .quant-empty-results h2 { font-size: 20px; } .quant-empty-method { gap: 10px; margin: 24px 0 28px; } .quant-empty-method > span { gap: 5px; font-size: 10px; } .quant-chart-panel { padding: 17px 12px 12px; } .quant-chart-heading h3 { font-size: 15px; } .quant-chart-heading p { font-size: 10px; } .quant-chart-heading p > span { margin-left: 7px; } .quant-chart-legend { gap: 10px; } .quant-metric { padding: 15px 13px; gap: 8px; } .quant-metric > strong { font-size: 21px; } .quant-metric > small { font-size: 9px; } .quant-result-heading h2 { font-size: 18px; } .quant-result-heading h2 > span { margin: 7px 0 0; display: block; } .quant-result-period { font-size: 10px; } .quant-records-heading { padding: 0 14px; gap: 0; } .quant-total-cost { font-size: 9px; } .quant-tabs { gap: 15px; } .quant-tabs button { font-size: 11px; } .quant-tabs button > span { margin-left: 4px; } .quant-notice { font-size: 11px; } .quant-result-settings { padding: 18px 15px; } }
 @media (prefers-reduced-motion: reduce) { .quant-switch i { transition: none; } }
 
-.quant-live-heading-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
+.quant-live-heading-actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 12px; min-width: 0; }
 .quant-live-heading-actions .outline-action { min-height: 34px; font-size: 11px; }
 .quant-connection-badge { display: inline-flex; align-items: center; gap: 7px; color: var(--muted); font-size: 11px; white-space: nowrap; }
 .quant-connection-badge > i { width: 6px; height: 6px; border-radius: 50%; background: var(--faint); }
@@ -186,7 +186,7 @@
 .quant-session-item:hover { background: var(--paper); }
 .quant-session-item.selected { border-color: color-mix(in srgb, var(--green) 25%, var(--surface)); background: var(--green-soft); }
 .quant-session-item > span:first-child { min-width: 0; }
-.quant-session-item strong { display: block; font-size: 12px; font-weight: 600; }
+.quant-session-item strong { display: block; font-size: 12px; font-weight: 600; overflow-wrap: anywhere; }
 .quant-session-item small { display: block; margin-top: 5px; color: var(--muted); font: 10px var(--mono); overflow-wrap: anywhere; }
 .quant-session-status { display: inline-flex; align-items: center; gap: 6px; color: var(--faint); font-size: 10px; white-space: nowrap; }
 .quant-session-status > i { width: 5px; height: 5px; border-radius: 50%; background: currentColor; }
@@ -195,9 +195,9 @@
 .quant-session-status.status-error, .quant-session-status.status-failed { color: var(--red); }
 .quant-runtime-panel { padding: 20px; }
 .quant-runtime-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-.quant-runtime-heading h3 { margin: 0; font: 600 17px/1.4 var(--display); }
-.quant-runtime-heading p { margin: 6px 0 0; color: var(--muted); font: 10px var(--mono); }
-.quant-runtime-heading p > span { margin-left: 10px; }
+.quant-runtime-heading > div { min-width: 0; }
+.quant-runtime-heading h3 { margin: 0; font: 600 17px/1.4 var(--display); overflow-wrap: anywhere; }
+.quant-runtime-heading p { display: flex; flex-wrap: wrap; gap: 5px 10px; margin: 6px 0 0; color: var(--muted); font: 10px var(--mono); overflow-wrap: anywhere; }
 .quant-stop-button { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 6px 10px; border: 1px solid color-mix(in srgb, var(--red) 30%, var(--surface)); border-radius: 5px; background: var(--surface); color: var(--red); font-size: 11px; white-space: nowrap; cursor: pointer; }
 .quant-runtime-message { margin: 17px 0 0; padding: 10px 12px; border-radius: 4px; background: var(--paper); color: var(--muted); font-size: 11px; line-height: 1.75; overflow-wrap: anywhere; }
 .quant-runtime-data { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px 14px; margin: 18px 0 0; }
@@ -235,3 +235,22 @@
 @media (max-width: 600px) { .quant-oi-panel { padding: 16px 15px 12px; } .quant-oi-heading h2 { font-size: 15px; } .quant-oi-primary > strong { font-size: 25px; } .quant-oi-data { margin-top: 14px; } }
 @media (max-width: 1200px) { .quant-live-heading-actions { gap: 8px; } .quant-runtime-data { grid-template-columns: repeat(2, minmax(0, 1fr)); } .quant-live-flow { gap: 8px; } .quant-live-flow > span { gap: 5px; padding: 8px; font-size: 10px; } }
 @media (max-width: 600px) { .quant-live-heading-actions { width: 100%; justify-content: space-between; } .quant-connection-panel { padding: 15px; } .quant-connection-heading { align-items: start; flex-wrap: wrap; gap: 10px; } .quant-connection-icon { flex-basis: 30px; height: 30px; } .quant-connection-heading > div { flex-basis: calc(100% - 40px); } .quant-connection-heading .text-action { margin-left: 40px; } .quant-setup-steps { padding: 10px 0 0; } .quant-setup-steps pre { font-size: 10px; padding: 10px; } .quant-live-section-heading { padding: 16px 15px 14px; } .quant-live-section-heading h2 { font-size: 15px; } .quant-runtime-panel { padding: 16px 15px; } .quant-runtime-heading h3 { font-size: 16px; } .quant-session-empty { padding: 29px 12px; } .quant-session-empty h3 { margin-top: 21px; font-size: 17px; } .quant-session-empty > p { font-size: 11px; } .quant-live-flow { gap: 6px; } .quant-live-flow > span { padding: 8px 7px; gap: 4px; font-size: 9px; } .quant-live-flow > span svg { width: 12px; height: 12px; } .quant-live-flow > svg { width: 9px; height: 9px; } .quant-session-item { padding: 12px 9px; } .quant-live-page .quant-tabs { gap: 17px; } .quant-live-page .quant-tabs button { font-size: 10px; } .quant-live-page .quant-metric > strong { font-size: 22px; } .quant-runtime-data { gap: 17px 10px; } }
+@media (max-width: 760px) {
+  .quant-page-head { flex-wrap: wrap; }
+  .quant-page-head > div:first-child { flex-basis: 100%; }
+  .quant-live-heading-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); width: 100%; gap: 9px; }
+  .quant-live-heading-actions .outline-action { min-height: 42px; width: 100%; padding: 8px 10px; font-size: 12px; }
+  .quant-live-heading-actions .quant-connection-badge { grid-column: 1 / -1; grid-row: 2; justify-content: center; white-space: normal; line-height: 1.6; text-align: center; }
+  .quant-connection-heading { display: grid; grid-template-columns: 30px minmax(0, 1fr); align-items: start; gap: 10px; }
+  .quant-connection-heading .text-action { grid-column: 2; margin-left: 0; justify-self: start; min-height: 36px; padding: 6px 0; }
+  .quant-connection-heading p, .quant-page-head p { overflow-wrap: anywhere; }
+  .quant-live-page .quant-tabs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); width: 100%; gap: 6px; }
+  .quant-live-page .quant-tabs button { min-width: 0; font-size: 11px; }
+  .quant-live-page .quant-tabs button > span { margin-left: 3px; }
+}
+@media (max-width: 360px) {
+  .quant-fields-two { grid-template-columns: minmax(0, 1fr); }
+  .quant-live-flow { flex-direction: column; }
+  .quant-live-flow > svg { transform: rotate(90deg); }
+  .quant-session-item { flex-wrap: wrap; gap: 8px; }
+}

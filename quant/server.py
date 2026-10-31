@@ -7,6 +7,7 @@ from threading import BoundedSemaphore
 from runner import InputError, engine_info, run_backtest, templates
 from live import LiveRegistry
 from research import run_research
+from robustness import run_robustness
 from public_sources import collect_public_source, PublicSourceError
 
 BUSY = BoundedSemaphore(1)
@@ -44,7 +45,7 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(404, {"detail": "接口不存在。"})
 
     def do_POST(self):
-        if self.path not in ("/backtests", "/research", "/live/start", "/live/step", "/live/ack", "/live/stop"):
+        if self.path not in ("/backtests", "/research", "/robustness", "/live/start", "/live/step", "/live/ack", "/live/stop"):
             self.reply(404, {"detail": "接口不存在。"})
             return
         try:
@@ -73,7 +74,8 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(429, {"detail": "已有回测正在运行，请稍后重试。"})
             return
         try:
-            self.reply(200, run_research(payload) if self.path == "/research" else run_backtest(payload))
+            operation = {"/research": run_research, "/robustness": run_robustness, "/backtests": run_backtest}[self.path]
+            self.reply(200, operation(payload))
         except InputError as error:
             self.reply(error.status, {"detail": str(error)})
         except Exception:

@@ -1,6 +1,8 @@
 """Official CTA callbacks backed by acknowledged OKX DEMO orders.
 
 Java owns authenticated HTTP, durable command links, scheduling and shutdown.
+Account snapshots are projected by Java onto each session's owned orders and
+virtual position, preserving any unexplained aggregate position difference.
 This adapter never matches orders, fabricates fills or holds exchange secrets.
 """
 from collections import OrderedDict, deque
@@ -487,13 +489,6 @@ class LiveRegistry:
                 if any(payload.get(key) != value for key, value in (("templateId", old.template_id), ("instId", old.symbol), ("bar", old.bar))) or decimal(payload.get("unitVolume"), "每策略单位张数") != old.unit or settings["parameters"] != old.parameters or decimal(payload.get("priceTick"), "价格步长") != old.price_tick:
                     raise InputError("同一运行标识不能用于另一组策略配置。", 409)
                 return old.response()
-            if any(engine.symbol == payload.get("instId") and not engine.closing for engine in self.sessions.values()):
-                raise InputError("该合约已有正在运行的策略。", 409)
-            if len(self.sessions) >= 50:
-                terminal = next((key for key, engine in self.sessions.items() if engine.status == "STOPPED" or engine.status == "ERROR" and not engine.commands), None)
-                if terminal is None:
-                    raise InputError("策略运行数量超过上限。", 429)
-                self.sessions.pop(terminal)
             engine = LiveEngine(payload, self.now)
             self.sessions[session_id] = engine
             return engine.response()

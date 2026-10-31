@@ -40,6 +40,7 @@ public class QuantLiveService {
     private final OKXDemoGateway gateway;
     private final ObjectMapper mapper;
     private final Clock clock;
+    private final QuantLivePortfolio portfolio;
     private final ReentrantLock execution = new ReentrantLock();
 
     @Autowired
@@ -51,6 +52,7 @@ public class QuantLiveService {
                      OKXDemoGateway gateway, ObjectMapper mapper, Clock clock) {
         this.repository = repository; this.history = history; this.runtime = runtime;
         this.gateway = gateway; this.mapper = mapper; this.clock = clock;
+        this.portfolio = new QuantLivePortfolio(repository, gateway, mapper, clock);
     }
     @PostConstruct void recoverAfterRestart() { repository.recover(clock.instant()); }
 
@@ -65,12 +67,19 @@ public class QuantLiveService {
             unavailable.set("connection", connection); snapshot = unavailable;
         }
         List<Session> sessions = repository.sessions(account);
-        for (Session session : sessions) refreshOrders(session, snapshot);
+        execution.lock();
+        try {
+            Set<String> refreshed = new HashSet<>();
+            if (snapshot.path("connection").path("connected").asBoolean(false)) {
+                for (Session session : sessions) if (refreshed.add(session.instId())) portfolio.refresh(session.instId(), snapshot);
+            }
+        } finally { execution.unlock(); }
         List<JsonNode> instruments = new ArrayList<>();
         java.util.Set<String> symbols = new java.util.LinkedHashSet<>(List.of("BTC-USDT-SWAP", "ETH-USDT-SWAP"));
         sessions.stream().map(Session::instId).filter(QuantInstruments::swap).forEach(symbols::add);
         for (String symbol : symbols) {
-            try { instruments.add(gateway.instrument(symbol)); } catch (RuntimeException ignored) { /* Private connection state remains visible if public metadata is offline. */ }
+            JsonNode cached = gateway.cachedInstrument(symbol);
+            if (cached != null) instruments.add(cached);
         }
         JsonNode connection = snapshot.has("connection") ? snapshot.path("connection") : gateway.connection();
         return new State(sessions.stream().map(this::data).toList(), snapshot, snapshot, connection, instruments, 5);
@@ -86,14 +95,9 @@ public class QuantLiveService {
         execution.lock();
         try {
             String symbol = request.history().instId();
-            if (repository.active().stream().anyMatch(session -> session.instId().equals(symbol))) {
-                throw failure(HttpStatus.CONFLICT, "此 OKX 模拟盘品种已有策略运行，请先停止原策略。");
-            }
             JsonNode snapshot = gateway.state();
             requireConnection(snapshot);
-            requireEmptyInstrument(snapshot, symbol);
-            JsonNode pending = gateway.pendingOrders(symbol);
-            if (pending != null && !pending.isEmpty()) throw failure(HttpStatus.CONFLICT, "此品种已有 OKX 模拟挂单，请先撤单后启动策略。");
+            portfolio.requireManaged(portfolio.refresh(symbol, snapshot), true);
             JsonNode instrument = gateway.instrument(symbol);
             if (!symbol.equals(instrument.path("instId").asText())
                     || !"USDT".equals(instrument.path("settleCcy").asText())
@@ -128,7 +132,7 @@ public class QuantLiveService {
                     request.unitVolume(), tick, "STARTING", "STOPPED", now, now, null, null,
                     "正在读取实时行情并预热策略。", mapper.createObjectNode());
             try { repository.insert(session); }
-            catch (DuplicateKeyException exception) { throw failure(HttpStatus.CONFLICT, "此 OKX 模拟盘品种已有策略运行，请先停止原策略。"); }
+            catch (DuplicateKeyException exception) { throw failure(HttpStatus.CONFLICT, "策略实例标识发生冲突，请重试。"); }
             try {
                 ObjectNode payload = history.prepareLiveHistory(request.history());
                 JsonNode candles = payload.path("candles");
@@ -136,13 +140,11 @@ public class QuantLiveService {
                 // History pagination can take time; never start from an earlier account snapshot.
                 JsonNode startingSnapshot = gateway.state();
                 requireConnection(startingSnapshot);
-                requireEmptyInstrument(startingSnapshot, symbol);
-                JsonNode startingPending = gateway.pendingOrders(symbol);
-                if (startingPending != null && !startingPending.isEmpty()) throw failure(HttpStatus.CONFLICT,
-                        "读取行情期间此品种新增了模拟挂单，请先撤单后重新启动策略。");
+                QuantLivePortfolio.Book startingBook = portfolio.refresh(symbol, startingSnapshot);
+                portfolio.requireManaged(startingBook, true);
                 payload.put("sessionId", session.sessionId()).put("unitVolume", request.unitVolume())
                         .put("lotSize", lot).put("minSize", minimum).put("priceTick", tick);
-                payload.set("snapshot", startingSnapshot);
+                payload.set("snapshot", portfolio.project(session, startingBook));
                 persist(session, "STARTING", "STOPPED", "指标预热完成，正在启动策略。", session.runtime(), lastBar, null);
                 JsonNode response = runtime.live("start", payload);
                 response = executeIntents(session, response, false);
@@ -177,15 +179,10 @@ public class QuantLiveService {
                     if (!session.status().equals("RUNNING")) {
                         failAndCleanup(session, "策略启动未完成，请重新启动。"); continue;
                     }
-                    JsonNode snapshot = reconcileOwnOrders(session, gateway.state());
+                    JsonNode snapshot = gateway.state();
                     requireConnection(snapshot);
-                    refreshOrders(session, snapshot);
-                    requireOwnedOpenOrders(session, snapshot);
-                    JsonNode pending = gateway.pendingOrders(session.instId());
-                    if (pending != null) for (JsonNode order : pending) {
-                        if (!repository.owns(session, order.path("clientOrderId").asText())) throw failure(HttpStatus.CONFLICT,
-                                "发现此品种的手动或其他委托，策略已停止；请清理委托后重新启动。");
-                    }
+                    QuantLivePortfolio.Book book = portfolio.refresh(session.instId(), snapshot);
+                    portfolio.requireManaged(book, false);
                     JsonNode ticker = gateway.ticker(session.instId());
                     Instant tickTime = Instant.parse(ticker.path("datetime").asText());
                     BigDecimal price = ticker.has("last") ? numeric(ticker, "last") : numeric(ticker, "price");
@@ -193,7 +190,7 @@ public class QuantLiveService {
                         throw failure(HttpStatus.SERVICE_UNAVAILABLE, "OKX 实时报价已过期，策略已停止，请恢复行情后重新启动。");
                     }
                     ObjectNode payload = mapper.createObjectNode().put("sessionId", session.sessionId());
-                    payload.set("snapshot", snapshot);
+                    payload.set("snapshot", portfolio.project(session, book));
                     ObjectNode tick = payload.putObject("tick").put("price", price).put("datetime", tickTime.toString());
                     for (String field : List.of("bidPrice", "askPrice")) if (ticker.hasNonNull(field)) tick.set(field, ticker.get(field));
                     ArrayNode candles = history.liveCandles(session.instId(), session.bar(), session.lastBarTime());
@@ -232,7 +229,13 @@ public class QuantLiveService {
                             if (stopping) throw failure(HttpStatus.CONFLICT, "策略已停止，不再接受新委托。");
                             // Commit ownership before HTTP; a crash after exchange acceptance can still cancel this order.
                             repository.own(session, client, clock.instant());
-                            try { order = gateway.place(intent); }
+                            try {
+                                JsonNode fresh = gateway.state();
+                                requireConnection(fresh);
+                                QuantLivePortfolio.Book book = portfolio.refresh(session.instId(), fresh);
+                                portfolio.requireManaged(book, false);
+                                order = gateway.place(portfolio.route(session, intent, book));
+                            }
                             catch (RuntimeException exception) {
                                 // Start the visibility grace after the failed call, conservatively later than its POST expiry.
                                 repository.uncertainAttempt(session, client, clock.instant());
@@ -262,9 +265,9 @@ public class QuantLiveService {
             if (feedback.isEmpty()) break;
             JsonNode snapshot = gateway.state();
             requireConnection(snapshot);
-            refreshOrders(session, snapshot);
+            QuantLivePortfolio.Book book = portfolio.refresh(session.instId(), snapshot);
             ObjectNode ack = mapper.createObjectNode().put("sessionId", session.sessionId());
-            ack.set("snapshot", snapshot); ack.set("feedback", feedback);
+            ack.set("snapshot", portfolio.project(session, book)); ack.set("feedback", feedback);
             response = runtime.live("ack", ack);
         }
         return response;
@@ -284,9 +287,9 @@ public class QuantLiveService {
             RuntimeException contextFailure = null;
             {
                 JsonNode snapshot = gateway.state();
-                refreshOrders(session, snapshot);
+                QuantLivePortfolio.Book book = portfolio.refresh(session.instId(), snapshot);
                 try {
-                    ObjectNode stop = mapper.createObjectNode().put("sessionId", session.sessionId()); stop.set("snapshot", snapshot);
+                    ObjectNode stop = mapper.createObjectNode().put("sessionId", session.sessionId()); stop.set("snapshot", portfolio.project(session, book));
                     closingResponse = executeIntents(session, runtime.live("stop", stop), true);
                     if (closingResponse.path("runtime").isObject()) stoppedRuntime = closingResponse.path("runtime");
                 } catch (RuntimeException exception) {
@@ -326,8 +329,9 @@ public class QuantLiveService {
                 }
                 ObjectNode snapshot = gateway.state().deepCopy();
                 for (JsonNode order : terminalOrders.values()) snapshot.withArray("orders").add(order);
+                QuantLivePortfolio.Book book = portfolio.refresh(session.instId(), snapshot);
                 ObjectNode ack = mapper.createObjectNode().put("sessionId", session.sessionId());
-                ack.set("snapshot", snapshot); ack.set("feedback", finalFeedback);
+                ack.set("snapshot", portfolio.project(session, book)); ack.set("feedback", finalFeedback);
                 JsonNode response = runtime.live("ack", ack);
                 if (!response.path("intents").isArray() || !response.path("intents").isEmpty()) {
                     throw failure(HttpStatus.CONFLICT, "策略停止回执尚未清空，正在重试。");
@@ -351,44 +355,6 @@ public class QuantLiveService {
         feedback.put("clientOrderId", client).put("absent", true).put("absenceReason", reason);
     }
 
-    private void refreshOrders(Session session, JsonNode snapshot) {
-        for (JsonNode order : snapshot.path("orders")) {
-            String client = order.path("clientOrderId").asText();
-            if (repository.owns(session, client)) repository.saveOrder(session, order);
-        }
-    }
-    private JsonNode reconcileOwnOrders(Session session, JsonNode snapshot) {
-        ObjectNode result = snapshot.deepCopy();
-        ArrayNode orders = result.withArray("orders");
-        Set<String> present = new HashSet<>();
-        for (JsonNode order : orders) present.add(order.path("clientOrderId").asText());
-        for (QuantLiveRepository.Owned link : repository.links(session)) {
-            if (present.contains(link.clientOrderId()) || link.order() != null && !open(link.order())) continue;
-            try {
-                JsonNode order = gateway.order(session.instId(), link.clientOrderId());
-                repository.saveOrder(session, order); orders.add(order);
-            } catch (ResponseStatusException exception) { if (exception.getStatusCode().value() != 404) throw exception; }
-        }
-        return result;
-    }
-    private void requireOwnedOpenOrders(Session session, JsonNode snapshot) {
-        for (JsonNode order : snapshot.path("orders")) {
-            if (session.instId().equals(order.path("instId").asText()) && open(order)
-                    && !repository.owns(session, order.path("clientOrderId").asText())) {
-                throw failure(HttpStatus.CONFLICT, "发现此品种的手动或其他委托，策略已停止；请清理委托后重新启动。");
-            }
-        }
-    }
-    private void requireEmptyInstrument(JsonNode snapshot, String symbol) {
-        for (JsonNode position : snapshot.path("positions")) {
-            if (symbol.equals(position.path("instId").asText()) && numeric(position, "volume").signum() != 0) {
-                throw failure(HttpStatus.CONFLICT, "此品种已有 OKX 模拟持仓，请先自行平仓后启动策略。");
-            }
-        }
-        for (JsonNode order : snapshot.path("orders")) if (symbol.equals(order.path("instId").asText()) && open(order)) {
-            throw failure(HttpStatus.CONFLICT, "此品种已有 OKX 模拟挂单，请先撤单后启动策略。");
-        }
-    }
     private void requireConnection(JsonNode snapshot) {
         JsonNode connection = snapshot.path("connection");
         if (!connection.path("connected").asBoolean(false)) throw failure(HttpStatus.SERVICE_UNAVAILABLE, connection.path("message").asText("OKX 模拟盘未连接。"));
@@ -426,7 +392,7 @@ public class QuantLiveService {
         JsonNode runtimeState = session.runtime();
         return new SessionData(session.sessionId(), session.templateId(), session.strategyName(), session.instId(), session.bar(),
                 session.parameters(), session.unitVolume(), session.priceTick(), session.status(), session.createdAt(), session.updatedAt(),
-                session.lastBarTime(), session.lastTickTime(), session.message(), runtimeState.path("variables"), runtimeState.path("positionUnits"),
+                session.lastBarTime(), session.lastTickTime(), session.message(), runtimeState.path("variables"), mapper.getNodeFactory().numberNode(portfolio.positionUnits(session)),
                 runtimeState.has("logs") ? runtimeState.path("logs") : mapper.createArrayNode(), repository.orders(session),
                 runtimeState.has("stops") ? runtimeState.path("stops") : mapper.createArrayNode());
     }

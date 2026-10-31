@@ -46,14 +46,14 @@ def normalize_parameters(settings=None):
 
 
 def _finite(value):
-    return float(value) if value is not None and np.isfinite(value) else None
+    return float(value) if value is not None and math.isfinite(value) else None
 
 
 def adx_regime(values, lower=20, upper=25):
     """Replay hysteresis causally; the ambiguous initial band stays UNKNOWN."""
     regime = "UNKNOWN"
     for value in values:
-        if not np.isfinite(value):
+        if not math.isfinite(value):
             regime = "UNKNOWN"
         elif value >= upper:
             regime = "TREND"
@@ -67,7 +67,7 @@ def _supertrend(high, low, close, atr, multiplier):
     direction = 0
     value = None
     for hi, lo, price, volatility in zip(high, low, close, atr):
-        if not np.isfinite(volatility) or volatility <= 1e-12:
+        if not math.isfinite(volatility) or volatility <= 1e-12:
             upper = lower = previous_close = None
             direction, value = 0, None
             continue
@@ -175,3 +175,20 @@ def evaluate_indicators(candles, bar, parameters=None):
         high.append(hi); low.append(lo); close.append(closing); previous = time
     return _calculate(np.array(high, dtype=float), np.array(low, dtype=float), np.array(close, dtype=float),
                       bar, p, previous.isoformat() if previous else None)
+
+
+def _evaluate_validated_indicators(candles, bar, parameters=None):
+    """Internal runner path for BarData already accepted by runner.validate.
+
+    Public research requests and live sessions use evaluate_indicators. The
+    historical runner validates every candle before replay, so revalidating the
+    entire growing prefix on every callback only repeats that work. Keep the
+    same full-prefix indicator calculations and parameter validation here.
+    """
+    p = normalize_parameters(parameters)
+    count = len(candles)
+    high = np.fromiter((row.high_price for row in candles), dtype=float, count=count)
+    low = np.fromiter((row.low_price for row in candles), dtype=float, count=count)
+    close = np.fromiter((row.close_price for row in candles), dtype=float, count=count)
+    timestamp = candles[-1].datetime.astimezone(timezone.utc).isoformat() if count else None
+    return _calculate(high, low, close, bar, p, timestamp)

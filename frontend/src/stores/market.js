@@ -3,11 +3,12 @@ import { onScopeDispose, ref } from 'vue'
 import api from '../utils/api'
 import { isRemovedInstrument, isValidInstrument, normalizeInstId } from '../utils/instruments'
 import { archiveError } from '../utils/streamArchive'
+import { accountWatchlistKeys, claimLegacyWatchlist } from '../utils/accountStorage.js'
+import { expireSession, getCurrentUser, refreshSession } from '../utils/authSession.js'
 
 const initialWatchlist = ['BTC-USDT', 'ETH-USDT']
-const watchlistKey = 'coinscope.watchlist'
-const pendingWatchlistKey = 'coinscope.watchlist.pending'
 const watchlistLimit = 32
+const watchlistSyncTimeoutMs = 20000
 const watchlistLimitMessage = `自选最多保存 ${watchlistLimit} 个品种，请先手动移除不需要的品种后重试；原有自选不会自动删除。`
 const assetNames = { BTC: 'Bitcoin', ETH: 'Ethereum', QQQ: '纳指 ETF 合约', XAUT: '黄金代币', XAU: '黄金永续', DOGE: 'Dogecoin', ADA: 'Cardano', LTC: 'Litecoin', DOT: 'Polkadot', LINK: 'Chainlink', AVAX: 'Avalanche' }
 
@@ -17,8 +18,9 @@ function numberOrFallback(value, fallback = null) {
   return Number.isFinite(number) ? number : fallback
 }
 
-function storedWatchlist() {
-  const raw = localStorage.getItem(watchlistKey)
+function storedWatchlist(keys) {
+  claimLegacyWatchlist(keys)
+  const raw = localStorage.getItem(keys.watchlist)
   if (raw === null) return [...initialWatchlist]
   const parsed = JSON.parse(raw)
   if (!Array.isArray(parsed)) throw new Error('自选保存内容无法读取，请检查浏览器存储后重试。')
@@ -27,9 +29,9 @@ function storedWatchlist() {
   return [...new Set(parsed.filter(item => typeof item === 'string').map(normalizeInstId))]
 }
 
-function readWatchlist() {
+function readWatchlist(keys) {
   try {
-    return storedWatchlist().filter(isValidInstrument)
+    return storedWatchlist(keys).filter(isValidInstrument)
   } catch {
     return [...initialWatchlist]
   }
@@ -40,7 +42,10 @@ function checkWatchlistAddition(saved, instId) {
 }
 
 export const useMarketStore = defineStore('market', () => {
-  const watchlist = ref(readWatchlist())
+  const storageKeys = accountWatchlistKeys()
+  const watchlistKey = storageKeys.watchlist
+  const pendingWatchlistKey = storageKeys.pending
+  const watchlist = ref(readWatchlist(storageKeys))
   const watchlistSyncError = ref('')
   const watchlistSyncing = ref(false)
   const watchlistHistory = ref(null)
@@ -93,9 +98,9 @@ export const useMarketStore = defineStore('market', () => {
       if (change.operation === 'add') next.add(id)
       else if (change.operation === 'remove') next.delete(id)
     }
-    const unavailable = storedWatchlist().filter(id => !isValidInstrument(id))
+    const unavailable = storedWatchlist(storageKeys).filter(id => !isValidInstrument(id))
     const saved = [...next, ...unavailable]
-    if (JSON.stringify(storedWatchlist()) !== JSON.stringify(saved)) localStorage.setItem(watchlistKey, JSON.stringify(saved))
+    if (JSON.stringify(storedWatchlist(storageKeys)) !== JSON.stringify(saved)) localStorage.setItem(watchlistKey, JSON.stringify(saved))
     watchlist.value = [...next]
     watchlistHistory.value = data.history || null
     watchlistSyncError.value = ''
@@ -103,31 +108,58 @@ export const useMarketStore = defineStore('market', () => {
 
   function syncSavedWatchlist() {
     if (watchlistDisposed || typeof window === 'undefined') return Promise.resolve(false)
-    if (watchlistRequest) { watchlistResync = true; return watchlistRequest }
+    // Polls and focus events share the current work. Only an actual local edit
+    // schedules another pass; otherwise slow/failed requests bypass retry delay.
+    if (watchlistRequest) return watchlistRequest
     window.clearTimeout(watchlistRetryTimer)
     watchlistSyncing.value = true
     watchlistController = new AbortController()
-    const signal = watchlistController.signal
+    const controller = watchlistController
+    const signal = controller.signal
+    const config = { signal, headers: { 'X-Session-Account': storageKeys.accountId } }
+    let timedOut = false
+    const deadline = window.setTimeout(() => { timedOut = true; controller.abort() }, watchlistSyncTimeoutMs)
+    const exchange = action => new Promise((resolve, reject) => {
+      let settled = false
+      const finish = (callback, value) => {
+        if (settled) return
+        settled = true
+        signal.removeEventListener('abort', onAbort)
+        callback(value)
+      }
+      const onAbort = () => finish(reject, Object.assign(new Error('Watchlist request cancelled'), { code: 'ERR_CANCELED' }))
+      if (signal.aborted) { onAbort(); return }
+      signal.addEventListener('abort', onAbort, { once: true })
+      // Some embedded-browser transports ignore abort or never settle. Release
+      // the single-flight slot independently and ignore their late completion.
+      Promise.resolve().then(() => {
+        if (signal.aborted) { onAbort(); return }
+        return action()
+      }).then(value => finish(resolve, value), error => finish(reject, error))
+    })
     // Assign the request before reading storage: synchronous failures must also
     // release the single-flight reference so a repaired store can retry.
     watchlistRequest = Promise.resolve().then(async () => {
       try {
         if (signal.aborted || watchlistDisposed) return false
+        const session = await refreshSession(true)
+        if (session.user?.accountId !== storageKeys.accountId) { expireSession(); return false }
+        if (signal.aborted || watchlistDisposed) return false
         // Merge old per-origin favourites once per app opening. Server-side
         // deletion tombstones prevent an older port/tab from reviving removals.
-        const legacyInstIds = watchlistMigrated ? null : storedWatchlist().filter(isValidInstrument)
+        const legacyInstIds = watchlistMigrated ? null : storedWatchlist(storageKeys).filter(isValidInstrument)
         if (legacyInstIds?.length > watchlistLimit) throw new Error(watchlistLimitMessage)
         let response = watchlistMigrated
-          ? await api.get('/crypto/watchlist', { signal })
-          : await api.post('/crypto/watchlist/migrate', { instIds: legacyInstIds }, { signal })
+          ? await exchange(() => api.get('/crypto/watchlist', config))
+          : await exchange(() => api.post('/crypto/watchlist/migrate', { instIds: legacyInstIds }, config))
         if (signal.aborted || watchlistDisposed) return false
         watchlistMigrated = true
         for (const [id, change] of Object.entries(readPendingWatchlist())) {
           if (!isValidInstrument(id) || !['add', 'remove'].includes(change.operation)) continue
           if (signal.aborted || watchlistDisposed) return false
           response = change.operation === 'add'
-            ? await api.post(`/crypto/watchlist/${encodeURIComponent(id)}`, {}, { signal })
-            : await api.delete(`/crypto/watchlist/${encodeURIComponent(id)}`, { signal })
+            ? await exchange(() => api.post(`/crypto/watchlist/${encodeURIComponent(id)}`, {}, config))
+            : await exchange(() => api.delete(`/crypto/watchlist/${encodeURIComponent(id)}`, config))
           if (signal.aborted || watchlistDisposed) return false
           const remaining = readPendingWatchlist()
           if (remaining[id]?.token === change.token) delete remaining[id]
@@ -135,15 +167,19 @@ export const useMarketStore = defineStore('market', () => {
           if (volatilePendingWatchlist[id]?.token === change.token) delete volatilePendingWatchlist[id]
         }
         if (signal.aborted || watchlistDisposed) return false
+        if (getCurrentUser()?.accountId !== storageKeys.accountId) { expireSession(); return false }
         applySavedWatchlist(response.data)
         return true
       } catch (error) {
-        if (!signal.aborted && !watchlistDisposed) {
-          watchlistSyncError.value = error?.message === watchlistLimitMessage ? watchlistLimitMessage : '自选已保存在当前浏览器，跨页面同步和历史入库待重试。'
+        if ((!signal.aborted || timedOut) && !watchlistDisposed) {
+          watchlistSyncError.value = timedOut ? '自选同步超时，已保留当前自选，将自动重试。'
+            : error?.message === watchlistLimitMessage ? watchlistLimitMessage : '自选已保存在当前浏览器，跨页面同步和历史入库待重试。'
           watchlistRetryTimer = window.setTimeout(() => { void syncSavedWatchlist() }, 30000)
         }
         return false
       } finally {
+        window.clearTimeout(deadline)
+        if (watchlistController === controller) watchlistController = undefined
         watchlistRequest = undefined
         watchlistSyncing.value = false
         if (watchlistResync && !watchlistDisposed) { watchlistResync = false; void syncSavedWatchlist() }
@@ -153,13 +189,13 @@ export const useMarketStore = defineStore('market', () => {
   }
 
   function syncWatchlist() {
-    try { watchlist.value = storedWatchlist().filter(isValidInstrument) } catch { /* Preserve the last readable list. */ }
+    try { watchlist.value = storedWatchlist(storageKeys).filter(isValidInstrument) } catch { /* Preserve the last readable list. */ }
   }
 
   function updateWatchlist(update) {
     // Another tab may have added or removed an instrument while this tab was
     // open or waiting for ticker validation. Always modify the latest storage.
-    const saved = storedWatchlist()
+    const saved = storedWatchlist(storageKeys)
     const next = update(saved)
     if (JSON.stringify(next) !== JSON.stringify(saved)) localStorage.setItem(watchlistKey, JSON.stringify(next))
     watchlist.value = next.filter(isValidInstrument)
@@ -167,10 +203,15 @@ export const useMarketStore = defineStore('market', () => {
 
   if (typeof window !== 'undefined') {
     const refreshSaved = () => { syncWatchlist(); void syncSavedWatchlist() }
-    const onStorage = event => { if ([watchlistKey, pendingWatchlistKey, null].includes(event.key)) refreshSaved() }
+    const onStorage = event => {
+      if (![watchlistKey, pendingWatchlistKey, null].includes(event.key)) return
+      if (watchlistRequest) { watchlistResync = true; watchlistController?.abort() }
+      refreshSaved()
+    }
     const onVisibility = () => { if (document.visibilityState !== 'hidden') refreshSaved() }
     window.addEventListener('storage', onStorage)
     window.addEventListener('focus', refreshSaved)
+    window.addEventListener('online', refreshSaved)
     document.addEventListener('visibilitychange', onVisibility)
     void syncSavedWatchlist()
     onScopeDispose(() => {
@@ -179,6 +220,7 @@ export const useMarketStore = defineStore('market', () => {
       window.clearTimeout(watchlistRetryTimer)
       window.removeEventListener('storage', onStorage)
       window.removeEventListener('focus', refreshSaved)
+      window.removeEventListener('online', refreshSaved)
       document.removeEventListener('visibilitychange', onVisibility)
     })
   }
@@ -294,7 +336,7 @@ export const useMarketStore = defineStore('market', () => {
     const instId = normalizeInstId(rawInstId)
     if (isRemovedInstrument(instId)) throw new Error('该交易对已移出行情范围。')
     if (!isValidInstrument(instId)) throw new Error('请输入有效品种，例如 BTC、QQQ 或 XAUT。')
-    checkWatchlistAddition(storedWatchlist(), instId)
+    checkWatchlistAddition(storedWatchlist(storageKeys), instId)
     const fetched = await fetchTickers([instId])
     if (!fetched || !tickers.value[instId]) throw new Error(error.value || `暂时没有 ${instId} 的行情。`)
     updateWatchlist(saved => {

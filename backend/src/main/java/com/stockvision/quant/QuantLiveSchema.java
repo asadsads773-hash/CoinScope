@@ -29,7 +29,7 @@ class QuantLiveSchema {
                 session_id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
                 account_id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
                 client_order_id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-                exchange_order_id VARCHAR(64) NULL, order_json LONGTEXT NULL,
+                exchange_order_id VARCHAR(64) NULL, order_json LONGTEXT NULL, intent_json LONGTEXT NULL,
                 created_at TIMESTAMP(6) NOT NULL, last_attempt_at TIMESTAMP(6) NULL,
                 PRIMARY KEY (session_id, client_order_id),
                 UNIQUE KEY quant_live_owned_client (client_order_id),
@@ -41,5 +41,10 @@ class QuantLiveSchema {
               AND table_name='quant_live_order' AND column_name='last_attempt_at'
             """, Integer.class);
         if (attempts != null && attempts == 0) jdbc.execute("ALTER TABLE quant_live_order ADD COLUMN last_attempt_at TIMESTAMP(6) NULL");
+        Integer intents = jdbc.queryForObject("""
+            SELECT COUNT(*) FROM information_schema.columns WHERE table_schema=DATABASE()
+              AND table_name='quant_live_order' AND column_name='intent_json'
+            """, Integer.class);
+        if (intents != null && intents == 0) jdbc.execute("ALTER TABLE quant_live_order ADD COLUMN intent_json LONGTEXT NULL");
     }
 }

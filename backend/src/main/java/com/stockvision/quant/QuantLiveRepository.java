@@ -25,11 +25,15 @@ class QuantLiveRepository {
             VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
             """, session.sessionId(), session.accountId(), session.templateId(), session.strategyName(), session.instId(),
                 session.bar(), json(session.parameters()), session.unitVolume(), session.priceTick(), session.status(),
-                session.terminalStatus(), session.instId(), time(session.createdAt()), time(session.updatedAt()),
+                session.terminalStatus(), session.sessionId().replace("-", ""), time(session.createdAt()), time(session.updatedAt()),
                 time(session.lastBarTime()), time(session.lastTickTime()), session.message(), json(session.runtime()));
     }
     List<Session> sessions(String accountId) {
-        return jdbc.query("SELECT * FROM quant_live_session WHERE account_id=? ORDER BY created_at DESC LIMIT 30", sessions, accountId);
+        return jdbc.query("SELECT * FROM quant_live_session WHERE account_id=? ORDER BY created_at DESC", sessions, accountId);
+    }
+    /** The exchange account is shared: include stopped sessions whose fills still contribute to its net position. */
+    List<Session> instrumentSessions(String instId) {
+        return jdbc.query("SELECT * FROM quant_live_session WHERE inst_id=? ORDER BY created_at", sessions, instId);
     }
     List<Session> active() {
         return jdbc.query("SELECT * FROM quant_live_session WHERE active_key IS NOT NULL ORDER BY created_at", sessions);
@@ -72,10 +76,16 @@ class QuantLiveRepository {
         jdbc.update("UPDATE quant_live_order SET exchange_order_id=?,order_json=? WHERE session_id=? AND account_id=? AND client_order_id=?",
                 order.path("orderId").asText(), json(order), session.sessionId(), session.accountId(), order.path("clientOrderId").asText());
     }
-    record Owned(String clientOrderId, JsonNode order, Instant lastAttemptAt) { }
+    void saveIntent(Session session, String clientId, JsonNode intent) {
+        jdbc.update("UPDATE quant_live_order SET intent_json=COALESCE(intent_json,?) WHERE session_id=? AND account_id=? AND client_order_id=?",
+                json(intent), session.sessionId(), session.accountId(), clientId);
+    }
+    record Owned(String clientOrderId, JsonNode order, Instant lastAttemptAt, JsonNode intent) {
+        Owned(String clientOrderId, JsonNode order, Instant lastAttemptAt) { this(clientOrderId, order, lastAttemptAt, null); }
+    }
     List<Owned> links(Session session) {
-        return jdbc.query("SELECT client_order_id,order_json,COALESCE(last_attempt_at,created_at) AS last_attempt_at FROM quant_live_order WHERE session_id=? AND account_id=? ORDER BY created_at DESC",
-                (row, index) -> new Owned(row.getString("client_order_id"), row.getString("order_json") == null ? null : parse(row.getString("order_json")), instant(row, "last_attempt_at")),
+        return jdbc.query("SELECT client_order_id,order_json,intent_json,COALESCE(last_attempt_at,created_at) AS last_attempt_at FROM quant_live_order WHERE session_id=? AND account_id=? ORDER BY created_at DESC",
+                (row, index) -> new Owned(row.getString("client_order_id"), row.getString("order_json") == null ? null : parse(row.getString("order_json")), instant(row, "last_attempt_at"), row.getString("intent_json") == null ? null : parse(row.getString("intent_json"))),
                 session.sessionId(), session.accountId());
     }
     List<JsonNode> orders(Session session) {

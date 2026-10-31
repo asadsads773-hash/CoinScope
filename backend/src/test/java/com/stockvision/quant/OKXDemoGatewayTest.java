@@ -1,13 +1,19 @@
 package com.stockvision.quant;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.*;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.sun.net.httpserver.HttpServer;
 import java.net.InetSocketAddress;
+import java.net.Proxy;
+import java.net.URI;
 import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Instant;
@@ -23,6 +29,7 @@ import javax.crypto.spec.SecretKeySpec;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.web.server.ResponseStatusException;
 
 class OKXDemoGatewayTest {
@@ -31,6 +38,7 @@ class OKXDemoGatewayTest {
     private static final String INST = "BTC-USDT-SWAP";
     private static final String LOOKUP = "/api/v5/trade/order?instId=" + INST + "&clOrdId=" + CLID;
     private static final String SPEC = "/api/v5/public/instruments?instType=SWAP&instId=" + INST;
+    private static final String PENDING = "/api/v5/trade/orders-pending?instType=SWAP&instId=" + INST + "&limit=100";
     private static final String SECRET = "test-server-only-secret";
     private static final Clock CLOCK = Clock.fixed(Instant.parse("2026-10-10T10:20:30.456Z"), ZoneOffset.UTC);
     private final ObjectMapper mapper = new ObjectMapper();
@@ -146,6 +154,61 @@ class OKXDemoGatewayTest {
         assertEquals(1, requests.size());
     }
 
+    @Test void virtualCloseCanIncreaseExchangeNetExposureWithoutReduceOnly() throws Exception {
+        missing(); spec(); config("net_mode", "2");
+        reply("POST", "/api/v5/trade/order", success("{\"ordId\":\"9988\",\"sCode\":\"0\"}"));
+        reply("GET", LOOKUP, success(order("filled", "1", "100.5").replace("\"buy\"", "\"sell\"")));
+
+        JsonNode result = gateway.place(intent().put("direction", "SHORT").put("offset", "CLOSE")
+                .put("exchangeReduceOnly", false));
+
+        JsonNode body = mapper.readTree(requests.get(3).body());
+        assertEquals("sell", body.path("side").asText());
+        assertTrue(body.path("reduceOnly").isBoolean());
+        assertFalse(body.path("reduceOnly").asBoolean());
+        assertFalse(body.has("exchangeReduceOnly"), "Internal execution metadata must not be sent to OKX");
+        assertEquals("ALLTRADED", result.path("status").asText());
+    }
+
+    @Test void committedVirtualCloseRetryMatchesActualExchangeReduceOnlyWithoutPosting() {
+        reply("GET", LOOKUP, success(order("filled", "1", "100.5").replace("\"buy\"", "\"sell\"")));
+
+        JsonNode result = gateway.place(intent().put("direction", "SHORT").put("offset", "CLOSE")
+                .put("exchangeReduceOnly", false));
+
+        assertEquals("9988", result.path("orderId").asText());
+        assertFalse(result.path("reduceOnly").asBoolean());
+        assertEquals(1, requests.size());
+    }
+
+    @Test void reusedClientIdWithDifferentResolvedReduceOnlyIsConflict() {
+        reply("GET", LOOKUP, success(order("live", "0", "").replace("\"false\"", "\"true\"")));
+
+        assertEquals(409, error(() -> gateway.place(intent().put("offset", "CLOSE")
+                .put("exchangeReduceOnly", false))).getStatusCode().value());
+        assertEquals(1, requests.size());
+    }
+
+    @Test void explicitExchangeReduceOnlyCanOverrideVirtualOpenForIdempotentRetry() {
+        reply("GET", LOOKUP, success(order("filled", "1", "100.5").replace("\"false\"", "\"true\"")));
+
+        JsonNode result = gateway.place(intent().put("exchangeReduceOnly", true));
+
+        assertEquals("9988", result.path("orderId").asText());
+        assertTrue(result.path("reduceOnly").asBoolean());
+        assertEquals(1, requests.size());
+    }
+
+    @Test void malformedExchangeReduceOnlyIsRejectedBeforeAnyHttp() throws Exception {
+        for (String source : List.of("\"false\"", "0", "null", "[]", "{}")) {
+            ObjectNode request = intent();
+            request.set("exchangeReduceOnly", mapper.readTree(source));
+
+            assertEquals(400, error(() -> gateway.place(request)).getStatusCode().value(), source);
+        }
+        assertEquals(0, requests.size());
+    }
+
     @Test void reusedClientIdWithDifferentIntentIsConflict() {
         reply("GET", LOOKUP, success(order("live", "0", "")));
         assertEquals(409, error(() -> gateway.place(intent().put("volume", 2))).getStatusCode().value());
@@ -246,6 +309,61 @@ class OKXDemoGatewayTest {
         assertFalse(state.toString().contains("test-api-key"));
     }
 
+    @Test void pendingOrdersReadsEveryPageAndSignsTheExactCursorQuery() throws Exception {
+        reply("GET", PENDING, pendingPage(1000, 100));
+        reply("GET", PENDING + "&after=901", pendingPage(900, 2));
+
+        JsonNode result = gateway.pendingOrders(INST);
+
+        assertEquals(102, result.size());
+        assertEquals("1000", result.get(0).path("orderId").asText());
+        assertEquals("901", result.get(99).path("orderId").asText());
+        assertEquals("900", result.get(100).path("orderId").asText());
+        assertEquals("899", result.get(101).path("orderId").asText());
+        for (JsonNode order : result) {
+            assertEquals(INST, order.path("instId").asText());
+            assertEquals("NOTTRADED", order.path("status").asText());
+            assertEquals(UUID, order.path("clientOrderId").asText());
+        }
+        assertEquals(2, requests.size(), "A short final page must stop pagination");
+        for (Request request : requests) {
+            assertEquals("1", request.header("x-simulated-trading"));
+            assertEquals(sign(request), request.header("OK-ACCESS-SIGN"));
+        }
+    }
+
+    @Test void pendingOrdersAllowsAnEmptyPageAfterExactlyOneHundredOrders() {
+        reply("GET", PENDING, pendingPage(1000, 100));
+        reply("GET", PENDING + "&after=901", success(""));
+
+        assertEquals(100, gateway.pendingOrders(INST).size());
+        assertEquals(2, requests.size());
+    }
+
+    @Test void pendingOrdersRejectsNonAdvancingFullPageInsteadOfLooping() {
+        String firstPage = pendingPage(1000, 100);
+        reply("GET", PENDING, firstPage);
+        reply("GET", PENDING + "&after=901", firstPage);
+
+        assertEquals(502, error(() -> gateway.pendingOrders(INST)).getStatusCode().value());
+        assertEquals(2, requests.size());
+    }
+
+    @Test void pendingOrdersRejectsAnotherInstrumentsOrderOnLaterPages() {
+        reply("GET", PENDING, pendingPage(1000, 100));
+        reply("GET", PENDING + "&after=901", success(order("live", "0", "").replace(INST, "ETH-USDT-SWAP")));
+
+        assertEquals(502, error(() -> gateway.pendingOrders(INST)).getStatusCode().value());
+        assertEquals(2, requests.size());
+    }
+
+    @Test void pendingOrdersRejectsOrderWithoutInstrument() {
+        reply("GET", PENDING, success(order("live", "0", "").replace("\"instId\":\"" + INST + "\",", "")));
+
+        assertEquals(502, error(() -> gateway.pendingOrders(INST)).getStatusCode().value());
+        assertEquals(1, requests.size());
+    }
+
     @Test void publicTickerWorksWithoutKeysAndPreservesExchangeBidAsk() {
         gateway = gateway("", "", "");
         reply("GET", "/api/v5/market/ticker?instId=" + INST, success("{\"instId\":\"BTC-USDT-SWAP\",\"last\":\"100.2\",\"bidPx\":\"100.1\",\"askPx\":\"100.3\",\"ts\":\"1791627630456\"}"));
@@ -257,9 +375,61 @@ class OKXDemoGatewayTest {
         assertEquals("1", requests.getFirst().header("x-simulated-trading"));
     }
 
+    @Test void publicClientUsesValidatedMarketProxyAndNeverFollowsRedirects() {
+        HttpClient publicTransport = OKXDemoGateway.publicHttpClient("http://127.0.0.1:17890");
+        Proxy selected = publicTransport.proxy().orElseThrow().select(URI.create("https://openapi.okx.com")).getFirst();
+        assertEquals(Proxy.Type.HTTP, selected.type());
+        assertEquals(17890, ((InetSocketAddress) selected.address()).getPort());
+        assertEquals(HttpClient.Redirect.NEVER, publicTransport.followRedirects());
+        assertTrue(OKXDemoGateway.publicHttpClient("").proxy().isEmpty());
+        for (String invalid : List.of("https://proxy.test:1234", "http://key:secret@proxy.test:1234", "http://proxy.test:1234/path")) {
+            assertThrows(IllegalArgumentException.class, () -> OKXDemoGateway.publicHttpClient(invalid));
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    @Test void publicSpecsAndQuotesUseOnlyPublicTransportAndPrivateCredentialsStayOnPrivateTransport() throws Exception {
+        HttpClient privateTransport = mock(HttpClient.class);
+        HttpClient publicTransport = mock(HttpClient.class);
+        HttpResponse<String> metadata = mock(HttpResponse.class);
+        when(metadata.statusCode()).thenReturn(200);
+        when(metadata.body()).thenReturn(success("{\"instId\":\"BTC-USDT-SWAP\",\"instType\":\"SWAP\",\"tickSz\":\"0.1\",\"lotSz\":\"0.01\",\"minSz\":\"0.01\",\"ctVal\":\"0.01\",\"ctValCcy\":\"BTC\",\"settleCcy\":\"USDT\",\"ctType\":\"linear\",\"state\":\"live\"}"));
+        HttpResponse<String> quote = mock(HttpResponse.class);
+        when(quote.statusCode()).thenReturn(200);
+        when(quote.body()).thenReturn(success("{\"instId\":\"BTC-USDT-SWAP\",\"last\":\"100.2\",\"bidPx\":\"100.1\",\"askPx\":\"100.3\",\"ts\":\"1791627630456\"}"));
+        when(publicTransport.send(any(HttpRequest.class), any(HttpResponse.BodyHandler.class))).thenReturn(metadata, quote);
+        gateway = new OKXDemoGateway(mapper, privateTransport, publicTransport, baseUrl, "test-api-key", SECRET, "test-passphrase", CLOCK, true);
+
+        gateway.instrument(INST);
+        gateway.ticker(INST);
+        verifyNoInteractions(privateTransport);
+        ArgumentCaptor<HttpRequest> publicRequests = ArgumentCaptor.forClass(HttpRequest.class);
+        verify(publicTransport, times(2)).send(publicRequests.capture(), any(HttpResponse.BodyHandler.class));
+        for (HttpRequest request : publicRequests.getAllValues()) {
+            assertTrue(request.headers().firstValue("OK-ACCESS-KEY").isEmpty());
+            assertTrue(request.headers().firstValue("OK-ACCESS-SIGN").isEmpty());
+            assertTrue(request.headers().firstValue("OK-ACCESS-PASSPHRASE").isEmpty());
+        }
+
+        HttpResponse<String> orderResponse = mock(HttpResponse.class);
+        when(orderResponse.statusCode()).thenReturn(200);
+        when(orderResponse.body()).thenReturn(success(order("filled", "1", "100.5")));
+        when(privateTransport.send(any(HttpRequest.class), any(HttpResponse.BodyHandler.class))).thenReturn(orderResponse);
+        gateway.order(INST, UUID);
+        ArgumentCaptor<HttpRequest> privateRequests = ArgumentCaptor.forClass(HttpRequest.class);
+        verify(privateTransport).send(privateRequests.capture(), any(HttpResponse.BodyHandler.class));
+        assertEquals("test-api-key", privateRequests.getValue().headers().firstValue("OK-ACCESS-KEY").orElseThrow());
+        assertTrue(privateRequests.getValue().headers().firstValue("OK-ACCESS-SIGN").isPresent());
+        verifyNoMoreInteractions(publicTransport);
+    }
+
     @Test void publicInstrumentMetadataIsCachedAndReturnsExactDecimalValues() {
-        gateway = gateway("", "", ""); spec();
+        gateway = gateway("", "", "");
+        assertNull(gateway.cachedInstrument(INST));
+        assertTrue(requests.isEmpty());
+        spec();
         JsonNode first = gateway.instrument(INST);
+        assertEquals("BTC", gateway.cachedInstrument(INST).path("ctValCcy").asText());
         ((ObjectNode) first).put("tickSz", 123);
         JsonNode second = gateway.instrument(INST);
         assertEquals("0.1", second.path("tickSz").asText());
@@ -326,6 +496,12 @@ class OKXDemoGatewayTest {
     private void spec() { reply("GET", SPEC, success("{\"instId\":\"BTC-USDT-SWAP\",\"instType\":\"SWAP\",\"tickSz\":\"0.1\",\"lotSz\":\"0.1\",\"minSz\":\"0.1\",\"ctVal\":\"0.01\",\"ctValCcy\":\"BTC\",\"settleCcy\":\"USDT\",\"ctType\":\"linear\",\"state\":\"live\"}")); }
     private void config(String mode, String level) { reply("GET", "/api/v5/account/config", success("{\"posMode\":\"" + mode + "\",\"acctLv\":\"" + level + "\"}")); }
     private String success(String data) { return "{\"code\":\"0\",\"data\":[" + data + "]}"; }
+    private String pendingPage(int firstOrderId, int count) {
+        List<String> orders = new ArrayList<>();
+        for (int index = 0; index < count; index++)
+            orders.add(order("live", "0", "").replace("\"ordId\":\"9988\"", "\"ordId\":\"" + (firstOrderId - index) + "\""));
+        return success(String.join(",", orders));
+    }
     private String order(String state, String traded, String average) {
         return "{\"ordId\":\"9988\",\"clOrdId\":\"" + CLID + "\",\"instId\":\"" + INST
                 + "\",\"side\":\"buy\",\"ordType\":\"market\",\"px\":\"\",\"sz\":\"1\",\"accFillSz\":\"" + traded

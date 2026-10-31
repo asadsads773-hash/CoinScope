@@ -40,13 +40,94 @@ function browserFixture(server, initial = [], sharedStorage, storageOverrides = 
   setActivePinia(createPinia())
   const values = sharedStorage || new Map([['coinscope.watchlist', JSON.stringify(initial)]])
   const handlers = new Map()
-  const window = { addEventListener: (event, callback) => handlers.set(event, callback), removeEventListener: event => handlers.delete(event), setTimeout: () => 1, clearTimeout() {} }
+  const timers = new Map()
+  let timerId = 0
+  const window = { addEventListener: (event, callback) => handlers.set(event, callback), removeEventListener: event => handlers.delete(event),
+    setTimeout: (callback, delay) => { const id = ++timerId; timers.set(id, { callback, delay }); return id }, clearTimeout: id => timers.delete(id) }
   const document = { visibilityState: 'visible', addEventListener() {}, removeEventListener() {} }
   const localStorage = { getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value), ...storageOverrides }
-  const context = vm.createContext({ defineStore, onScopeDispose, ref, AbortController, window, document, localStorage, api: server.api, archiveError: ref(''), isRemovedInstrument, isValidInstrument, normalizeInstId })
+  const context = vm.createContext({ defineStore, onScopeDispose, ref, AbortController, window, document, localStorage, api: server.api, archiveError: ref(''), isRemovedInstrument, isValidInstrument, normalizeInstId,
+    accountWatchlistKeys: () => ({ accountId: 'test-account', watchlist: 'coinscope.watchlist', pending: 'coinscope.watchlist.pending' }), claimLegacyWatchlist() {},
+    refreshSession: async () => ({ user: { accountId: 'test-account' } }), getCurrentUser: () => ({ accountId: 'test-account' }), expireSession() {} })
   vm.runInContext(`${source}\nglobalThis.market = useMarketStore()`, context)
-  return { market: context.market, values, handlers, dispose: () => context.market.$dispose() }
+  return { market: context.market, values, handlers, timers, dispose: () => context.market.$dispose(),
+    runTimer(delay) {
+      const entry = [...timers.entries()].find(([, value]) => value.delay === delay)
+      assert.ok(entry, `expected timer ${delay}`)
+      timers.delete(entry[0]); entry[1].callback()
+    } }
 }
+
+test('polling and focus share slow in-flight sync without scheduling endless immediate passes', async () => {
+  const server = serverFixture(['BTC-USDT'])
+  const browser = browserFixture(server, ['BTC-USDT'])
+  try {
+    await waitFor(() => !browser.market.watchlistSyncing)
+    const initialRequests = server.requests.length
+    let resolveRead
+    server.api.get = url => {
+      server.requests.push({ method: 'GET', url })
+      return new Promise(resolve => { resolveRead = resolve })
+    }
+    const pending = browser.market.syncSavedWatchlist()
+    await waitFor(() => resolveRead)
+    void browser.market.syncSavedWatchlist()
+    browser.handlers.get('focus')()
+    void browser.market.syncSavedWatchlist()
+    assert.equal(server.requests.length, initialRequests + 1)
+    resolveRead({ data: { instIds: ['BTC-USDT'], history: null } })
+    assert.equal(await pending, true)
+    await waitFor(() => !browser.market.watchlistSyncing)
+    assert.equal(server.requests.length, initialRequests + 1)
+  } finally { browser.dispose() }
+})
+
+test('a stalled transport times out, keeps local changes, and late responses cannot replace retry state', async () => {
+  const server = serverFixture(['BTC-USDT'])
+  const browser = browserFixture(server, ['BTC-USDT'])
+  try {
+    await waitFor(() => !browser.market.watchlistSyncing)
+    const reads = []
+    server.api.get = (url, config) => new Promise(resolve => reads.push({ url, config, resolve }))
+    const stalled = browser.market.syncSavedWatchlist()
+    await waitFor(() => reads.length === 1)
+    browser.runTimer(20000)
+    assert.equal(await stalled, false)
+    assert.equal(browser.market.watchlistSyncing, false)
+    assert.match(browser.market.watchlistSyncError, /同步超时/)
+    assert.equal(reads[0].config.signal.aborted, true)
+    assert.deepEqual(Array.from(browser.market.watchlist), ['BTC-USDT'])
+    assert.ok([...browser.timers.values()].some(timer => timer.delay === 30000))
+    const retry = browser.market.syncSavedWatchlist()
+    await waitFor(() => reads.length === 2)
+    reads[0].resolve({ data: { instIds: ['ETH-USDT'], history: null } })
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(browser.market.watchlistSyncing, true)
+    assert.deepEqual(Array.from(browser.market.watchlist), ['BTC-USDT'])
+    reads[1].resolve({ data: { instIds: ['BTC-USDT', 'DOGE-USDT'], history: null } })
+    assert.equal(await retry, true)
+    assert.equal(browser.market.watchlistSyncError, '')
+    assert.deepEqual(Array.from(browser.market.watchlist), ['BTC-USDT', 'DOGE-USDT'])
+  } finally { browser.dispose() }
+})
+
+test('an online event retries saved operations after an offline failure', async () => {
+  const server = serverFixture(['BTC-USDT'])
+  const browser = browserFixture(server, ['BTC-USDT'])
+  try {
+    await waitFor(() => !browser.market.watchlistSyncing)
+    server.offline(true)
+    browser.market.removeInstrument('BTC-USDT')
+    await waitFor(() => !browser.market.watchlistSyncing)
+    assert.ok(browser.market.watchlistSyncError)
+    server.offline(false)
+    browser.handlers.get('online')()
+    await waitFor(() => !browser.market.watchlistSyncing)
+    assert.equal(browser.market.watchlistSyncError, '')
+    assert.deepEqual([...server.saved], [])
+    assert.deepEqual(JSON.parse(browser.values.get('coinscope.watchlist.pending')), {})
+  } finally { browser.dispose() }
+})
 
 test('different frontend origins merge old favourites through the server and older origins cannot revive deletions', async () => {
   const server = serverFixture()

@@ -21,11 +21,10 @@ import org.springframework.web.server.ResponseStatusException;
 @Service
 public class CandleOutlookService {
     private static final int WINDOW = 200, PAGE_SIZE = 100, MAX_PAGES = 3, CAPACITY = 128;
-    private static final long SHANGHAI_OFFSET = 8 * 3_600_000L;
     private static final Map<String, Long> INTERVALS = Map.of("1m", 60_000L, "5m", 300_000L, "15m", 900_000L,
-            "1H", 3_600_000L, "4H", 14_400_000L, "1D", 86_400_000L);
+            "1H", 3_600_000L, "4H", 14_400_000L, "1D", 86_400_000L, "1W", 604_800_000L);
     private static final Map<String, String> LABELS = Map.of("1m", "1 分钟 K 线", "5m", "5 分钟 K 线", "15m", "15 分钟 K 线",
-            "1H", "1 小时 K 线", "4H", "4 小时 K 线", "1D", "日 K 线");
+            "1H", "1 小时 K 线", "4H", "4 小时 K 线", "1D", "日 K 线", "1W", "周 K 线");
     private static final DateTimeFormatter DISPLAY_TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
             .withZone(ZoneId.of("Asia/Shanghai"));
     private final OkxPublicClient client;
@@ -44,11 +43,10 @@ public class CandleOutlookService {
         String instId = CryptoMarketDataService.validateInstId(rawInstId);
         String bar = rawBar == null ? "1D" : rawBar.trim();
         Long interval = INTERVALS.get(bar);
-        if (interval == null) throw badRequest("分析周期仅支持 1m、5m、15m、1H、4H、1D。");
+        if (interval == null) throw badRequest("分析周期仅支持 1m、5m、15m、1H、4H、1D、1W。");
         Instant now = clock.instant(), asOf = cutoff(rawAsOf, now);
         boolean latest = rawAsOf == null;
-        long phase = "1D".equals(bar) ? SHANGHAI_OFFSET : 0;
-        long boundary = Math.floorDiv(asOf.toEpochMilli() + phase, interval) * interval - phase;
+        long boundary = CandleTimeframes.boundary(asOf, bar, interval);
         Key key = new Key(instId, bar, latest ? Instant.ofEpochMilli(boundary) : asOf, latest);
         synchronized (locks[Math.floorMod(key.hashCode(), locks.length)]) {
             Cached existing;
@@ -66,8 +64,8 @@ public class CandleOutlookService {
     }
 
     private CandleOutlook load(String instId, String bar, long interval, Instant asOf, Instant now) {
-        long cutoffMillis = asOf.toEpochMilli(), phase = "1D".equals(bar) ? SHANGHAI_OFFSET : 0;
-        long boundary = Math.floorDiv(cutoffMillis + phase, interval) * interval - phase;
+        long cutoffMillis = asOf.toEpochMilli();
+        long boundary = CandleTimeframes.boundary(asOf, bar, interval);
         long cursor = cutoffMillis;
         TreeMap<Long, Candle> merged = new TreeMap<>();
         String warning = null;
@@ -92,7 +90,7 @@ public class CandleOutlookService {
                 // Its price never enters the selected window, including at an exact close boundary.
                 if (!Boolean.TRUE.equals(candle.confirmed()) || open >= cursor
                         || open + interval > cutoffMillis || open + interval > now.toEpochMilli()) continue;
-                if (Math.floorMod(open + phase, interval) != 0) throw unavailable();
+                if (!CandleTimeframes.aligned(Instant.ofEpochMilli(open), bar, interval)) throw unavailable();
                 Candle previous = merged.putIfAbsent(open, candle);
                 if (previous != null && !same(previous, candle)) throw unavailable();
             }
@@ -131,7 +129,8 @@ public class CandleOutlookService {
         if (!candles.isEmpty()) summary = prefix(asOf) + summary;
         return new CandleOutlook(instId, bar, interpretation.status(), interpretation.bias(), interpretation.label(),
                 summary, maSummary, indicators, price, closeTime, closeTime, candles.size(), clock.instant().toString(),
-                warning, "OKX_PUBLIC", asOf.toString(), candles.isEmpty() ? null : candles.getFirst().datetime(), openTime, candles);
+                warning, "OKX_PUBLIC", asOf.toString(), candles.isEmpty() ? null : candles.getFirst().datetime(), openTime, candles,
+                FourHourTradePlanCalculator.calculate(bar, interpretation.status(), quality, candles));
     }
 
     private static Instant cutoff(String rawAsOf, Instant now) {
@@ -168,7 +167,7 @@ public class CandleOutlookService {
         if (!value.candles().isEmpty()) summary = prefix(asOf) + summary.substring(prefix(Instant.parse(value.asOf())).length());
         return new CandleOutlook(value.instId(), value.timeframe(), value.status(), value.bias(), value.label(), summary,
                 value.maSummary(), value.indicators(), value.price(), value.priceTime(), value.candleCloseTime(), value.barCount(),
-                value.updatedAt(), value.warning(), value.source(), asOf.toString(), value.dataStartTime(), value.candleOpenTime(), value.candles());
+                value.updatedAt(), value.warning(), value.source(), asOf.toString(), value.dataStartTime(), value.candleOpenTime(), value.candles(), value.tradePlan());
     }
     private static String prefix(Instant asOf) { return "截至 " + DISPLAY_TIME.format(asOf) + " 北京时间，使用该时点前的已收盘数据。"; }
     private static boolean same(Candle left, Candle right) {

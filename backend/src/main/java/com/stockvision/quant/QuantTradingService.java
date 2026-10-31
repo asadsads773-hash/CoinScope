@@ -66,6 +66,15 @@ public class QuantTradingService {
         return historyPayload(request, history);
     }
 
+    ObjectNode prepareRobustnessHistory(QuantBacktestRequest request) {
+        History history = loadHistory(request);
+        ObjectNode payload = historyPayload(request, history);
+        payload.putObject("dataRange").put("start", history.candles().getFirst().datetime())
+                .put("end", history.candles().getLast().datetime());
+        if (!history.warnings().isEmpty()) payload.put("dataWarning", String.join("；", history.warnings()));
+        return payload;
+    }
+
     private ObjectNode historyPayload(QuantBacktestRequest request, History history) {
         ObjectNode payload = request.payload().deepCopy();
         var candles = payload.putArray("candles");

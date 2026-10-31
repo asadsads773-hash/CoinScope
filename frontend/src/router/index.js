@@ -1,9 +1,11 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import { isRemovedInstrument, normalizeInstId } from '../utils/instruments'
+import { refreshSession, safeReturnPath } from '../utils/authSession.js'
 
 const router = createRouter({
   history: createWebHistory(),
   routes: [
+    { path: '/login', name: 'login', component: () => import('../views/LoginView.vue'), meta: { label: '登录', public: true } },
     { path: '/', name: 'dashboard', component: () => import('../views/DashboardView.vue'), meta: { label: '总览' } },
     { path: '/markets', redirect: { name: 'dashboard' } },
     { path: '/markets/:instId', name: 'crypto-detail', component: () => import('../views/CryptoDetailView.vue'), meta: { label: '交易对详情' } },
@@ -21,7 +23,14 @@ const router = createRouter({
   },
 })
 
-router.beforeEach(to => {
+router.beforeEach(async to => {
+  let session
+  try { session = await refreshSession() } catch {
+    if (to.name !== 'login') return { name: 'login', query: { redirect: to.fullPath }, replace: true }
+    return
+  }
+  if (!session.user && to.name !== 'login') return { name: 'login', query: { redirect: to.fullPath }, replace: true }
+  if (session.user && to.name === 'login') return { path: safeReturnPath(to.query.redirect), replace: true }
   if (to.name === 'crypto-detail' && isRemovedInstrument(to.params.instId)) return { name: 'dashboard' }
   if (to.name === 'crypto-detail') {
     const instId = normalizeInstId(to.params.instId)

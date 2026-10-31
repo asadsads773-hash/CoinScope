@@ -12,11 +12,11 @@
 
 ```powershell
 if (-not (Test-Path .env)) { Copy-Item .env.example .env }
-# 首次启动前编辑 .env，设置自己的 CLICKHOUSE_PASSWORD。
+# 首次启动前编辑 .env，设置 CLICKHOUSE_PASSWORD 和 AUTH_BOOTSTRAP_USERNAME / AUTH_BOOTSTRAP_PASSWORD。
 docker compose up --build
 ```
 
-打开 <http://localhost:5173>。前端通过 Vite 代理请求本地 Spring Boot 服务，Spring Boot 连接 Compose 中的 MySQL 和 ClickHouse。ClickHouse 只映射本机 `127.0.0.1:8123`，数据保存到持久卷。数据库映射到宿主机 `3307`（容器内仍使用 `3306`），避免与本机已有 MySQL 冲突；可在 `.env` 中通过 `MYSQL_PORT` 修改。
+打开 <http://localhost:5173>，使用管理员配置的账号密码登录。会话通过 HttpOnly Cookie 维持；首次配置、HTTPS 和独立研究后端共享会话见 [登录模块说明](docs/LOGIN.md)。前端通过 Vite 代理请求本地 Spring Boot 服务，Spring Boot 连接 Compose 中的 MySQL 和 ClickHouse。ClickHouse 只映射本机 `127.0.0.1:8123`，数据保存到持久卷。数据库映射到宿主机 `3307`（容器内仍使用 `3306`），避免与本机已有 MySQL 冲突；可在 `.env` 中通过 `MYSQL_PORT` 修改。
 
 停止服务：
 
@@ -34,19 +34,19 @@ docker compose down
 
 ## 自选技术面
 
-打开 `http://localhost:5173/watchlist`，点击对应现货或永续品种进入详情。单品种「行情研判」支持选择 K 线周期和北京时间截止日期；点击图表中的已收盘 K 线也可选择研判时点。自选列表不再集中展示所有品种的技术面。现货与永续使用各自的实际品种代码，独立保存自选和计算结果。
+打开 `http://localhost:5173/watchlist`，点击对应现货或永续品种进入详情。主图周期为 `15分钟 / 1小时 / 4小时 / 1周`，默认 15 分钟，已移除 1 分钟按钮；周K每根代表一周，按北京时间周一零点切分，和「历史范围 → 近1周」的小时线区分。单品种「行情研判」支持选择 K 线周期（含周线）和北京时间截止日期；点击图表中的已收盘 K 线也可选择研判时点。自选列表不再集中展示所有品种的技术面。现货与永续使用各自的实际品种代码，独立保存自选和计算结果。
 
-自选列表持久化到独立研究服务的数据库，浏览器旧收藏首次打开时合并迁移。服务端使用 HttpOnly、SameSite=Lax 的匿名 Cookie，同一浏览器的 `localhost:5173` 与 `localhost:5174` 共享收藏；它不是正式登录。添加和删除按精确 `instId` 提交，不用旧标签页的整份列表覆盖其他修改。服务端保留删除标记，旧端口或标签页再次迁移不会恢复已删除的收藏。网络失败时保留本地列表和待同步操作，恢复后重试。
+自选列表持久化到独立研究服务的数据库，按登录账户保存，浏览器缓存按账号分区。主后端与研究后端共用认证数据库和 Cookie 会话；同一账号在 `localhost:5173` 与 `localhost:5174` 使用相同服务端自选。添加和删除按精确 `instId` 提交，不用旧标签页的整份列表覆盖其他修改。服务端保留删除标记，旧端口或标签页再次迁移不会恢复已删除的收藏。网络失败时保留当前账号的本地列表和待同步操作，恢复后重试。原匿名账户的数据库记录保留，不自动认领。
 
 添加自选后，后台自动回补该品种全部可获取的 `1m / 5m / 15m / 1H / 4H / 1D` 历史 K 线并持续追更，关闭页面不停止任务。每个品种和周期有独立持久断点，写入成功后才推进游标；服务重启或暂时失败从原断点继续。自选页显示回补状态、已存时间范围和累计写入或更新数量；数量是任务处理计数，不是数据库去重后的唯一 K 线总数。删除自选后，只有在没有其他访客收藏该精确品种时才停止调度；已存行情和断点保留，重新添加继续回补。
 
 自选历史使用专用 MySQL `market_research` 和 ClickHouse `coinscope_watchlist` 分层库。市场研究、量化策略的品种选项包含自选；现货自选明确映射对应永续作为候选，黄金 XAUT 对应 XAU，QQQ 仅有永续，不自动新增合约收藏。新合约使用实际 K 线计算 P0/P1；BTC / ETH 配对研究和未覆盖的高级指标明确显示适用范围。模拟策略仍需核实真实合约规格与后台交易条件。独立服务配置见 [公开市场指标说明](docs/QUANT_MARKET_METRICS.md)。原 BTC／ETH 现货 × 24 周期的 48 个批量任务继续保持 `PAUSED`，不被自选任务恢复。
 
-研判价格采用截至所选时点最后一根已收盘 K 线的收盘价，MA50、MA120、MACD、RSI14、布林带只使用此前真实 K 线。日线以北京时间每日零点切分；历史不足时明确提示。判断描述指标倾向，不生成虚构胜率或目标价。公开接口不需要私有密钥，不自动下单。口径见 [自选技术面说明](docs/TECHNICAL_OUTLOOK.md)。
+研判价格采用截至所选时点最后一根已收盘 K 线的收盘价，MA50、MA120、MACD、RSI14、布林带只使用此前真实 K 线。新增固定 **4 小时多空点位**：回踩多、反弹空、突破多、跌破空，列出入场区间、触发条件、止损和按风险距离推导的 1R / 2R 计划目标；切换技术指标周期不会改变点位的 4H 口径，选择历史日期会同步回看当时的 4H 条件。日线以北京时间每日零点切分；历史不足时明确提示，不生成虚构胜率。公开接口不需要私有密钥，不自动下单。口径见 [自选技术面说明](docs/TECHNICAL_OUTLOOK.md)。
 
 原复杂模型工作台已从导航收起，`/paper-trading` 跳转到自选页。原研究源码、结果及模型卷保留，`ml-service` 使用可选 `research` Compose profile，普通启动不依赖它；旧研究接口见 [原预测模块说明](docs/PREDICTION_WORKBENCH.md)。按时点研判不会恢复已暂停的 BTC／ETH 现货批量导入。
 
-原本地现货账本、委托、成交、持仓及 `/api/paper-trading/*` 兼容 API 保留，原页面不再作为导航入口。浏览器的 `X-Paper-Account` UUID 继续用于访客数据隔离，不代表正式登录认证。
+原本地现货账本、委托、成交、持仓及 `/api/paper-trading/*` 兼容 API 保留，原页面不再作为导航入口。业务接口要求登录，账户 UUID 由服务端会话确定；客户端 `X-Paper-Account` 无法覆盖登录身份。
 
 vn.py 原始参考模板、固定提交和 MIT 许可证见 [引入说明](integrations/vnpy/README.md)，适配范围见 [融合说明](docs/VNPY_INTEGRATION.md)。Python／Qt 原始文件保留用于参考，当前运行的是 Vue／Spring Boot 适配版。
 
@@ -58,7 +58,9 @@ vn.py 原始参考模板、固定提交和 MIT 许可证见 [引入说明](integ
 
 在本地 `.env` 填入 `OKX_DEMO_API_KEY`、`OKX_DEMO_SECRET_KEY`、`OKX_DEMO_PASSPHRASE`，然后重新创建后端。认证和凭据仅在后端处理，交易所请求固定使用 `x-simulated-trading: 1`。未配置时显示未配置状态，账户金额保持未知。本地已完成用户官方模拟账户的认证、账户模式和 USDT 余额只读验证；真实模拟下单与撤单尚未执行。旧现货账本继续独立保留。
 
-启动要求合约账户和 `net_mode`、品种空仓且无挂单，同品种只能运行一个实例。每策略单位以合约张数表示，数量和限价按真实 `lotSz`、`minSz`、`tickSz` 校验；账户模式及杠杆由用户在 OKX 设置。后台持续执行，关闭页面不会停止；手动停止或服务重启会撤销本策略挂单，保留已成交持仓。配置、API 与完整运行规则见 [实时量化交易说明](docs/QUANT_LIVE_TRADING.md)。原 `POST /api/quant/backtests` 历史回测 API 仍可用，规则见 [回测说明](docs/QUANT_STRATEGIES.md)。
+启动要求合约账户和 `net_mode`。策略实例不设固定数量上限，同一合约、同一模板均可同时启动多个实例；每个实例单独记录委托和策略持仓，交易所账户显示该合约的合并净仓。启动时核对已有持仓、挂单是否全部属于受管策略，未归属的外部仓位或挂单仍需处理。每策略单位以合约张数表示，数量和限价按真实 `lotSz`、`minSz`、`tickSz` 校验；账户模式及杠杆由用户在 OKX 设置。后台持续执行，关闭页面不会停止；手动停止或服务重启只撤销本实例挂单，保留已成交持仓。配置、API 与完整运行规则见 [实时量化交易说明](docs/QUANT_LIVE_TRADING.md)。原 `POST /api/quant/backtests` 历史回测 API 仍可用，规则见 [回测说明](docs/QUANT_STRATEGIES.md)。
+
+量化页新增“策略稳健性验证”：用当前固定参数检查最近 3000 根实际永续 K 线的全区间、三个时间段及双倍交易成本，计入末仓退出成本，并按真实合约单位计算。无需连接账户，不提交委托；时间分段不等于独立样本外验证。研究依据、口径和限制见 [稳健性说明](docs/QUANT_ROBUSTNESS.md)，公开 BTC / ETH 4H 基线与功能检查见 [验证记录](docs/QUANT_OPTIMIZATION_VALIDATION.md)。
 
 独立市场研究页显示所选永续合约的未平仓合约量（Open Interest / OI）：OKX 平台该合约张数、折合 BTC / ETH 数量、美元价值及官方数据返回时间。公共 OI 每 10 秒刷新，切换合约即时更新，读取失败可单独重试。
 
@@ -70,13 +72,13 @@ vn.py 原始参考模板、固定提交和 MIT 许可证见 [引入说明](integ
 | --- | --- | --- |
 | `GET` | `/api/crypto/tickers?instIds=BTC-USDT,ETH-USDT` | 读取 1–32 个现货或永续合约报价 |
 | `GET` | `/api/crypto/{instId}/ticker` | 读取单个品种报价 |
-| `GET` | `/api/crypto/watchlist` | 当前匿名访客的精确品种列表、版本号和六周期自动入库状态 |
+| `GET` | `/api/crypto/watchlist` | 当前登录账户的精确品种列表、版本号和六周期自动入库状态 |
 | `POST` | `/api/crypto/watchlist/migrate` | `{instIds:[...]}` 合并浏览器旧收藏，保留服务端删除标记 |
 | `POST` | `/api/crypto/watchlist/{instId}` | 验证实际品种行情后添加收藏，并建立或继续历史入库任务 |
 | `DELETE` | `/api/crypto/watchlist/{instId}` | 仅移除该实际品种；保留行情与断点，不联删现货或永续 |
 | `GET` | `/api/crypto/{instId}/technical-outlook` | 自动日线技术面、MA50／MA120、RSI14、MACD、布林带和中文解释 |
 | `GET` | `/api/crypto/{instId}/candle-outlook?bar=1D&asOf=带时区ISO时间` | 按所选时点与周期返回已收盘 K 线、历史收盘价和技术研判；省略 asOf 时分析最新已收盘数据 |
-| `GET` | `/api/crypto/{instId}/history?range=1M` | 读取 K 线；历史观察范围为 `1D`、`1W`、`1M`、`3M`、`1Y`，月和年按北京时间日历计算并包含边界 K 线，也可用 `bar=1m`、`15m`、`1H`、`4H` 指定粒度 |
+| `GET` | `/api/crypto/{instId}/history?range=1M` | 读取 K 线；历史观察范围为 `1D`、`1W`、`1M`、`3M`、`1Y`，月和年按北京时间日历计算并包含边界 K 线；图表粒度可用 `bar=15m`、`1H`、`4H`、`1W`，后端保留内部 `bar=1m` 兼容 |
 | `GET` | `/api/crypto/{instId}/history/page?bar=1m&before=时间戳&limit=300` | 分页读取 K 线，返回来源、游标、是否还有历史；`before` 为毫秒时间戳，返回比它更早的数据 |
 | `GET` | `/api/crypto/{instId}/turnover` | 最近连续 1,440 根分钟 K 线真实成交额、统计窗口与完整性，缓存 60 秒 |
 | `GET` | `/api/crypto/{instId}/funding-rate` | 永续预估资金费率、结算时间与周期；读取结果入库，缓存 30 秒 |
@@ -114,7 +116,7 @@ vn.py 原始参考模板、固定提交和 MIT 许可证见 [引入说明](integ
 
 已有完整 JAR 时，可用 `docker build --pull=false --network=none -t real-time-quotes-backend -f backend/Dockerfile.runtime backend/target` 只打包运行镜像。JAR 必须先通过 Maven `clean package` 生成；离线 Maven 可读取本机已缓存的依赖，不需要重新下载。
 
-首页、自选和详情页优先订阅 OKX 公共 WebSocket 行情，并将页面更新限制在每秒最多 5 次；连接断开时按 200 毫秒间隔请求 REST 兜底，上一请求尚未完成时会跳过后续请求，并自动重连。WebSocket 通过 Vite 同源转发，避免浏览器网络无法直连 OKX 时失去实时行情。浏览器标签页切到后台后会暂停行情连接，返回前台时重新连接并立即读取报价。OKX 的公开市场数据接口无需密钥。默认 REST API 域名为 `https://openapi.okx.com`；WebSocket 转发目标默认是 `wss://ws.okx.com`，可通过 `OKX_WS_PROXY_TARGET` 指定所在地区对应的官方主机。Compose 后端使用 Cloudflare DNS（`1.1.1.1`）与备用 DNS（`8.8.8.8`）解析外部 API；可通过 `CONTAINER_DNS_SERVER`、`CONTAINER_DNS_FALLBACK_SERVER` 分别修改，避免单个解析服务器超时使新容器失去公共行情。数据源和接口详情见 [OKX API V5 文档](https://www.okx.com/docs-v5/zh/)。
+首页、自选和详情页优先订阅 OKX 公共 WebSocket 行情，并将页面更新限制在每秒最多 5 次；连接断开时按 5 秒间隔请求 REST 兜底，上一请求尚未完成时会跳过后续请求，并自动重连。WebSocket 通过 Vite 同源转发，避免浏览器网络无法直连 OKX 时失去实时行情。浏览器标签页切到后台后会暂停行情连接，返回前台时重新连接并立即读取报价。OKX 的公开市场数据接口无需密钥。默认 REST API 域名为 `https://openapi.okx.com`；WebSocket 转发目标默认是 `wss://ws.okx.com`，可通过 `OKX_WS_PROXY_TARGET` 指定所在地区对应的官方主机。Compose 后端使用 Cloudflare DNS（`1.1.1.1`）与备用 DNS（`8.8.8.8`）解析外部 API；可通过 `CONTAINER_DNS_SERVER`、`CONTAINER_DNS_FALLBACK_SERVER` 分别修改，避免单个解析服务器超时使新容器失去公共行情。数据源和接口详情见 [OKX API V5 文档](https://www.okx.com/docs-v5/zh/)。
 
 ## 目录
 
@@ -130,4 +132,4 @@ compose.yaml   默认 MySQL、ClickHouse、API、quant、前端；可选 ML
 
 ## 后续扩展
 
-新闻、登录和个人中心目前仍为页面占位。后续可添加正式用户授权、持续行情采集和完整历史资金费率回测。
+已支持管理员配置账号密码登录与 Cookie 会话。新闻仍为页面占位；后续可添加偏好管理、持续行情采集和完整历史资金费率回测。

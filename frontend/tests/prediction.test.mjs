@@ -15,12 +15,13 @@ const accountFilename = fileURLToPath(new URL('../src/utils/paperAccount.js', im
 const accountSource = readFileSync(accountFilename, 'utf8').replace(/^import .*$/gm, '').replace('export function ', 'function ')
 const uuidFilename = fileURLToPath(new URL('../src/utils/browserUuid.js', import.meta.url))
 const uuidSource = readFileSync(uuidFilename, 'utf8').replace('export function ', 'function ')
+const authenticatedUser = { username: 'admin', accountId: 'abcdef01-2345-4abc-9def-0123456789ab' }
 const snapshot = overrides => ({ instrument: 'BTC-USDT-SWAP', bar: '1H', defaults: predictionDefaults,
   data: { count: 2000, contiguousCount: 2000, gaps: 0, latestCandles: [] }, strategies: [], models: [], predictions: [], tasks: [],
   service: { available: true }, ...overrides })
-function createStore(api, localStorage = { getItem: () => null, setItem() {} }) {
+function createStore(api, localStorage = { getItem: () => null, setItem() {} }, user = authenticatedUser) {
   setActivePinia(createPinia())
-  const context = vm.createContext({ defineStore, ref, api, localStorage, crypto: webcrypto, AbortController, compatibleModels, predictionDefaults })
+  const context = vm.createContext({ defineStore, ref, api, localStorage, crypto: webcrypto, AbortController, compatibleModels, predictionDefaults, getCurrentUser: () => user })
   vm.runInContext(uuidSource, context, { filename: uuidFilename })
   vm.runInContext(accountSource, context, { filename: accountFilename })
   vm.runInContext(`${source}\nglobalThis.createStore = usePredictionStore`, context, { filename })
@@ -39,7 +40,7 @@ function createView() {
   return { workbench, view: context.view }
 }
 
-test('prediction reads and async tasks share the persisted owner identifier', async () => {
+test('prediction reads and async tasks share the authenticated server owner identifier', async () => {
   let owner
   const calls = []
   const storage = { getItem: () => owner, setItem: (_, value) => { owner = value } }
@@ -50,8 +51,8 @@ test('prediction reads and async tasks share the persisted owner identifier', as
   assert.equal(await store.syncData(2000), task)
   assert.equal(calls[1].path, '/prediction/data/sync')
   assert.equal(calls[1].payload.count, 2000)
-  assert.ok(calls.every(call => call.config.headers['X-Paper-Account'] === owner))
-  assert.match(owner, /^[0-9a-f-]{36}$/i)
+  assert.ok(calls.every(call => call.config.headers['X-Paper-Account'] === authenticatedUser.accountId))
+  assert.equal(owner, undefined)
 })
 
 test('a stale prediction read cannot overwrite an accepted strategy version', async () => {
@@ -106,13 +107,13 @@ test('successful prediction keeps exact immutable strategy and model references'
   assert.equal(store.state.predictions[0].outcome.status, 'PENDING')
 })
 
-test('owner storage failures prevent prediction API requests', async () => {
+test('anonymous sessions prevent prediction API requests', async () => {
   let reads = 0
-  const store = createStore({ get: async () => { reads += 1 } }, { getItem() { throw new Error('denied') }, setItem() {} })
+  const store = createStore({ get: async () => { reads += 1 } }, { getItem() { throw new Error('denied') }, setItem() {} }, null)
   assert.equal(await store.refresh(), false)
   assert.equal(await store.refresh(), false)
   assert.equal(reads, 0)
-  assert.match(store.error, /本地存储/)
+  assert.match(store.error, /重新登录/)
 })
 
 test('saved rules reject nonfinite values, numeric booleans, inverted ranges and fractional periods', () => {

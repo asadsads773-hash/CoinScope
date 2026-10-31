@@ -4,10 +4,18 @@ import { useCandleOutlook } from '../composables/useCandleOutlook'
 import { beijingDateTimeInput, beijingInputToIso, candleOutlookBars, candleOutlookTime } from '../utils/candleOutlook'
 import { metricNumber } from '../utils/quantMarketMetrics'
 import { instrumentLabel, instrumentMarketType } from '../utils/instruments'
+import FourHourTradePlan from './FourHourTradePlan.vue'
 
 const props = defineProps({ instId: { type: String, required: true }, bar: { type: String, default: '1D' }, asOf: { type: String, default: '' } })
 const emit = defineEmits(['selection-change'])
-const { data, loading, error, refresh } = useCandleOutlook(() => ({ instId: props.instId, bar: props.bar, asOf: props.asOf }))
+const { data, loading, error, refresh: refreshOutlook } = useCandleOutlook(() => ({ instId: props.instId, bar: props.bar, asOf: props.asOf }))
+// The entry plans always use four-hour candles, even when the chart uses a different interval.
+// Reuse the main snapshot when it already represents four hours.
+const fourHour = useCandleOutlook(() => ({ instId: props.instId, bar: '4H', asOf: props.asOf, enabled: props.bar !== '4H' }))
+const fourHourSnapshot = computed(() => props.bar === '4H' ? data.value : fourHour.data.value)
+const planLoading = computed(() => props.bar === '4H' ? loading.value : fourHour.loading.value)
+const planError = computed(() => props.bar === '4H' ? error.value : fourHour.error.value)
+const plan = computed(() => inputError.value ? null : fourHourSnapshot.value?.tradePlan)
 const draftDate = ref(beijingDateTimeInput(props.asOf || Date.now()))
 const inputError = ref('')
 const maxDate = ref(beijingDateTimeInput(Date.now()))
@@ -46,6 +54,8 @@ function latest() {
   if (!props.asOf) void refresh()
   else emit('selection-change', { bar: props.bar, asOf: '' })
 }
+function refreshPlan() { return props.bar === '4H' ? refreshOutlook() : fourHour.refresh() }
+function refresh() { return props.bar === '4H' ? refreshOutlook() : Promise.all([refreshOutlook(), fourHour.refresh()]) }
 </script>
 
 <template>
@@ -53,6 +63,7 @@ function latest() {
     <header class="candle-outlook-heading"><div><div class="eyebrow section-eyebrow">{{ instrumentLabel(instId) }} · {{ instrumentMarketType(instId) }}</div><h2>K 线研判</h2><p>选择周期和北京时间，或点击上方已收盘 K 线。</p></div><button type="button" class="text-action" :disabled="loading || Boolean(inputError)" @click="refresh">{{ loading ? '计算中…' : '刷新研判' }}</button></header>
     <form class="candle-outlook-controls" novalidate @submit.prevent="applyDate"><label><span>研判周期</span><select :value="bar" aria-label="研判 K 线周期" @change="selectBar"><option v-for="item in candleOutlookBars" :key="item.value" :value="item.value">{{ item.label }}</option></select></label><label class="candle-outlook-date"><span>研判截止时间 · 北京时间</span><input v-model="draftDate" type="datetime-local" :max="maxDate" aria-label="研判截止时间（北京时间）" :aria-invalid="Boolean(inputError)" @focus="maxDate = beijingDateTimeInput(Date.now())" /></label><button type="submit" class="outline-action">按时间研判</button><button type="button" class="text-action" @click="latest">最新已收盘</button></form>
     <p v-if="inputError" class="candle-outlook-error" role="alert">{{ inputError }}</p>
+    <FourHourTradePlan v-if="!inputError" :plan="plan" :inst-id="instId" :loading="planLoading" :error="planError" :historical="Boolean(asOf)" :as-of="fourHourSnapshot?.asOf || asOf" @refresh="refreshPlan" />
     <div class="candle-outlook-scope"><strong>{{ barLabel }} · {{ cutoff }}</strong><span>价格与指标均取该时点前已收盘的 K 线</span></div>
     <p v-if="error && !inputError" class="candle-outlook-error" role="status">{{ error }}<button type="button" class="text-action" :disabled="loading" @click="refresh">重试</button></p>
     <p v-else-if="loading && !inputError" class="candle-outlook-empty" role="status">正在读取选定窗口，计算 MA、RSI、MACD 与布林带…</p>

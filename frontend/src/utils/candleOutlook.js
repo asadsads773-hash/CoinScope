@@ -1,10 +1,12 @@
+import { validFourHourTradePlan } from './fourHourTradePlan.js'
+
 export const candleOutlookBars = [
-  { value: '1m', label: '1 分钟', milliseconds: 60000 },
   { value: '5m', label: '5 分钟', milliseconds: 300000 },
   { value: '15m', label: '15 分钟', milliseconds: 900000 },
   { value: '1H', label: '1 小时', milliseconds: 3600000 },
   { value: '4H', label: '4 小时', milliseconds: 14400000 },
   { value: '1D', label: '日线', milliseconds: 86400000 },
+  { value: '1W', label: '1 周', milliseconds: 604800000 },
 ]
 const numeric = value => typeof value === 'number' && Number.isFinite(value)
 const validVolume = value => (typeof value === 'number' || typeof value === 'string' && value.trim() !== '') && Number.isFinite(Number(value)) && Number(value) >= 0
@@ -58,5 +60,6 @@ export function validCandleOutlook(snapshot, selection) {
     const last = snapshot.candles.at(-1)
     if (last && (snapshot.price !== last.close || Date.parse(snapshot.candleOpenTime) !== Date.parse(last.datetime) || Date.parse(snapshot.candleCloseTime) !== Date.parse(last.datetime) + interval)) return false
   }
+  if (snapshot.tradePlan != null && !validFourHourTradePlan(snapshot.tradePlan, snapshot)) return false
   return true
 }

@@ -33,6 +33,7 @@ class QuantLiveServiceTest {
     private final Map<String, Session> stored = new LinkedHashMap<>();
     private final Map<String, Map<String, JsonNode>> own = new LinkedHashMap<>();
     private final Map<String, Instant> attemptedAt = new LinkedHashMap<>();
+    private final Map<String, JsonNode> savedIntents = new LinkedHashMap<>();
     private Instant clockTime;
     private QuantLiveRepository repository;
     private QuantTradingService history;
@@ -77,6 +78,7 @@ class QuantLiveServiceTest {
         doAnswer(call -> { Session session = call.getArgument(0); stored.put(session.sessionId(), session); own.put(session.sessionId(), new LinkedHashMap<>()); return null; }).when(repository).insert(any());
         when(repository.active()).thenAnswer(call -> stored.values().stream().filter(session -> Set.of("STARTING", "RUNNING", "STOPPING").contains(session.status())).toList());
         when(repository.sessions(anyString())).thenAnswer(call -> stored.values().stream().filter(session -> session.accountId().equals(call.getArgument(0))).toList());
+        when(repository.instrumentSessions(anyString())).thenAnswer(call -> stored.values().stream().filter(session -> session.instId().equals(call.getArgument(0))).toList());
         when(repository.find(anyString(), anyString())).thenAnswer(call -> Optional.ofNullable(stored.get(call.getArgument(1))).filter(session -> session.accountId().equals(call.getArgument(0))));
         doAnswer(call -> {
             String id = call.getArgument(0); Session old = stored.get(id);
@@ -88,7 +90,8 @@ class QuantLiveServiceTest {
         doAnswer(call -> { attemptedAt.put(call.getArgument(1), call.getArgument(2)); return null; }).when(repository).uncertainAttempt(any(), anyString(), any());
         when(repository.owns(any(), anyString())).thenAnswer(call -> { Session session = call.getArgument(0); return own.getOrDefault(session.sessionId(), Map.of()).containsKey(call.getArgument(1)); });
         doAnswer(call -> { Session session = call.getArgument(0); JsonNode order = call.getArgument(1); own.get(session.sessionId()).put(order.path("clientOrderId").asText(), order); return null; }).when(repository).saveOrder(any(), any());
-        when(repository.links(any())).thenAnswer(call -> { Session session = call.getArgument(0); return own.getOrDefault(session.sessionId(), Map.of()).entrySet().stream().map(entry -> new QuantLiveRepository.Owned(entry.getKey(), entry.getValue(), attemptedAt.get(entry.getKey()))).toList(); });
+        when(repository.links(any())).thenAnswer(call -> { Session session = call.getArgument(0); return own.getOrDefault(session.sessionId(), Map.of()).entrySet().stream().map(entry -> new QuantLiveRepository.Owned(entry.getKey(), entry.getValue(), attemptedAt.get(entry.getKey()), savedIntents.get(entry.getKey()))).toList(); });
+        doAnswer(call -> { savedIntents.putIfAbsent(call.getArgument(1), call.getArgument(2)); return null; }).when(repository).saveIntent(any(), anyString(), any());
         when(repository.orders(any())).thenAnswer(call -> { Session session = call.getArgument(0); return own.getOrDefault(session.sessionId(), Map.of()).values().stream().filter(java.util.Objects::nonNull).toList(); });
         when(gateway.place(any())).thenAnswer(call -> {
             JsonNode intent = call.getArgument(0); ObjectNode order = intent.deepCopy();
@@ -113,6 +116,16 @@ class QuantLiveServiceTest {
         assertEquals(503, failure.getStatusCode().value()); verifyNoInteractions(repository, history, runtime);
         verify(gateway, never()).place(any());
     }
+    @Test void anotherAccountCannotStopOwnedSessionOrReachAnyExchangeCleanup() {
+        SessionData started = service.start(OWNER, input());
+        clearInvocations(repository, runtime, history, gateway);
+        String another = UUID.randomUUID().toString();
+        var failure = assertThrows(ResponseStatusException.class, () -> service.stop(another, started.sessionId()));
+        assertEquals(404, failure.getStatusCode().value());
+        verify(repository).find(another, started.sessionId()); verifyNoMoreInteractions(repository);
+        verifyNoInteractions(runtime, history, gateway);
+        assertEquals("RUNNING", stored.get(started.sessionId()).status());
+    }
     @Test void invalidParametersAreRejectedBeforeGatewayOrAccountReads() {
         ObjectNode input = input(); input.putObject("parameters").put("fast_window", 40).put("slow_window", 10);
         assertEquals(400, assertThrows(ResponseStatusException.class, () -> service.start(OWNER, input)).getStatusCode().value());
@@ -132,6 +145,7 @@ class QuantLiveServiceTest {
     @Test void additionalWatchlistSwapUsesItsExactMetadataAndIsIncludedInSessionState() {
         SessionData session = service.start(OWNER, input().put("instId", "QQQ-USDT-SWAP"));
         assertEquals("QQQ-USDT-SWAP", session.instId());
+        when(gateway.cachedInstrument("QQQ-USDT-SWAP")).thenReturn(mapper.createObjectNode().put("instId", "QQQ-USDT-SWAP"));
         State state = service.state(OWNER);
         assertTrue(state.instruments().stream().anyMatch(value -> "QQQ-USDT-SWAP".equals(value.path("instId").asText())));
         verify(gateway, never()).place(any());
@@ -153,6 +167,26 @@ class QuantLiveServiceTest {
         verify(gateway, never()).state(); verify(gateway, never()).place(any()); verifyNoInteractions(repository, runtime, history);
     }
 
+    @Test void accountStateDoesNotFetchUncachedPublicMetadata() {
+        State result = service.state(OWNER);
+        assertTrue(result.instruments().isEmpty());
+        assertTrue(result.connection().path("connected").asBoolean());
+        verify(gateway, never()).instrument(anyString());
+        verify(gateway).cachedInstrument("BTC-USDT-SWAP");
+        verify(gateway).cachedInstrument("ETH-USDT-SWAP");
+        verify(gateway, never()).place(any());
+    }
+
+    @Test void accountFailureStillReturnsConnectionErrorWithoutFetchingPublicMetadata() {
+        when(gateway.state()).thenThrow(new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "模拟盘连接暂不可用，请重试。"));
+        State result = service.state(OWNER);
+        assertFalse(result.connection().path("connected").asBoolean());
+        assertTrue(result.connection().path("message").asText().contains("请重试"));
+        assertTrue(result.instruments().isEmpty());
+        verify(gateway, never()).instrument(anyString());
+        verify(gateway, never()).place(any());
+    }
+
     @Test void customFractionalPositionParametersReachRuntimeBeforeItsContractLotRounding() {
         ObjectNode input = input().put("templateId", "tsmom");
         input.putObject("parameters").put("fixed_size", 0.015).put("max_position", 0.015);
@@ -172,18 +206,82 @@ class QuantLiveServiceTest {
         verifyNoInteractions(history, runtime); verify(repository, never()).insert(any());
         verify(gateway, never()).place(any());
     }
-    @Test void globalInstrumentLockRejectsASecondOwnerAndOwnerCannotStopOtherSession() {
+    @Test void sameInstrumentAllowsAnotherOwnerAndOwnerCannotStopOtherSession() {
         SessionData first = service.start(OWNER, input());
         String other = UUID.randomUUID().toString();
-        assertEquals(409, assertThrows(ResponseStatusException.class, () -> service.start(other, input())).getStatusCode().value());
+        SessionData second = service.start(other, input()); assertEquals("RUNNING", second.status());
         assertEquals(404, assertThrows(ResponseStatusException.class, () -> service.stop(other, first.sessionId())).getStatusCode().value());
         assertEquals("RUNNING", stored.get(first.sessionId()).status());
+    }
+    @Test void fiftyOneSameInstrumentStrategiesCanStartAndRemainVisibleWithoutMixingOwners() {
+        for (int index = 0; index < 51; index++) assertEquals("RUNNING", service.start(OWNER, input()).status());
+        String other = UUID.randomUUID().toString(); service.start(other, input());
+        assertEquals(51, service.state(OWNER).sessions().size());
+        assertEquals(1, service.state(other).sessions().size());
+        assertEquals(52, stored.size()); assertEquals(52, repository.active().size());
+        verify(gateway, never()).place(any());
+    }
+
+    @Test void oppositeSameContractStrategiesKeepSeparateDurablePositionsAndOrdersAcrossOwners() {
+        ObjectNode firstIntent = placeIntent(); startResponse.withArray("intents").add(firstIntent);
+        SessionData first = service.start(OWNER, input());
+        ObjectNode firstOrder = (ObjectNode) snapshot.path("orders").get(0);
+        firstOrder.put("status", "ALLTRADED").put("traded", 1);
+        snapshot.withArray("positions").addObject().put("instId", "BTC-USDT-SWAP").put("volume", 1);
+        startResponse.withArray("intents").removeAll();
+        ObjectNode secondIntent = placeIntent().put("direction", "SHORT"); startResponse.withArray("intents").add(secondIntent);
+        String other = UUID.randomUUID().toString(); SessionData second = service.start(other, input());
+        ((ObjectNode) snapshot.path("orders").get(1)).put("status", "ALLTRADED").put("traded", 1);
+        snapshot.withArray("positions").removeAll();
+        service.poll();
+        ArgumentCaptor<JsonNode> steps = ArgumentCaptor.forClass(JsonNode.class); verify(runtime, times(2)).live(eq("step"), steps.capture());
+        for (JsonNode request : steps.getAllValues()) {
+            boolean isFirst = first.sessionId().equals(request.path("sessionId").asText());
+            assertEquals(isFirst ? 1 : -1, request.path("snapshot").path("positions").get(0).path("volume").asInt());
+            assertEquals(1, request.path("snapshot").path("orders").size());
+            assertEquals((isFirst ? firstIntent : secondIntent).path("clientOrderId").asText(),
+                    request.path("snapshot").path("orders").get(0).path("clientOrderId").asText());
+        }
+        assertEquals(1, service.state(OWNER).sessions().getFirst().positionUnits().asInt());
+        assertEquals(-1, service.state(other).sessions().getFirst().positionUnits().asInt());
+        assertEquals("RUNNING", stored.get(first.sessionId()).status()); assertEquals("RUNNING", stored.get(second.sessionId()).status());
+        verify(gateway, never()).cancel(anyString(), anyString());
+    }
+
+    @Test void stoppedResidualPositionStaysInGlobalBookAndDoesNotBecomeTheNextStrategiesPosition() {
+        ObjectNode intent = placeIntent(); startResponse.withArray("intents").add(intent);
+        SessionData first = service.start(OWNER, input());
+        ((ObjectNode) snapshot.path("orders").get(0)).put("status", "ALLTRADED").put("traded", 1);
+        snapshot.withArray("positions").addObject().put("instId", "BTC-USDT-SWAP").put("volume", 1);
+        assertEquals("STOPPED", service.stop(OWNER, first.sessionId()).status());
+        startResponse.withArray("intents").removeAll();
+        SessionData next = service.start(OWNER, input()); assertEquals(0, next.positionUnits().asInt());
+        ArgumentCaptor<JsonNode> starts = ArgumentCaptor.forClass(JsonNode.class); verify(runtime, times(2)).live(eq("start"), starts.capture());
+        assertEquals(0, starts.getAllValues().getLast().path("snapshot").path("positions").get(0).path("volume").asInt());
+        assertTrue(starts.getAllValues().getLast().path("snapshot").path("orders").isEmpty());
+        assertEquals(1, service.state(OWNER).sessions().getFirst().positionUnits().asInt());
+    }
+
+    @Test void genuineExternalPositionDifferenceRemainsVisibleToRuntimeAndBlocksNewStarts() {
+        ObjectNode intent = placeIntent(); startResponse.withArray("intents").add(intent);
+        service.start(OWNER, input());
+        ((ObjectNode) snapshot.path("orders").get(0)).put("status", "ALLTRADED").put("traded", 1);
+        snapshot.withArray("positions").addObject().put("instId", "BTC-USDT-SWAP").put("volume", new BigDecimal("1.5"));
+        service.poll();
+        ArgumentCaptor<JsonNode> step = ArgumentCaptor.forClass(JsonNode.class); verify(runtime).live(eq("step"), step.capture());
+        assertEquals(1.5, step.getValue().path("snapshot").path("positions").get(0).path("volume").asDouble());
+        assertEquals(1, service.state(OWNER).sessions().getFirst().positionUnits().asInt());
+        startResponse.withArray("intents").removeAll();
+        assertEquals(409, assertThrows(ResponseStatusException.class, () -> service.start(OWNER, input())).getStatusCode().value());
+        assertEquals(1, stored.size());
     }
     @Test void existingManualPositionAndPendingOrderPreventStrategyTakeover() {
         snapshot.withArray("positions").addObject().put("instId", "BTC-USDT-SWAP").put("volume", -1);
         assertEquals(409, assertThrows(ResponseStatusException.class, () -> service.start(OWNER, input())).getStatusCode().value());
         snapshot.withArray("positions").removeAll();
-        when(gateway.pendingOrders("BTC-USDT-SWAP")).thenReturn(mapper.createArrayNode().addObject().put("status", "NOTTRADED"));
+        var pending = mapper.createArrayNode(); pending.addObject().put("orderId", "manual-pending").put("instId", "BTC-USDT-SWAP")
+                .put("clientOrderId", UUID.randomUUID().toString()).put("status", "NOTTRADED").put("traded", 0);
+        when(gateway.pendingOrders("BTC-USDT-SWAP")).thenReturn(pending);
         assertEquals(409, assertThrows(ResponseStatusException.class, () -> service.start(OWNER, input())).getStatusCode().value());
         verifyNoInteractions(history, runtime); verify(repository, never()).insert(any());
     }
@@ -200,7 +298,8 @@ class QuantLiveServiceTest {
     @Test void stopCancelsOnlyDurablyOwnedExchangeOrdersAndKeepsManualOrdersAndPositions() {
         ObjectNode intent = placeIntent(); startResponse.withArray("intents").add(intent);
         SessionData started = service.start(OWNER, input());
-        String manual = UUID.randomUUID().toString(); snapshot.withArray("orders").addObject().put("instId", "BTC-USDT-SWAP").put("clientOrderId", manual).put("status", "NOTTRADED");
+        String manual = UUID.randomUUID().toString(); snapshot.withArray("orders").addObject().put("orderId", "manual-" + manual)
+                .put("instId", "BTC-USDT-SWAP").put("clientOrderId", manual).put("status", "NOTTRADED").put("traded", 0);
         snapshot.withArray("positions").addObject().put("instId", "BTC-USDT-SWAP").put("volume", 2);
         SessionData stopped = service.stop(OWNER, started.sessionId()); assertEquals("STOPPED", stopped.status());
         verify(gateway, times(1)).cancel("BTC-USDT-SWAP", intent.path("clientOrderId").asText());
@@ -227,7 +326,8 @@ class QuantLiveServiceTest {
     }
     @Test void detectedManualOrderStopsStrategyWithoutCancellingManualOrder() {
         SessionData session = service.start(OWNER, input());
-        ObjectNode manual = placeIntent().put("status", "NOTTRADED"); snapshot.withArray("orders").add(manual);
+        ObjectNode manual = placeIntent().put("orderId", "manual-pending").put("status", "NOTTRADED").put("traded", 0);
+        snapshot.withArray("orders").add(manual);
         service.poll(); assertEquals("ERROR", stored.get(session.sessionId()).status()); verify(gateway, never()).cancel(anyString(), anyString());
     }
     @Test void neverSubmittedCancelGetsConfirmedAbsenceWithoutTouchingSomeoneElsesOrder() {
@@ -248,11 +348,12 @@ class QuantLiveServiceTest {
         ArgumentCaptor<JsonNode> submitted = ArgumentCaptor.forClass(JsonNode.class); verify(gateway).place(submitted.capture());
         assertEquals(2, submitted.getValue().path("volume").asInt());
     }
-    @Test void failedCancellationStaysStoppingAndKeepsInstrumentLockedUntilRetrySucceeds() {
+    @Test void failedCancellationStaysStoppingWhileOtherManagedInstancesMayStart() {
         ObjectNode intent = placeIntent(); startResponse.withArray("intents").add(intent); SessionData started = service.start(OWNER, input());
         doThrow(new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "网络中断。")).when(gateway).cancel(anyString(), anyString());
         assertEquals("STOPPING", service.stop(OWNER, started.sessionId()).status());
-        assertEquals(409, assertThrows(ResponseStatusException.class, () -> service.start(OWNER, input())).getStatusCode().value());
+        startResponse.withArray("intents").removeAll();
+        assertEquals("RUNNING", service.start(OWNER, input()).status());
         JsonNode cancelled = ((ObjectNode) snapshot.path("orders").get(0)).put("status", "CANCELLED");
         doReturn(cancelled).when(gateway).cancel(anyString(), anyString()); service.poll();
         assertEquals("STOPPED", stored.get(started.sessionId()).status());

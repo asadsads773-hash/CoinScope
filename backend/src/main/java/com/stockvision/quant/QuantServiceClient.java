@@ -24,6 +24,7 @@ public class QuantServiceClient {
     public JsonNode templates() { return exchange("/templates", null); }
     public JsonNode backtest(JsonNode request) { return exchange("/backtests", request); }
     public JsonNode research(JsonNode request) { return exchange("/research", request); }
+    public JsonNode robustness(JsonNode request) { return exchange("/robustness", request); }
     public JsonNode live(String action, JsonNode request) {
         if (!java.util.Set.of("start", "step", "ack", "stop").contains(action)) throw new IllegalArgumentException("Unknown live action");
         return exchange("/live/" + action, request);

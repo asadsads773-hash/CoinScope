@@ -1,0 +1,54 @@
+.quant-robustness { min-width: 0; overflow: hidden; }
+.robustness-toggle { display: flex; justify-content: space-between; align-items: center; gap: 12px; width: 100%; padding: 17px 19px; border: 0; background: transparent; color: var(--ink); text-align: left; cursor: pointer; }
+.robustness-toggle:hover { background: var(--paper); }
+.robustness-toggle:focus-visible { outline: 2px solid var(--green); outline-offset: -3px; }
+.robustness-heading { display: flex; align-items: center; gap: 11px; min-width: 0; }
+.robustness-heading > svg { width: 19px; height: 19px; color: var(--green); }
+.robustness-heading strong { display: block; font: 600 14px/1.5 var(--display); }
+.robustness-heading small { display: block; margin-top: 3px; color: var(--faint); font-size: 10px; }
+.robustness-toggle-end { display: flex; align-items: center; gap: 10px; }
+.robustness-toggle-end > svg { width: 14px; height: 14px; flex-shrink: 0; color: var(--faint); }
+.robustness-status { font-size: 10px; }
+.robustness-body { border-top: 1px solid var(--line); padding: 17px 19px; }
+.robustness-method, .robustness-boundary { margin: 0; color: var(--muted); font-size: 11px; line-height: 1.8; }
+.robustness-selection { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 12px; margin: 13px 0 15px; }
+.robustness-selection strong { font-size: 12px; font-weight: 600; }
+.robustness-selection span { color: var(--faint); font: 10px/1.7 var(--mono); overflow-wrap: anywhere; }
+.robustness-cost-inputs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.robustness-cost-inputs label { min-width: 0; }
+.robustness-cost-inputs label > span { display: flex; justify-content: space-between; gap: 6px; margin-bottom: 7px; color: var(--muted); font-size: 11px; }
+.robustness-cost-inputs small { color: var(--faint); font: 10px var(--mono); }
+.robustness-cost-inputs input { display: block; width: 100%; min-width: 0; height: 36px; padding: 0 9px; border: 1px solid var(--line-strong); border-radius: 5px; background: var(--surface); color: var(--ink); font: 12px var(--mono); }
+.robustness-cost-inputs input:focus { border-color: var(--green); }
+.robustness-run { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; margin-top: 12px; }
+.robustness-run p { flex: 1; margin: 0; min-width: 160px; color: var(--faint); font-size: 10px; line-height: 1.7; }
+.robustness-run button { min-height: 34px; font-size: 11px; }
+.robustness-validation, .robustness-error, .robustness-progress { margin: 10px 0 0; font-size: 11px; line-height: 1.7; }
+.robustness-validation { color: var(--muted); }
+.robustness-error { color: var(--red); }
+.robustness-progress { color: var(--green); }
+.robustness-assessment { margin: 17px 0 0; padding: 12px; border: 1px solid var(--line); border-left: 3px solid currentColor; border-radius: 3px; background: var(--paper); font-size: 11px; line-height: 1.8; }
+.robustness-assessment > strong { font-size: 12px; font-weight: 600; }
+.robustness-assessment ul { margin: 5px 0 0; padding-left: 17px; }
+.assessment-insufficient_evidence { color: var(--muted); }
+.assessment-fragile { color: #966114; }
+.assessment-no_failure_detected { color: var(--green); }
+.robustness-table-scroll { min-width: 0; overflow-x: auto; margin-top: 14px; border: 1px solid var(--line); border-radius: 4px; }
+.robustness-table-scroll:focus-visible { outline: 2px solid var(--green); outline-offset: 2px; }
+.robustness-table { width: 100%; min-width: 620px; border-collapse: collapse; text-align: right; font: 11px var(--mono); }
+.robustness-table thead th { padding: 10px 12px; background: var(--paper); color: var(--faint); font: 10px/1.7 'Segoe UI', 'Microsoft YaHei', sans-serif; font-weight: 400; white-space: nowrap; }
+.robustness-table th:first-child { text-align: left; }
+.robustness-table tbody th, .robustness-table td { padding: 12px; border-top: 1px solid var(--line); font-weight: 400; white-space: nowrap; }
+.robustness-table tbody th strong { display: block; color: var(--ink); font: 500 11px 'Segoe UI', 'Microsoft YaHei', sans-serif; }
+.robustness-table tbody th span { display: block; margin-top: 5px; color: var(--faint); font-size: 9px; line-height: 1.7; }
+.robustness-table small { display: block; margin-top: 4px; color: var(--faint); font-size: 9px; }
+.robustness-cost-summary { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin: 14px 0 0; }
+.robustness-cost-summary dt { color: var(--muted); font-size: 10px; line-height: 1.6; }
+.robustness-cost-summary dd { margin: 6px 0 0; color: var(--ink); font: 12px var(--mono); overflow-wrap: anywhere; }
+.robustness-cost-summary small { display: block; margin-top: 5px; color: var(--faint); font: 10px/1.6 'Segoe UI', 'Microsoft YaHei', sans-serif; }
+.robustness-metadata { margin: 12px 0 0; color: var(--faint); font: 9px/1.8 var(--mono); overflow-wrap: anywhere; }
+.robustness-data-warning { margin: 10px 0 0; padding: 9px 11px; border-left: 2px solid #966114; background: var(--paper); color: #966114; font-size: 11px; line-height: 1.8; }
+.robustness-warnings { margin: 12px 0 0; padding: 10px 12px 10px 26px; border-radius: 4px; background: var(--paper); color: var(--muted); font-size: 10px; line-height: 1.8; }
+.robustness-boundary { margin-top: 15px; padding-top: 12px; border-top: 1px solid var(--line); color: var(--faint); font-size: 10px; }
+.robustness-sr-only { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+@media (max-width: 600px) { .robustness-toggle { padding: 15px 14px; } .robustness-body { padding: 15px 14px; } .robustness-status { display: none; } .robustness-cost-inputs { grid-template-columns: minmax(0, 1fr); gap: 10px; } .robustness-cost-summary { grid-template-columns: minmax(0, 1fr); } .robustness-run button { width: 100%; justify-content: center; } }

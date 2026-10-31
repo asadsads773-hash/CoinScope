@@ -1,15 +1,22 @@
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import AppIcon from './components/AppIcon.vue'
 import { isRemovedInstrument, isValidInstrument, normalizeInstId } from './utils/instruments'
 import { archiveError } from './utils/streamArchive'
+import { authSession, logout } from './utils/authSession.js'
+import './views/LoginView.css'
 
 const route = useRoute()
 const router = useRouter()
 const query = ref('')
 const searchError = ref('')
 const searchField = ref(null)
+const mobileSearchOpen = ref(false)
+const signingOut = ref(false)
+const signoutError = ref('')
+const currentUser = computed(() => authSession.value.user)
+const accountInitials = computed(() => (currentUser.value?.username || 'CS').slice(0, 2).toUpperCase())
 const navGroups = [
   { title: '工作台', items: [
     { label: '总览', to: '/', icon: 'dashboard' },
@@ -22,6 +29,13 @@ const navGroups = [
   ] },
 ]
 const pageTitle = computed(() => route.meta.label || '总览')
+
+async function signOut() {
+  if (signingOut.value) return
+  signingOut.value = true
+  signoutError.value = ''
+  try { await logout() } catch { signoutError.value = '退出未完成，请重试。'; signingOut.value = false }
+}
 
 function submitSearch() {
   const symbol = normalizeInstId(query.value)
@@ -36,7 +50,13 @@ function submitSearch() {
   }
   searchError.value = ''
   query.value = ''
+  mobileSearchOpen.value = false
   router.push(`/markets/${symbol}`)
+}
+
+function toggleMobileSearch() {
+  mobileSearchOpen.value = !mobileSearchOpen.value
+  if (mobileSearchOpen.value) nextTick(() => searchField.value?.focus())
 }
 
 function clearSearch() {
@@ -49,7 +69,8 @@ function focusSearch(event) {
   if (event.key !== '/' || event.ctrlKey || event.metaKey || event.altKey || event.repeat) return
   if (event.target?.closest?.('input, textarea, select, [contenteditable="true"], [contenteditable=""]')) return
   event.preventDefault()
-  searchField.value?.focus()
+  mobileSearchOpen.value = true
+  nextTick(() => searchField.value?.focus())
 }
 
 onMounted(() => document.addEventListener('keydown', focusSearch))
@@ -57,13 +78,20 @@ onBeforeUnmount(() => document.removeEventListener('keydown', focusSearch))
 </script>
 
 <template>
-  <div class="app-shell">
+  <RouterView v-if="route.name === 'login'" />
+  <div v-else-if="!currentUser" class="session-loading" role="status">正在确认登录状态…</div>
+  <div v-else class="app-shell">
     <a class="skip-link" href="#main-content">跳转到主要内容</a>
     <aside class="sidebar">
-      <RouterLink class="brand" to="/" aria-label="CoinScope 首页">
-        <span class="brand-mark"><span></span><span></span><span></span><span></span></span>
-        <span class="brand-name">coin<span>scope</span><small>多资产行情工作台</small></span>
-      </RouterLink>
+      <div class="sidebar-brand-row">
+        <RouterLink class="brand" to="/" aria-label="CoinScope 首页">
+          <span class="brand-mark"><span></span><span></span><span></span><span></span></span>
+          <span class="brand-name">coin<span>scope</span><small>多资产行情工作台</small></span>
+        </RouterLink>
+        <button class="mobile-account-exit" type="button" :title="`退出账号 ${currentUser.username}`" :disabled="signingOut" @click="signOut">{{ signingOut ? '退出中…' : '退出' }}</button>
+        <button class="mobile-search-toggle" type="button" :aria-label="mobileSearchOpen ? '收起搜索' : '展开搜索'" :aria-expanded="mobileSearchOpen" aria-controls="app-search-bar" @click="toggleMobileSearch"><AppIcon :name="mobileSearchOpen ? 'close' : 'search'" /></button>
+      </div>
+      <p v-if="signoutError" class="mobile-account-error" role="alert">{{ signoutError }}</p>
       <div class="sidebar-divider"></div>
       <nav aria-label="主导航">
         <section v-for="group in navGroups" :key="group.title" class="nav-group">
@@ -78,15 +106,17 @@ onBeforeUnmount(() => document.removeEventListener('keydown', focusSearch))
       <div class="sidebar-bottom">
         <div class="sidebar-note"><AppIcon name="chart" /><span>BTC · 纳指 ETF · 黄金</span></div>
         <RouterLink to="/profile" class="profile-link">
-          <span class="profile-avatar">CS</span>
-          <span class="profile-copy"><strong>访客模式</strong><small>本地工作区</small></span>
+          <span class="profile-avatar">{{ accountInitials }}</span>
+          <span class="profile-copy"><strong>{{ currentUser.username }}</strong><small>已登录</small></span>
           <AppIcon name="chevronDown" />
         </RouterLink>
+        <button class="profile-signout" type="button" :disabled="signingOut" @click="signOut">{{ signingOut ? '正在退出…' : '退出登录' }}</button>
+        <p v-if="signoutError" class="profile-signout-error" role="alert">{{ signoutError }}</p>
       </div>
     </aside>
 
     <div class="main-column">
-      <header class="topbar">
+      <header id="app-search-bar" :class="['topbar', { 'is-mobile-search-open': mobileSearchOpen }]">
         <div class="breadcrumb"><span>工作台</span><i>/</i><strong>{{ pageTitle }}</strong></div>
         <form class="global-search" role="search" @submit.prevent="submitSearch">
           <AppIcon name="search" />
