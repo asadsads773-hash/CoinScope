@@ -16,7 +16,7 @@ if (-not (Test-Path .env)) { Copy-Item .env.example .env }
 docker compose up --build
 ```
 
-打开 <http://localhost:5173>，使用管理员配置的账号密码登录。会话通过 HttpOnly Cookie 维持；首次配置、HTTPS 和独立研究后端共享会话见 [登录模块说明](docs/LOGIN.md)。前端通过 Vite 代理请求本地 Spring Boot 服务，Spring Boot 连接 Compose 中的 MySQL 和 ClickHouse。ClickHouse 只映射本机 `127.0.0.1:8123`，数据保存到持久卷。数据库映射到宿主机 `3307`（容器内仍使用 `3306`），避免与本机已有 MySQL 冲突；可在 `.env` 中通过 `MYSQL_PORT` 修改。
+打开 <http://localhost:5173>，使用管理员配置的账号密码登录。会话通过 HttpOnly Cookie 维持；首次配置、HTTPS 和独立研究后端共享会话见 [登录模块说明](docs/LOGIN.md)。Docker 前端使用构建后的压缩静态资源，由 `server.mjs` 转发 API 和公共 WebSocket，避免线上逐个编译开发模块。HTML 每次校验版本，带版本号的资源长期缓存；私有 API 不缓存、不自动重放。前端镜像包含构建产物和依赖，不再用源码或旧依赖卷覆盖；更新后需重建前端镜像。开发仍可使用 `npm run dev`。Spring Boot 连接 Compose 中的 MySQL 和 ClickHouse。ClickHouse 只映射本机 `127.0.0.1:8123`，数据保存到持久卷。数据库映射到宿主机 `3307`（容器内仍使用 `3306`），避免与本机已有 MySQL 冲突；可在 `.env` 中通过 `MYSQL_PORT` 修改。
 
 停止服务：
 

@@ -246,7 +246,12 @@ export const useMarketStore = defineStore('market', () => {
     const request = (async () => {
       try {
         const batches = []
-        for (let offset = 0; offset < uniqueInstIds.length; offset += 32) batches.push(uniqueInstIds.slice(offset, offset + 32))
+        // The provider reads SPOT and SWAP separately. Parallel market batches
+        // let one market paint immediately without waiting for the other.
+        for (const swap of [false, true]) {
+          const ids = uniqueInstIds.filter(id => id.endsWith('-SWAP') === swap)
+          for (let offset = 0; offset < ids.length; offset += 32) batches.push(ids.slice(offset, offset + 32))
+        }
         const results = await Promise.allSettled(batches.map(async batch => {
           const response = await api.get('/crypto/tickers', { params: { instIds: batch.join(',') } })
           if (!Array.isArray(response.data)) throw new Error('Invalid ticker response.')

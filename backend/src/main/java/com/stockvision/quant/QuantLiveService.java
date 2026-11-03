@@ -42,6 +42,8 @@ public class QuantLiveService {
     private final Clock clock;
     private final QuantLivePortfolio portfolio;
     private final ReentrantLock execution = new ReentrantLock();
+    private record ReadRetry(int failures, Instant nextAttempt) {}
+    private final Map<String, ReadRetry> readRetries = new LinkedHashMap<>();
 
     @Autowired
     public QuantLiveService(QuantLiveRepository repository, QuantTradingService history, QuantServiceClient runtime,
@@ -173,12 +175,17 @@ public class QuantLiveService {
     void poll() {
         if (!execution.tryLock()) return;
         try {
-            for (Session session : repository.active()) {
+            List<Session> active = repository.active();
+            readRetries.keySet().retainAll(active.stream().map(Session::sessionId).toList());
+            for (Session session : active) {
+                boolean runtimeAdvanced = false;
                 try {
                     if (session.status().equals("STOPPING")) { cleanup(session); continue; }
                     if (!session.status().equals("RUNNING")) {
                         failAndCleanup(session, "策略启动未完成，请重新启动。"); continue;
                     }
+                    ReadRetry retry = readRetries.get(session.sessionId());
+                    if (retry != null && clock.instant().isBefore(retry.nextAttempt())) continue;
                     JsonNode snapshot = gateway.state();
                     requireConnection(snapshot);
                     QuantLivePortfolio.Book book = portfolio.refresh(session.instId(), snapshot);
@@ -186,8 +193,9 @@ public class QuantLiveService {
                     JsonNode ticker = gateway.ticker(session.instId());
                     Instant tickTime = Instant.parse(ticker.path("datetime").asText());
                     BigDecimal price = ticker.has("last") ? numeric(ticker, "last") : numeric(ticker, "price");
-                    if (price.signum() <= 0 || tickTime.isBefore(clock.instant().minusSeconds(30)) || tickTime.isAfter(clock.instant().plusSeconds(5))) {
-                        throw failure(HttpStatus.SERVICE_UNAVAILABLE, "OKX 实时报价已过期，策略已停止，请恢复行情后重新启动。");
+                    if (price.signum() <= 0) throw failure(HttpStatus.BAD_GATEWAY, "OKX 行情价格无效，暂停策略并核对数据。");
+                    if (tickTime.isBefore(clock.instant().minusSeconds(30)) || tickTime.isAfter(clock.instant().plusSeconds(5))) {
+                        throw new OKXDemoGateway.TransientReadException("OKX 报价未更新，暂停新交易并等待自动重试。");
                     }
                     ObjectNode payload = mapper.createObjectNode().put("sessionId", session.sessionId());
                     payload.set("snapshot", portfolio.project(session, book));
@@ -195,11 +203,26 @@ public class QuantLiveService {
                     for (String field : List.of("bidPrice", "askPrice")) if (ticker.hasNonNull(field)) tick.set(field, ticker.get(field));
                     ArrayNode candles = history.liveCandles(session.instId(), session.bar(), session.lastBarTime());
                     payload.set("candles", candles);
+                    runtimeAdvanced = true;
                     JsonNode response = runtime.live("step", payload);
                     response = executeIntents(session, response, false);
                     Instant lastBar = candles.isEmpty() ? session.lastBarTime() : Instant.parse(candles.get(candles.size() - 1).path("datetime").asText());
                     persistRuntime(session, response, "RUNNING", "策略运行中，订单发送至 OKX 官方模拟盘。", lastBar, tickTime);
-                } catch (RuntimeException exception) { failAndCleanup(session, detail(exception)); }
+                    readRetries.remove(session.sessionId());
+                } catch (RuntimeException exception) {
+                    if (!runtimeAdvanced && exception instanceof com.stockvision.common.TransientReadException) {
+                        ReadRetry previous = readRetries.get(session.sessionId());
+                        int failures = previous == null ? 1 : Math.min(previous.failures() + 1, 3);
+                        long seconds = 15L << (failures - 1);
+                        readRetries.put(session.sessionId(), new ReadRetry(failures, clock.instant().plusSeconds(seconds)));
+                        persist(session, "RUNNING", session.terminalStatus(),
+                                detail(exception) + " 暂停新交易，" + seconds + " 秒后自动重试；已有持仓与委托保留。",
+                                session.runtime(), session.lastBarTime(), session.lastTickTime());
+                    } else {
+                        readRetries.remove(session.sessionId());
+                        failAndCleanup(session, detail(exception));
+                    }
+                }
             }
         } finally { execution.unlock(); }
     }

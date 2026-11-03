@@ -104,6 +104,7 @@ services:
       OKX_DEMO_API_KEY: ${OKX_DEMO_API_KEY:-}
       OKX_DEMO_SECRET_KEY: ${OKX_DEMO_SECRET_KEY:-}
       OKX_DEMO_PASSPHRASE: ${OKX_DEMO_PASSPHRASE:-}
+      OKX_DEMO_HTTP_PROXY: ${OKX_DEMO_HTTP_PROXY:-}
       MARKET_STORAGE_ENABLED: ${MARKET_STORAGE_ENABLED:-true}
       CANDLE_HOT_DAYS: ${CANDLE_HOT_DAYS:-2}
       CANDLE_ARCHIVE_BATCH_SIZE: ${CANDLE_ARCHIVE_BATCH_SIZE:-1000}
@@ -125,6 +126,7 @@ services:
         condition: service_healthy
 
   frontend:
+    restart: unless-stopped
     build:
       context: ./frontend
       dockerfile: Dockerfile
@@ -138,9 +140,6 @@ services:
       OKX_WS_HTTP_PROXY: ${OKX_WS_HTTP_PROXY:-}
     ports:
       - "5173:5173"
-    volumes:
-      - ./frontend:/app
-      - frontend-node-modules:/app/node_modules
     depends_on:
       - backend
     healthcheck:

@@ -3,9 +3,9 @@ import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import vm from 'node:vm'
 import test from 'node:test'
-import { ref } from 'vue'
+import { computed, effectScope, nextTick, reactive, ref, watch } from 'vue'
 import { researchInputRows, researchPercent, researchSignalValue, validStrategyResearch } from '../src/utils/strategyResearch.js'
-import { isResearchInstrument } from '../src/utils/researchInstruments.js'
+import { isResearchInstrument, researchInstrumentOptions } from '../src/utils/researchInstruments.js'
 
 const filename = fileURLToPath(new URL('../src/composables/useStrategyResearch.js', import.meta.url))
 const source = readFileSync(filename, 'utf8').replace(/^import .*$/gm, '').replace('export function ', 'function ')
@@ -64,11 +64,11 @@ test('instrument and timeframe changes clear the old panel and reject late respo
   await settle()
   assert.equal(f.feed.data.value.instId, 'ETH-USDT-SWAP')
   assert.equal(f.feed.data.value.bar, '4H')
-  f.change('ETH-USDT-SWAP', '1m')
+  f.change('ETH-USDT-SWAP', '1H')
   assert.equal(f.feed.data.value, null)
-  f.requests[2].resolve(sample('ETH-USDT-SWAP', '1m'))
+  f.requests[2].resolve(sample('ETH-USDT-SWAP', '1H'))
   await settle()
-  assert.equal(f.feed.data.value.bar, '1m')
+  assert.equal(f.feed.data.value.bar, '1H')
   f.unmount()
 })
 
@@ -118,9 +118,36 @@ test('older closed-bar diagnostics cannot replace current diagnostics and invali
   assert.equal(f.feed.data.value.updatedAt, timestamp)
   f.change('SOL-USDT-SWAP', '15m')
   assert.equal(f.requests.length, 2)
+  f.change('BTC-USDT-SWAP', '1m')
+  assert.equal(f.requests.length, 2)
   assert.equal(f.feed.data.value, null)
   assert.equal(f.timers.size, 0)
   f.unmount()
+})
+
+test('research removes minute selection and normalizes old links without losing instrument or query', async () => {
+  const view = readFileSync(new URL('../src/views/MarketResearchView.vue', import.meta.url), 'utf8')
+    .match(/<script setup>([\s\S]*?)<\/script>/)[1].replace(/^import .*$/gm, '')
+  const route = reactive({ query: { instId: 'ETH-USDT-SWAP', bar: '1m', source: 'saved-link' } })
+  const replacements = []
+  const context = vm.createContext({ computed, ref, watch, isResearchInstrument, researchInstrumentOptions,
+    useRoute: () => route, useRouter: () => ({ replace: target => { replacements.push(target); route.query = { ...target.query }; return Promise.resolve() } }),
+    useMarketStore: () => ({ watchlist: [] }),
+  })
+  const scope = effectScope()
+  try {
+    scope.run(() => vm.runInContext(`${view}\nglobalThis.view = { bars, bar, instId }`, context))
+    await nextTick()
+    assert.deepEqual(Array.from(context.view.bars, item => item.value), ['15m', '1H', '4H'])
+    assert.equal(context.view.bar.value, '15m')
+    assert.equal(context.view.instId.value, 'ETH-USDT-SWAP')
+    assert.equal(route.query.bar, '15m')
+    assert.equal(route.query.source, 'saved-link')
+    assert.equal(replacements.length, 1)
+    route.query = { ...route.query, bar: '4H' }
+    await nextTick()
+    assert.equal(context.view.bar.value, '4H')
+  } finally { scope.stop() }
 })
 
 test('research schema keeps P2 read-only and rejects mixed instruments, missing signals and impossible risk factors', () => {

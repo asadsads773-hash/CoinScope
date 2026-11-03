@@ -28,7 +28,7 @@ export function useStrategyResearch(resolveSelection) {
     stop()
     if (!active || disposed || document.visibilityState === 'hidden') return false
     const requested = selection()
-    if (!isResearchInstrument(requested.instId) || !['1m', '15m', '1H', '4H'].includes(requested.bar)) { data.value = null; error.value = ''; return false }
+    if (!isResearchInstrument(requested.instId) || !['15m', '1H', '4H'].includes(requested.bar)) { data.value = null; error.value = ''; return false }
     const requestGeneration = generation
     const requestController = new AbortController()
     controller = requestController

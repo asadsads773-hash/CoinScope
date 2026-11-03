@@ -26,6 +26,7 @@ public class OkxPublicClient {
             if (payload == null) throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Market data service returned an empty response.");
             String code = payload.path("code").asText();
             if (!"0".equals(code)) {
+                if ("50011".equals(code)) throw new com.stockvision.common.TransientReadException("OKX 行情读取限频，等待自动重试。");
                 throw new ResponseStatusException("51001".equals(code) ? HttpStatus.NOT_FOUND : HttpStatus.BAD_GATEWAY,
                         "Market data request failed (code " + code + "). Check the pair and service availability.");
             }
@@ -37,6 +38,10 @@ public class OkxPublicClient {
             return data;
         } catch (ResponseStatusException exception) {
             throw exception;
+        } catch (org.springframework.web.client.ResourceAccessException | org.springframework.web.client.HttpServerErrorException exception) {
+            throw new com.stockvision.common.TransientReadException("OKX 行情网络读取暂时失败，等待自动重试。");
+        } catch (org.springframework.web.client.HttpClientErrorException.TooManyRequests exception) {
+            throw new com.stockvision.common.TransientReadException("OKX 行情读取限频，等待自动重试。");
         } catch (Exception exception) {
             throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Could not reach the market data service. Check network access.");
         }

@@ -38,6 +38,10 @@ import org.springframework.web.server.ResponseStatusException;
 /** A demo-only OKX REST gateway. Credentials never leave this server. */
 @Service
 public class OKXDemoGateway {
+    /** Only safe GET transport failures; never an uncertain exchange write. */
+    static final class TransientReadException extends com.stockvision.common.TransientReadException {
+        TransientReadException(String message) { super(message); }
+    }
     private static final Set<String> HOSTS = Set.of("openapi.okx.com", "www.okx.com", "eea.okx.com", "us.okx.com", "tr.okx.com");
     private static final DateTimeFormatter TIMESTAMP = new DateTimeFormatterBuilder().appendInstant(3).toFormatter();
     private final ObjectMapper mapper;
@@ -59,10 +63,15 @@ public class OKXDemoGateway {
             @Value("${OKX_DEMO_API_KEY:}") String apiKey,
             @Value("${OKX_DEMO_SECRET_KEY:}") String secretKey,
             @Value("${OKX_DEMO_PASSPHRASE:}") String passphrase,
-            @Value("${coinscope.okx.http-proxy:}") String publicHttpProxy) {
-        this(mapper, HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5))
-                .followRedirects(HttpClient.Redirect.NEVER).build(), publicHttpClient(publicHttpProxy), baseUrl, apiKey, secretKey, passphrase,
+            @Value("${coinscope.okx.http-proxy:}") String publicHttpProxy,
+            @Value("${OKX_DEMO_HTTP_PROXY:}") String demoHttpProxy) {
+        this(mapper, demoHttpClient(demoHttpProxy), publicHttpClient(publicHttpProxy), baseUrl, apiKey, secretKey, passphrase,
                 Clock.systemUTC(), false);
+    }
+
+    public OKXDemoGateway(ObjectMapper mapper, String baseUrl, String apiKey, String secretKey,
+            String passphrase, String publicHttpProxy) {
+        this(mapper, baseUrl, apiKey, secretKey, passphrase, publicHttpProxy, "");
     }
 
     public OKXDemoGateway(ObjectMapper mapper, String baseUrl, String apiKey, String secretKey, String passphrase) {
@@ -70,10 +79,26 @@ public class OKXDemoGateway {
     }
 
     static HttpClient publicHttpClient(String configuredProxy) {
+        return httpClient(OkxMarketConfiguration.parseHttpProxy(configuredProxy), false);
+    }
+
+    /** Private demo traffic never inherits a public or system proxy. */
+    static HttpClient demoHttpClient(String configuredProxy) {
+        Proxy proxy;
+        try {
+            proxy = OkxMarketConfiguration.parseHttpProxy(configuredProxy);
+        } catch (IllegalArgumentException exception) {
+            throw new IllegalArgumentException("OKX_DEMO_HTTP_PROXY must be an HTTP proxy URL in the form "
+                    + "http://host:port without credentials, path, query or fragment");
+        }
+        return httpClient(proxy, true);
+    }
+
+    private static HttpClient httpClient(Proxy proxy, boolean directWhenBlank) {
         HttpClient.Builder builder = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5))
                 .followRedirects(HttpClient.Redirect.NEVER);
-        Proxy proxy = OkxMarketConfiguration.parseHttpProxy(configuredProxy);
-        if (proxy != null) builder.proxy(ProxySelector.of((InetSocketAddress) proxy.address()));
+        if (proxy != null || directWhenBlank)
+            builder.proxy(ProxySelector.of(proxy == null ? null : (InetSocketAddress) proxy.address()));
         return builder.build();
     }
 
@@ -311,6 +336,8 @@ public class OKXDemoGateway {
                     : HttpRequest.BodyPublishers.ofString(serialized, StandardCharsets.UTF_8));
             HttpClient transport = authenticated ? client : publicClient;
             HttpResponse<String> response = transport.send(builder.build(), HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            if ("GET".equals(method) && (response.statusCode() == 429 || response.statusCode() >= 500))
+                throw new TransientReadException("OKX 读取暂时不可用，等待自动重试。");
             if (response.statusCode() >= 300 && response.statusCode() < 400) throw upstream("OKX 接口返回重定向，已拒绝转发认证信息。");
             JsonNode result;
             try { result = mapper.readTree(response.body()); }
@@ -321,6 +348,7 @@ public class OKXDemoGateway {
             if (data.isArray()) for (JsonNode item : data)
                 if (item.hasNonNull("sCode") && !item.path("sCode").asText().isBlank()
                         && !"0".equals(item.path("sCode").asText())) throw exchangeError(item.path("sCode").asText());
+            if ("GET".equals(method) && "50011".equals(code)) throw new TransientReadException("OKX 读取限频，等待自动重试（50011）。");
             if (!"0".equals(code)) throw exchangeError(code);
             if (response.statusCode() < 200 || response.statusCode() >= 300) throw upstream("OKX 接口暂时不可用，请稍后重试。");
             if (!data.isArray()) throw upstream("OKX 接口响应缺少结果数组。");
@@ -328,7 +356,10 @@ public class OKXDemoGateway {
         } catch (InterruptedException exception) {
             Thread.currentThread().interrupt();
             throw unavailable(authenticated ? "OKX 模拟盘请求已中断，请稍后重试。" : "OKX 公开行情请求已中断，请稍后重试。");
-        } catch (IOException | GeneralSecurityException | IllegalArgumentException exception) {
+        } catch (IOException exception) {
+            if ("GET".equals(method)) throw new TransientReadException("OKX 网络读取暂时失败，等待自动重试。");
+            throw unavailable("无法连接 OKX 官方模拟盘，请检查网络、API 域名和凭据配置。");
+        } catch (GeneralSecurityException | IllegalArgumentException exception) {
             throw unavailable(authenticated ? "无法连接 OKX 官方模拟盘，请检查网络、API 域名和凭据配置。"
                     : "无法读取 OKX 公开合约行情，请检查公共行情连接后重试。");
         }

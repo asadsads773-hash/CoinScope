@@ -68,4 +68,12 @@ class OkxPublicClientTest {
         server.expect(requestTo("https://market.example.test/candles"))
                 .andRespond(withSuccess(body, MediaType.APPLICATION_JSON));
     }
+    @ParameterizedTest
+    @ValueSource(ints = {429, 503})
+    void transientHttpReadFailureIsDistinctFromInvalidData(int code) {
+        server.expect(requestTo("https://market.example.test/candles"))
+                .andRespond(org.springframework.test.web.client.response.MockRestResponseCreators.withStatus(HttpStatus.valueOf(code)));
+        assertThatThrownBy(() -> client.get("/candles", Map.of()))
+                .isInstanceOf(com.stockvision.common.TransientReadException.class);
+    }
 }

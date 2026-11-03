@@ -103,6 +103,24 @@ test('large instrument sets are split into requests of at most 32', async () => 
   assert.deepEqual(requests.flat(), ids)
 })
 
+test('spot prices paint while the parallel swap request is still pending or fails', async () => {
+  const spot=deferred(), swap=deferred(), requests=[]
+  const market=createMarket({get:(_,config)=>{
+    requests.push(config.params.instIds)
+    return config.params.instIds.includes('-SWAP') ? swap.promise : spot.promise
+  }})
+  const pending=market.fetchTickers(['BTC-USDT','QQQ-USDT-SWAP','XAUT-USDT'])
+  assert.deepEqual(requests,['BTC-USDT,XAUT-USDT','QQQ-USDT-SWAP'])
+  spot.resolve({data:[restTicker(timestamp,100)]})
+  await settle()
+  assert.equal(market.tickers['BTC-USDT'].last,100)
+  assert.equal(market.loading,true)
+  swap.reject(new Error('swap temporarily unavailable'))
+  assert.equal(await pending,false)
+  assert.equal(market.tickers['BTC-USDT'].last,100)
+  assert.equal(market.loading,false)
+})
+
 test('a rejected batch does not end loading while another batch is pending', async () => {
   const response = deferred()
   let calls = 0

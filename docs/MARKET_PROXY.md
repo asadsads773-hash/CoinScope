@@ -1,6 +1,6 @@
 # 公共行情代理部署
 
-`compose.proxy.yaml` 为后端公共 OKX REST 请求和 Vite 的公共 WebSocket 转发提供独立 HTTP CONNECT 代理。代理参数默认留空；普通 Compose 启动仍可直连。此配置不改动数据库、量化服务或私有交易客户端，也不启动历史导入。
+`compose.proxy.yaml` 为后端公共 OKX REST 请求和 Vite 的公共 WebSocket 转发提供独立 HTTP CONNECT 代理。代理参数默认留空；普通 Compose 启动仍可直连。公共代理设置不会自动作用于私有交易请求，也不改动数据库、量化服务或启动历史导入。
 
 代理使用用户指定的第三方封装镜像 `daitcl/mihomo:v1.19.32`，固定摘要 `sha256:135c5a84aaecea1c119ca842ace4425906ff328f737a0ce256fd8e8bc0adfe4c`，该构建支持 `linux/amd64`。镜像包含 Mihomo v1.19.32 与 Metacubexd v1.273.1。容器不发布宿主机端口，连接 Compose 的 `default` 与 `market-research` 网络；应用通过 `http://market-proxy:7890` 访问。无需 host 网络、TUN、特权模式或 Docker socket。主配置只读挂载，节点缓存保存在专用持久卷。缓存也含节点凭据，应按私有数据管理。
 
@@ -60,6 +60,8 @@ OKX_HTTP_PROXY=http://market-proxy:7890
 OKX_WS_HTTP_PROXY=http://market-proxy:7890
 ```
 
+若还需接入无法直连的 OKX 模拟盘，单独显式配置 `OKX_DEMO_HTTP_PROXY=http://market-proxy:7890`，随后重新创建后端。留空仍为私有请求直连；它不继承公共 `OKX_HTTP_PROXY` 或系统代理，也不会自动换区域域名。模拟盘请求继续通过官方 HTTPS 校验证书、禁止跟随重定向，并固定 `x-simulated-trading: 1`。不要关闭证书校验或把 API 凭据写进代理地址。该操作不下单、不调整账户模式或恢复策略。模拟盘私有状态及启停接口另要求服务器配置的操作账号权限，详见 [登录与交易鉴权](LOGIN.md)。
+
 先确认生成成功、配置文件存在，再执行下面的现有服务更新步骤。基础前后端由 proxy overlay 固定使用代理；此组合无需开启研究预览。
 
 ```bash
@@ -70,17 +72,13 @@ market_compose() {
 market_compose config --quiet
 market_compose build backend frontend
 
-# 前端持久 node_modules 卷会遮住镜像内新依赖；先停止前端。
-market_compose stop frontend
-market_compose run --rm --no-deps frontend npm ci
-
 market_compose up -d --no-deps market-proxy
 market_compose up -d --no-deps backend frontend
 ```
 
-`npm ci` 在原有 `frontend-node-modules` 卷中安装锁文件依赖，不需要删除任何卷。`--no-deps` 适用于数据库与量化服务已在运行的现有部署，只重新创建指定服务。首次部署应先按主 README 完成原有依赖启动。
+主前端在镜像构建时完成 `npm ci` 和生产构建，运行时不再挂载源码或依赖卷；无需额外执行临时容器 `npm ci`，旧卷保留。`--no-deps` 适用于数据库与量化服务已在运行的现有部署，只重新创建指定服务。首次部署应先按主 README 完成原有依赖启动。
 
-如果原来还运行研究预览，它与普通前端共用 `frontend-node-modules` 卷，执行上面的 `npm ci` 前也需要先停止预览。已启用独立研究服务的部署可采用下列可选组合；基础部署跳过这一节。研究后端镜像使用 `strategy-candidate` 标签，需要包含当前后端代码。两个研究服务从 `.env` 的 `OKX_HTTP_PROXY`、`OKX_WS_HTTP_PROXY` 透传代理，代理同时连接研究网络。
+如果原来还运行研究预览，它仍使用独立的开发配置和依赖卷，主前端已不再共用该卷。已启用独立研究服务的部署可采用下列可选组合；基础部署跳过这一节。研究后端镜像使用 `strategy-candidate` 标签，需要包含当前后端代码。两个研究服务从 `.env` 的 `OKX_HTTP_PROXY`、`OKX_WS_HTTP_PROXY` 透传代理，代理同时连接研究网络。
 
 ```bash
 research_compose() {

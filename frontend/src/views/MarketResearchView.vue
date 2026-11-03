@@ -10,7 +10,6 @@ const route = useRoute()
 const router = useRouter()
 const market = useMarketStore()
 const bars = [
-  { value: '1m', label: '1 分钟' },
   { value: '15m', label: '15 分钟' },
   { value: '1H', label: '1 小时' },
   { value: '4H', label: '4 小时' },
@@ -29,7 +28,8 @@ const instruments = computed(() => researchInstrumentOptions(market.watchlist, [
 watch(() => [route.query.instId, route.query.bar], ([instrument, interval]) => {
   instId.value = validatedInstrument(instrument)
   bar.value = validatedBar(interval)
-})
+  if (interval === '1m') void updateSelection()
+}, { immediate: true })
 
 function updateSelection() {
   return router.replace({ name: 'market-research', query: { ...route.query, instId: instId.value, bar: bar.value } })

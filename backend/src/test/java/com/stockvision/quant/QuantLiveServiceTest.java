@@ -318,11 +318,11 @@ class QuantLiveServiceTest {
         verify(gateway).cancel("BTC-USDT-SWAP", intent.path("clientOrderId").asText());
         service.poll(); verify(runtime, times(1)).live(eq("start"), any()); verify(runtime, times(1)).live(eq("step"), any());
     }
-    @Test void staleTickerStopsBeforeSubmittingAnyNewOrder() {
+    @Test void staleTickerWaitsBeforeSubmittingAnyNewOrder() {
         SessionData session = service.start(OWNER, input());
         when(gateway.ticker(anyString())).thenReturn(mapper.createObjectNode().put("last", 60000).put("datetime", NOW.minusSeconds(31).toString()));
         stepResponse.withArray("intents").add(placeIntent()); service.poll();
-        assertEquals("ERROR", stored.get(session.sessionId()).status()); verify(runtime, never()).live(eq("step"), any()); verify(gateway, never()).place(any());
+        assertEquals("RUNNING", stored.get(session.sessionId()).status()); verify(runtime, never()).live(eq("step"), any()); verify(gateway, never()).place(any());
     }
     @Test void detectedManualOrderStopsStrategyWithoutCancellingManualOrder() {
         SessionData session = service.start(OWNER, input());
@@ -370,6 +370,41 @@ class QuantLiveServiceTest {
         SessionData session = service.start(OWNER, input());
         when(history.liveCandles(anyString(), anyString(), any())).thenThrow(new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY, "K 线缺口。"));
         service.poll(); assertEquals("ERROR", stored.get(session.sessionId()).status()); verify(runtime, never()).live(eq("step"), any()); verify(gateway, never()).place(any());
+    }
+    @Test void transientReadKeepsRuntimeAndOrdersAndAutomaticallyRecoversWithBackoff() {
+        SessionData session = service.start(OWNER, input());
+        when(gateway.state()).thenThrow(new OKXDemoGateway.TransientReadException("网络短暂失败。"));
+        service.poll();
+        assertEquals("RUNNING", stored.get(session.sessionId()).status());
+        assertTrue(stored.get(session.sessionId()).message().contains("15 秒"));
+        clearInvocations(gateway, runtime);
+        service.poll(); verify(gateway, never()).state();
+        clockTime = NOW.plusSeconds(15); service.poll();
+        assertTrue(stored.get(session.sessionId()).message().contains("30 秒"));
+        verify(runtime, never()).live(anyString(), any()); verify(gateway, never()).cancel(anyString(), anyString());
+        clockTime = NOW.plusSeconds(45);
+        service.poll();
+        assertTrue(stored.get(session.sessionId()).message().contains("60 秒"));
+        doReturn(snapshot).when(gateway).state();
+        clockTime = NOW.plusSeconds(105);
+        ((ObjectNode) gateway.ticker("BTC-USDT-SWAP")).put("datetime", clockTime.toString());
+        service.poll();
+        assertEquals("RUNNING", stored.get(session.sessionId()).status());
+        verify(runtime).live(eq("step"), any());
+    }
+    @Test void publicHistoryTransportFailureWaitsWithoutAdvancingTheEngine() {
+        SessionData session = service.start(OWNER, input());
+        when(history.liveCandles(anyString(), anyString(), any())).thenThrow(new com.stockvision.common.TransientReadException("行情读取失败。"));
+        service.poll();
+        assertEquals("RUNNING", stored.get(session.sessionId()).status());
+        verify(runtime, never()).live(eq("step"), any());
+        verify(gateway, never()).cancel(anyString(), anyString());
+    }
+    @Test void transientExceptionAfterRuntimeStepMustNotReplayPotentialOrders() {
+        SessionData session = service.start(OWNER, input());
+        when(runtime.live(eq("step"), any())).thenThrow(new OKXDemoGateway.TransientReadException("结果不确定。"));
+        service.poll();
+        assertNotEquals("RUNNING", stored.get(session.sessionId()).status());
     }
     @Test void aCycleNeverExecutesMoreThanTwentyActions() {
         for (int index = 0; index < 25; index++) startResponse.withArray("intents").add(placeIntent());

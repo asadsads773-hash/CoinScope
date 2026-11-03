@@ -8,8 +8,11 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.sun.net.httpserver.HttpServer;
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
 import java.net.InetSocketAddress;
 import java.net.Proxy;
+import java.net.ServerSocket;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -23,7 +26,11 @@ import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Deque;
 import java.util.List;
+import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.TimeUnit;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 import org.junit.jupiter.api.AfterEach;
@@ -95,6 +102,110 @@ class OKXDemoGatewayTest {
                 "https://www.okx.com@evil.test", "https://www.okx.com/api/v5", "https://www.okx.com?token=x"))
             assertThrows(IllegalArgumentException.class, () -> new OKXDemoGateway(mapper, value, "key", "secret", "pass"));
         assertTrue(new OKXDemoGateway(mapper, "https://openapi.okx.com", "key", "secret", "pass").configured());
+    }
+
+    @Test void demoProxyRequiresExplicitValidCredentialFreeHttpAddress() {
+        for (String value : List.of("https://localhost:7890", "socks5://localhost:7890", "http://localhost",
+                "http://localhost:0", "http://localhost:65536", "http://user:private-password@localhost:7890",
+                "http://localhost:7890/", "http://localhost:7890?secret=value", "http://localhost:7890#private")) {
+            var failure = assertThrows(IllegalArgumentException.class,
+                    () -> new OKXDemoGateway(mapper, "https://openapi.okx.com", "key", "secret", "pass", "", value));
+            assertTrue(failure.getMessage().contains("OKX_DEMO_HTTP_PROXY"));
+            assertFalse(failure.getMessage().contains("private-password"));
+            assertFalse(failure.getMessage().contains("secret=value"));
+        }
+        for (String value : new String[]{null, "", "  "}) {
+            try (HttpClient direct = OKXDemoGateway.demoHttpClient(value)) {
+                assertEquals(List.of(Proxy.NO_PROXY), direct.proxy().orElseThrow().select(URI.create("https://openapi.okx.com")));
+                assertEquals(HttpClient.Redirect.NEVER, direct.followRedirects());
+            }
+        }
+    }
+
+    @Test void actualHttpProxiesKeepSignedDemoAndPublicRequestsOnSeparateRoutes() throws Exception {
+        try (var publicProxy = tickerProxy();
+             var demoProxy = new HttpProxyFixture(200, success(order("filled", "1", "100.5")), null);
+             var privateClient = OKXDemoGateway.demoHttpClient(demoProxy.url());
+             var publicClient = OKXDemoGateway.publicHttpClient(publicProxy.url())) {
+            gateway = new OKXDemoGateway(mapper, privateClient, publicClient, baseUrl,
+                    "test-api-key", SECRET, "test-passphrase", CLOCK, true);
+
+            assertEquals("9988", gateway.order(INST, UUID).path("orderId").asText());
+            assertEquals("100.2", gateway.ticker(INST).path("last").asText());
+            assertTrue(requests.isEmpty(), "Neither route may silently bypass its selected proxy");
+            assertEquals(1, demoProxy.received.size());
+            assertEquals(1, publicProxy.received.size());
+            Request signed = demoProxy.received.getFirst();
+            assertEquals(baseUrl + LOOKUP, signed.path(), "Proxy receives the actual absolute HTTP target");
+            assertEquals("1", signed.header("x-simulated-trading"));
+            assertEquals("test-api-key", signed.header("OK-ACCESS-KEY"));
+            assertEquals("test-passphrase", signed.header("OK-ACCESS-PASSPHRASE"));
+            assertEquals(sign(new Request(signed.method(), LOOKUP, signed.body(), signed.headers())), signed.header("OK-ACCESS-SIGN"));
+            assertNoAuthentication(publicProxy.received.getFirst());
+        }
+    }
+
+    @Test void blankDemoProxyNeverSendsPrivateRequestsToConfiguredPublicProxy() throws Exception {
+        try (var publicProxy = tickerProxy();
+             var privateClient = OKXDemoGateway.demoHttpClient("");
+             var publicClient = OKXDemoGateway.publicHttpClient(publicProxy.url())) {
+            gateway = new OKXDemoGateway(mapper, privateClient, publicClient, baseUrl,
+                    "test-api-key", SECRET, "test-passphrase", CLOCK, true);
+            reply("GET", LOOKUP, success(order("filled", "1", "100.5")));
+            gateway.order(INST, UUID);
+            assertEquals(1, requests.size());
+            assertEquals("test-api-key", requests.getFirst().header("OK-ACCESS-KEY"));
+            assertTrue(publicProxy.received.isEmpty(), "Public-only proxy must never inherit a private request");
+            gateway.ticker(INST);
+            assertEquals(1, publicProxy.received.size());
+            assertNoAuthentication(publicProxy.received.getFirst());
+        }
+    }
+
+    @Test void redirectFromDemoProxyDoesNotForwardCredentialsOrFallBackToPublicRoute() throws Exception {
+        try (var publicProxy = tickerProxy();
+             var demoProxy = new HttpProxyFixture(302, "{}", baseUrl + "/leak");
+             var privateClient = OKXDemoGateway.demoHttpClient(demoProxy.url());
+             var publicClient = OKXDemoGateway.publicHttpClient(publicProxy.url())) {
+            gateway = new OKXDemoGateway(mapper, privateClient, publicClient, baseUrl,
+                    "test-api-key", SECRET, "test-passphrase", CLOCK, true);
+            assertEquals(502, error(() -> gateway.order(INST, UUID)).getStatusCode().value());
+            assertEquals(1, demoProxy.received.size());
+            assertTrue(publicProxy.received.isEmpty());
+            assertTrue(requests.isEmpty(), "Redirect must not reach its new origin");
+        }
+    }
+
+    @Test void realHttpsProxyConnectContainsOnlyTargetAndNoOkxCredentials() throws Exception {
+        try (ServerSocket listener = new ServerSocket()) {
+            listener.bind(new InetSocketAddress("127.0.0.1", 0));
+            listener.setSoTimeout(5000);
+            CompletableFuture<Request> captured = new CompletableFuture<>();
+            Thread worker = Thread.ofPlatform().daemon().start(() -> {
+                try (var socket = listener.accept()) {
+                    socket.setSoTimeout(5000);
+                    var reader = new BufferedReader(new InputStreamReader(socket.getInputStream(), StandardCharsets.US_ASCII));
+                    String[] start = reader.readLine().split(" ", 3);
+                    Map<String, List<String>> headers = new LinkedHashMap<>();
+                    for (String line; (line = reader.readLine()) != null && !line.isEmpty();) {
+                        int colon = line.indexOf(':');
+                        headers.put(line.substring(0, colon), List.of(line.substring(colon + 1).trim()));
+                    }
+                    captured.complete(new Request(start[0], start[1], "", headers));
+                    socket.getOutputStream().write("HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".getBytes(StandardCharsets.US_ASCII));
+                    socket.getOutputStream().flush();
+                } catch (Exception exception) { captured.completeExceptionally(exception); }
+            });
+            gateway = new OKXDemoGateway(mapper, "https://openapi.okx.com", "test-api-key", SECRET,
+                    "test-passphrase", "", "http://127.0.0.1:" + listener.getLocalPort());
+            assertEquals(503, error(() -> gateway.order(INST, UUID)).getStatusCode().value());
+            Request connect = captured.get(5, TimeUnit.SECONDS);
+            assertEquals("CONNECT", connect.method());
+            assertEquals("openapi.okx.com:443", connect.path());
+            assertNoAuthentication(connect);
+            assertNull(connect.header("Proxy-Authorization"));
+            worker.join(1000);
+        }
     }
 
     @Test void signedGetIncludesExactQueryAndImmutableDemoHeader() throws Exception {
@@ -486,6 +597,35 @@ class OKXDemoGatewayTest {
     private OKXDemoGateway gateway(String key, String secret, String passphrase) {
         return new OKXDemoGateway(mapper, HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER).build(),
                 baseUrl, key, secret, passphrase, CLOCK, true);
+    }
+    private HttpProxyFixture tickerProxy() throws Exception {
+        return new HttpProxyFixture(200, success("{\"instId\":\"BTC-USDT-SWAP\",\"last\":\"100.2\",\"bidPx\":\"100.1\",\"askPx\":\"100.3\",\"ts\":\"1791627630456\"}"), null);
+    }
+    private void assertNoAuthentication(Request request) {
+        for (String key : List.of("OK-ACCESS-KEY", "OK-ACCESS-SIGN", "OK-ACCESS-PASSPHRASE", "OK-ACCESS-TIMESTAMP"))
+            assertNull(request.header(key), key + " must not leave the authenticated TLS request");
+    }
+    private static final class HttpProxyFixture implements AutoCloseable {
+        private final HttpServer proxy;
+        private final List<Request> received = new CopyOnWriteArrayList<>();
+
+        private HttpProxyFixture(int status, String body, String location) throws Exception {
+            proxy = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+            proxy.createContext("/", exchange -> {
+                String incoming = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+                received.add(new Request(exchange.getRequestMethod(), exchange.getRequestURI().toString(), incoming,
+                        Map.copyOf(exchange.getRequestHeaders())));
+                if (location != null) exchange.getResponseHeaders().set("Location", location);
+                exchange.getResponseHeaders().set("Content-Type", "application/json");
+                byte[] response = body.getBytes(StandardCharsets.UTF_8);
+                exchange.sendResponseHeaders(status, response.length);
+                exchange.getResponseBody().write(response);
+                exchange.close();
+            });
+            proxy.start();
+        }
+        private String url() { return "http://127.0.0.1:" + proxy.getAddress().getPort(); }
+        @Override public void close() { proxy.stop(0); }
     }
     private ObjectNode intent() {
         return mapper.createObjectNode().put("clientOrderId", UUID).put("instId", INST)
