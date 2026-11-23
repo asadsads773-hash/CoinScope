@@ -5,6 +5,7 @@ import test from 'node:test'
 import { computed, nextTick, ref } from 'vue'
 import { defaultChartZoomStart, historyRanges, historyWindowStart, zoomAfterPrepending, historyPanBeyondStart } from '../src/utils/chartHistory.js'
 import { chartPriceWindow } from '../src/utils/chartPriceWindow.js'
+import { marketChartGrids } from '../src/utils/marketChartLayout.js'
 import { candleAnalysisSelection } from '../src/utils/candleSelection.js'
 import { instrumentVolumeUnit } from '../src/utils/instruments.js'
 import { quantity } from '../src/utils/format.js'
@@ -28,7 +29,7 @@ function fixture(pages = []) {
     ref, computed, nextTick, AbortController, console,
     defineProps: () => props, defineEmits: () => () => {}, useMarketStore: () => market,
     defaultChartZoomStart, historyRanges, historyWindowStart, zoomAfterPrepending, historyPanBeyondStart,
-    chartPriceWindow, candleAnalysisSelection, instrumentVolumeUnit, quantity,
+    chartPriceWindow, marketChartGrids, candleAnalysisSelection, instrumentVolumeUnit, quantity,
     api: { get: async (path, config) => {
       requests.push({ path, params: { ...config.params }, signal: config.signal })
       return { data: pages[requests.length - 1] || { candles: [], hasMore: false } }

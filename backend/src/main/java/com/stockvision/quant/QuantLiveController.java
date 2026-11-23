@@ -20,6 +20,10 @@ public class QuantLiveController {
     public QuantLiveModels.SessionData start(@RequestHeader("X-Paper-Account") String accountId, @RequestBody JsonNode input) { return service.start(accountId, input); }
     @PostMapping("/sessions/{sessionId}/stop")
     public QuantLiveModels.SessionData stop(@RequestHeader("X-Paper-Account") String accountId, @PathVariable String sessionId) { return service.stop(accountId, sessionId); }
+    @PostMapping("/reconciliation/{instId}/confirm-flat")
+    public QuantLiveModels.ReconciliationData confirmFlat(@RequestHeader("X-Paper-Account") String accountId, @PathVariable String instId) {
+        return service.confirmFlat(accountId, instId);
+    }
     @ExceptionHandler(MissingRequestHeaderException.class)
     ProblemDetail accountHeader() { return ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, "缺少 X-Paper-Account 模拟账户 UUID。"); }
     @ExceptionHandler(HttpMessageNotReadableException.class)

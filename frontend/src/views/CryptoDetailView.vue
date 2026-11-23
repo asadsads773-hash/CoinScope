@@ -105,7 +105,7 @@ async function toggleWatchlist() {
   <div class="page-stack crypto-detail">
     <div class="detail-back"><RouterLink to="/"><AppIcon name="arrowLeft" />返回总览</RouterLink><span>交易对详情</span></div>
     <section class="detail-hero">
-      <div class="detail-name"><span class="ticker-tile">{{ ticker?.baseCcy?.slice(0, 1) || instId.slice(0, 1) }}</span><div><div class="eyebrow">{{ marketType }}行情</div><h1>{{ instrumentLabel(instId) }} <small>{{ instrumentName }}</small></h1><p>{{ ticker?.baseCcy || instId.split('-')[0] }} <span>/</span> {{ ticker?.quoteCcy || instId.split('-')[1] }} <span>·</span> {{ marketType }}</p></div></div>
+      <div class="detail-name"><div><h1>{{ instrumentLabel(instId) }} <small>{{ instrumentName }}</small></h1><p>{{ ticker?.baseCcy || instId.split('-')[0] }} <span>/</span> {{ ticker?.quoteCcy || instId.split('-')[1] }} <span>·</span> {{ marketType }}</p></div></div>
       <button :class="['outline-action', { saved: inWatchlist }]" :disabled="watchBusy" :aria-busy="watchBusy" :aria-pressed="inWatchlist" @click="toggleWatchlist"><AppIcon name="star" />{{ watchBusy ? '保存中…' : inWatchlist ? '移出自选' : '加入自选' }}</button>
     </section>
     <div v-if="actionError" class="notice error-notice detail-action-notice" role="alert"><span>{{ actionError }}</span><button :disabled="watchBusy" @click="toggleWatchlist">重试</button></div>
@@ -116,7 +116,7 @@ async function toggleWatchlist() {
       <dl><div><dt>24h 最高</dt><dd>{{ money(ticker?.high24h, ticker?.quoteCcy) }}</dd></div><div><dt>24h 最低</dt><dd>{{ money(ticker?.low24h, ticker?.quoteCcy) }}</dd></div><div><dt>24h 开盘</dt><dd>{{ money(ticker?.open24h, ticker?.quoteCcy) }}</dd></div><MarketActivity :inst-id="instId" /></dl>
     </section>
     <section class="panel detail-chart-panel">
-      <div class="panel-topline"><div><div class="eyebrow section-eyebrow">历史 K 线</div><h2>价格走势</h2></div><span class="table-count">{{ instrumentLabel(instId) }}</span></div>
+      <div class="panel-topline"><div><h2>价格走势</h2></div><span class="table-count">{{ instrumentLabel(instId) }}</span></div>
       <InstrumentTypeSwitch :inst-id="instId" @select="router.replace({ name: 'crypto-detail', params: { instId: $event }, query: route.query })" />
       <div :class="['day-range', 'detail-range', { 'is-unavailable': !dayRange }]"><div class="day-range-labels"><span>{{ money(ticker?.low24h, ticker?.quoteCcy) }}</span><span>24h 价格区间</span><span>{{ money(ticker?.high24h, ticker?.quoteCcy) }}</span></div><div class="day-range-track" aria-hidden="true"><span v-if="dayRange" class="day-range-marker" :style="{ left: dayRange.position + '%' }"></span></div></div>
       <MarketChart :inst-id="instId" :analysis-selectable="true" @candle-select="chartCandleSelected" @bar-change="chartBarChanged" />

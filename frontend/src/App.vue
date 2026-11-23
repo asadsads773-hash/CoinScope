@@ -84,10 +84,6 @@ onBeforeUnmount(() => document.removeEventListener('keydown', focusSearch))
     <a class="skip-link" href="#main-content">跳转到主要内容</a>
     <aside class="sidebar">
       <div class="sidebar-brand-row">
-        <RouterLink class="brand" to="/" aria-label="CoinScope 首页">
-          <span class="brand-mark"><span></span><span></span><span></span><span></span></span>
-          <span class="brand-name">coin<span>scope</span><small>多资产行情工作台</small></span>
-        </RouterLink>
         <button class="mobile-account-exit" type="button" :title="`退出账号 ${currentUser.username}`" :disabled="signingOut" @click="signOut">{{ signingOut ? '退出中…' : '退出' }}</button>
         <button class="mobile-search-toggle" type="button" :aria-label="mobileSearchOpen ? '收起搜索' : '展开搜索'" :aria-expanded="mobileSearchOpen" aria-controls="app-search-bar" @click="toggleMobileSearch"><AppIcon :name="mobileSearchOpen ? 'close' : 'search'" /></button>
       </div>
@@ -104,9 +100,8 @@ onBeforeUnmount(() => document.removeEventListener('keydown', focusSearch))
         </section>
       </nav>
       <div class="sidebar-bottom">
-        <div class="sidebar-note"><AppIcon name="chart" /><span>BTC · 纳指 ETF · 黄金</span></div>
         <RouterLink to="/profile" class="profile-link">
-          <span class="profile-avatar">{{ accountInitials }}</span>
+
           <span class="profile-copy"><strong>{{ currentUser.username }}</strong><small>已登录</small></span>
           <AppIcon name="chevronDown" />
         </RouterLink>
@@ -125,10 +120,8 @@ onBeforeUnmount(() => document.removeEventListener('keydown', focusSearch))
           <kbd v-else aria-hidden="true" title="按 / 搜索">/</kbd>
           <span v-if="searchError" id="global-search-error" class="search-error" role="alert">{{ searchError }}</span>
         </form>
-        <span class="today-label">多资产行情</span>
       </header>
       <main id="main-content" class="page-content" tabindex="-1"><div v-if="archiveError" class="notice error-notice archive-notice" role="alert">{{ archiveError }}</div><RouterView /></main>
-      <footer class="app-footer"><span>COINSCOPE · 多资产行情工作台</span><span>行情数据仅供学习参考</span></footer>
     </div>
   </div>
 </template>

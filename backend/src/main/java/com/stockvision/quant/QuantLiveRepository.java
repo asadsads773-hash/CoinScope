@@ -7,11 +7,16 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Optional;
+import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
 
 @Repository
 class QuantLiveRepository {
@@ -35,6 +40,26 @@ class QuantLiveRepository {
     List<Session> instrumentSessions(String instId) {
         return jdbc.query("SELECT * FROM quant_live_session WHERE inst_id=? ORDER BY created_at", sessions, instId);
     }
+    @Transactional
+    public void confirmFlat(String accountId, String instId, List<String> sessionIds, Instant confirmedAt) {
+        if (sessionIds.isEmpty()) return;
+        String placeholders = String.join(",", Collections.nCopies(sessionIds.size(), "?"));
+        var args = new ArrayList<Object>(List.of(time(confirmedAt), instId, accountId, instId));
+        args.addAll(sessionIds);
+        int changed = jdbc.update("""
+            UPDATE quant_live_session SET flat_reconciled_at=?
+            WHERE inst_id=? AND account_id=? AND flat_reconciled_at IS NULL
+              AND active_key IS NULL AND status IN ('STOPPED','ERROR')
+              AND (SELECT active_count FROM (
+                  SELECT COUNT(*) AS active_count FROM quant_live_session
+                  WHERE inst_id=? AND (active_key IS NOT NULL OR status NOT IN ('STOPPED','ERROR'))
+              ) AS instrument_activity)=0
+              AND session_id IN (%s)
+            """.formatted(placeholders), args.toArray());
+        if (changed != sessionIds.size()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "策略账本已变化，请刷新后重新核对。");
+        }
+    }
     List<Session> active() {
         return jdbc.query("SELECT * FROM quant_live_session WHERE active_key IS NOT NULL ORDER BY created_at", sessions);
     }
@@ -51,9 +76,14 @@ class QuantLiveRepository {
     }
     void recover(Instant now) {
         jdbc.update("""
+            UPDATE quant_live_session SET status='RECOVERING',updated_at=?,
+              message='交易服务已重启，正在核对策略上下文、持仓和委托。'
+            WHERE active_key IS NOT NULL AND status IN ('RUNNING','RECOVERING')
+            """, time(now));
+        jdbc.update("""
             UPDATE quant_live_session SET status='STOPPING',terminal_status='ERROR',updated_at=?,
-              message='交易服务已重启，正在撤销此策略挂单；请重新启动策略。'
-            WHERE active_key IS NOT NULL
+              message='交易服务在启动阶段重启，正在核对并撤销此实例挂单。'
+            WHERE active_key IS NOT NULL AND status='STARTING'
             """, time(now));
     }
     void own(Session session, String clientId, Instant now) {
@@ -95,7 +125,8 @@ class QuantLiveRepository {
             row.getString("template_id"), row.getString("strategy_name"), row.getString("inst_id"), row.getString("bar"),
             parse(row.getString("parameters_json")), row.getBigDecimal("unit_volume"), row.getBigDecimal("price_tick"),
             row.getString("status"), row.getString("terminal_status"), instant(row, "created_at"), instant(row, "updated_at"),
-            instant(row, "last_bar_time"), instant(row, "last_tick_time"), row.getString("message"), parse(row.getString("runtime_json")));
+            instant(row, "last_bar_time"), instant(row, "last_tick_time"), row.getString("message"), parse(row.getString("runtime_json")),
+            instant(row, "flat_reconciled_at"));
     private String json(JsonNode node) { return node == null ? "{}" : node.toString(); }
     private JsonNode parse(String value) { try { return mapper.readTree(value); } catch (Exception exception) { throw new IllegalStateException("Invalid saved strategy JSON", exception); } }
     private static Timestamp time(Instant instant) { return instant == null ? null : Timestamp.from(instant); }

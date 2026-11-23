@@ -1,6 +1,5 @@
 export const quantInstruments = ['BTC-USDT', 'ETH-USDT', 'XAUT-USDT']
 export const quantBars = [
-  { value: '1m', label: '1 分钟' },
   { value: '15m', label: '15 分钟' },
   { value: '1H', label: '1 小时' },
   { value: '4H', label: '4 小时' },

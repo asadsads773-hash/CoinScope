@@ -30,6 +30,9 @@ test('production assets use gzip, correct HEAD length, ETag and immutable cachin
   const {base}=await fixture(t)
   const raw=await new Promise((resolve,reject)=>http.get(base+'/assets/app-abcdefgh.js',{headers:{'accept-encoding':'gzip;q=0.5'}},res=>{const chunks=[];res.on('data',x=>chunks.push(x));res.on('end',()=>resolve({headers:res.headers,data:Buffer.concat(chunks)}))}).on('error',reject))
   assert.equal(raw.headers['content-encoding'],'gzip')
+  assert.equal(raw.headers['x-frame-options'],'DENY')
+  assert.equal(raw.headers['referrer-policy'],'strict-origin-when-cross-origin')
+  assert.equal(raw.headers['permissions-policy'],'camera=(), microphone=(), geolocation=()')
   assert.equal(gunzipSync(raw.data).toString(),'console.log("app");'.repeat(200))
   assert.match(raw.headers['cache-control'],/immutable/)
   assert.equal((await fetch(base+'/assets/app-abcdefgh.js',{headers:{'if-none-match':raw.headers.etag}})).status,304)
@@ -50,6 +53,19 @@ test('API proxy preserves authentication and CSRF, forwards each write once, and
   assert.equal(result.headers.get('cache-control'),'no-store')
   assert.equal(received.length,1);assert.equal(received[0].body,'{"fixture":true}')
   assert.equal(received[0].headers.cookie,'COINSCOPE_SESSION=fixture');assert.equal(received[0].headers['x-csrf-token'],'fixture-token')
+})
+
+test('public ingress replaces spoofed forwarding headers with the socket client address',async t=>{
+  const {base,received}=await fixture(t)
+  await fetch(base+'/api/auth/session',{headers:{
+    forwarded:'for=203.0.113.10;proto=https;host=untrusted.invalid',
+    'x-forwarded-for':'203.0.113.11, 203.0.113.12',
+    'x-forwarded-proto':'https','x-forwarded-host':'untrusted.invalid',
+    'x-forwarded-port':'443','x-real-ip':'203.0.113.13',
+  }})
+  const headers=received[0].headers
+  assert.equal(headers['x-forwarded-for'],'127.0.0.1')
+  for(const key of ['forwarded','x-forwarded-proto','x-forwarded-host','x-forwarded-port','x-real-ip'])assert.equal(headers[key],undefined)
 })
 test('public WS upgrades relay data and strip website credentials',async t=>{
   const {base,api}=await fixture(t)

@@ -8,14 +8,17 @@ import java.util.Set;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.server.ResponseStatusException;
 
-record QuantLiveRequest(QuantBacktestRequest history, BigDecimal unitVolume, BigDecimal priceTick) {
-    private static final Set<String> FIELDS = Set.of("templateId", "instId", "bar", "parameters", "unitVolume", "priceTick");
+record QuantLiveRequest(QuantBacktestRequest history, BigDecimal unitVolume, BigDecimal priceTick, BigDecimal unitNotionalUsdt) {
+    private static final Set<String> FIELDS = Set.of("templateId", "instId", "bar", "parameters", "unitVolume", "unitNotionalUsdt", "priceTick");
     static QuantLiveRequest parse(JsonNode input, ObjectMapper mapper) {
         if (input == null || !input.isObject()) throw invalid("策略启动请求必须是 JSON 对象。");
+        if ("1m".equals(input.path("bar").asText())) throw invalid("已停用1分钟实时策略，请选择15分钟、1小时或4小时。");
         input.fieldNames().forEachRemaining(key -> {
             if (!FIELDS.contains(key)) throw invalid("不支持的实时策略字段：" + key + "。");
         });
-        BigDecimal unit = input.has("unitVolume") ? decimal(input, "unitVolume", "100") : BigDecimal.ONE;
+        if (input.has("unitVolume") && input.has("unitNotionalUsdt")) throw invalid("不能同时指定 USDT 金额和合约张数。");
+        BigDecimal notional = input.has("unitNotionalUsdt") ? decimal(input, "unitNotionalUsdt", "100000000") : null;
+        BigDecimal unit = notional != null ? null : input.has("unitVolume") ? decimal(input, "unitVolume", "100") : BigDecimal.ONE;
         BigDecimal tick = decimal(input, "priceTick", "10000");
         ObjectNode base = mapper.createObjectNode();
         for (String key : Set.of("templateId", "instId", "bar", "parameters", "priceTick")) {
@@ -32,7 +35,7 @@ record QuantLiveRequest(QuantBacktestRequest history, BigDecimal unitVolume, Big
         base.put("bars", QuantBacktestRequest.minimumBars(validated.templateId(), validated.bar()));
         QuantBacktestRequest parsed = QuantBacktestRequest.parse(base, mapper);
         ObjectNode payload = parsed.payload().deepCopy().put("instId", swap);
-        return new QuantLiveRequest(new QuantBacktestRequest(parsed.templateId(), swap, parsed.bar(), parsed.bars(), payload), unit, tick);
+        return new QuantLiveRequest(new QuantBacktestRequest(parsed.templateId(), swap, parsed.bar(), parsed.bars(), payload), unit, tick, notional);
     }
     private static BigDecimal decimal(JsonNode input, String key, String max) {
         JsonNode node = input.get(key);

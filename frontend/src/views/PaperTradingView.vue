@@ -236,7 +236,7 @@ function moveTab(event, index) {
 <template>
   <div class="page-stack paper-workspace">
     <header class="paper-heading">
-      <div><div class="eyebrow"><span class="eyebrow-line"></span>现货交易工作台</div><h1>模拟交易</h1></div>
+      <div><h1>模拟交易</h1></div>
       <div class="paper-heading-actions"><span class="paper-mode"><span aria-hidden="true"></span>虚拟资金</span><button class="outline-action" :disabled="refreshing || busy || paper.loading" :aria-busy="refreshing" @click="refreshAccount"><AppIcon name="wallet" />{{ refreshing ? '读取中…' : '刷新账户' }}</button></div>
     </header>
 
@@ -277,7 +277,7 @@ function moveTab(event, index) {
       </section>
 
       <section class="paper-market panel" aria-labelledby="paper-market-title">
-        <div class="paper-quote-heading"><div><span class="eyebrow">{{ instrumentNames[selected] }} · 现货</span><h2 id="paper-market-title">{{ selected }}</h2></div><span :class="['paper-feed-status', { 'is-ready': quoteAvailable }]"><span aria-hidden="true"></span>{{ quoteAvailable ? '最新报价' : market.loading ? '行情读取中' : '等待报价' }}</span></div>
+        <div class="paper-quote-heading"><div><h2 id="paper-market-title">{{ selected }}</h2></div><span :class="['paper-feed-status', { 'is-ready': quoteAvailable }]"><span aria-hidden="true"></span>{{ quoteAvailable ? '最新报价' : market.loading ? '行情读取中' : '等待报价' }}</span></div>
         <div class="paper-quote-summary"><div class="paper-last-price"><strong>{{ format(lastPrice) }}</strong><span>USDT</span><span v-if="change !== null" :class="['change-pill', tone(change)]">{{ signed(change) }}% <small>24h</small></span></div><dl><div><dt>24h 最高</dt><dd>{{ format(ticker?.high24h) }}</dd></div><div><dt>24h 最低</dt><dd>{{ format(ticker?.low24h) }}</dd></div><div><dt>报价时间</dt><dd>{{ dateTime(ticker?.datetime) }}</dd></div></dl></div>
         <div v-if="market.error" class="paper-market-error" role="alert"><span>{{ readableError(market.error, '行情暂时无法读取，请重试。') }}</span><button :disabled="market.loading" @click="market.fetchTickers(instruments)">重试行情</button></div>
         <MarketChart :inst-id="selected" />

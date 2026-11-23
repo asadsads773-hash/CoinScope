@@ -15,7 +15,7 @@ import org.springframework.stereotype.Service;
 public class CryptoHistoryImportService {
     private static final List<String> INSTRUMENTS = List.of("BTC-USDT", "ETH-USDT");
     private static final List<String> BARS = List.of(
-            "1m", "3m", "5m", "15m", "30m", "1H", "2H", "4H",
+            "1m", "3m", "15m", "30m", "1H", "2H", "4H",
             "6H", "12H", "1D", "2D", "3D", "1W", "1M", "3M",
             "6Hutc", "12Hutc", "1Dutc", "2Dutc", "3Dutc", "1Wutc", "1Mutc", "3Mutc");
     private static final int PAGE_SIZE = 100;
@@ -48,7 +48,7 @@ public class CryptoHistoryImportService {
         for (CryptoHistoryImportProgress progress : progressRepository.findAll()) {
             existingPages += progress.getPagesImported();
             existingCandles += progress.getCandlesImported();
-            if (progress.isComplete()) completedBars++;
+            if (BARS.contains(progress.getBar()) && progress.isComplete()) completedBars++;
         }
         running.set(true);
         status.set(new CryptoHistoryImportStatus("RUNNING", "", "", completedBars,
@@ -70,7 +70,7 @@ public class CryptoHistoryImportService {
         for (CryptoHistoryImportProgress progress : savedProgress) {
             pages += progress.getPagesImported();
             candles += progress.getCandlesImported();
-            if (progress.isComplete()) completedBars++;
+            if (BARS.contains(progress.getBar()) && progress.isComplete()) completedBars++;
         }
         boolean complete = completedBars == INSTRUMENTS.size() * BARS.size();
         return new CryptoHistoryImportStatus(complete ? "COMPLETED" : "PAUSED", "", "", completedBars,

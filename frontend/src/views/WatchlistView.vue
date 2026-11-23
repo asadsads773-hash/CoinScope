@@ -105,7 +105,7 @@ function removeInstrument(instId) {
 <template>
   <div class="page-stack">
     <section class="page-intro watch-page-head">
-      <div><div class="eyebrow"><span class="eyebrow-line"></span>自选清单</div><h1>我的自选</h1></div>
+      <div><h1>我的自选</h1></div>
       <button class="outline-action" type="button" :disabled="market.loading || !visibleInstIds.length" @click="refreshWatchlist"><AppIcon name="clock" />{{ market.loading ? '刷新中' : '刷新行情' }}</button>
       <p class="watch-intro-copy">现货与永续合约分别收藏和管理，点击品种查看 K 线与选定时点的研判。</p>
     </section>
@@ -129,9 +129,9 @@ function removeInstrument(instId) {
       <p v-if="market.watchlistSyncError" class="form-error watch-error" role="status">{{ market.watchlistSyncError }} <button type="button" class="text-action" :disabled="market.watchlistSyncing" @click="market.syncSavedWatchlist()">{{ market.watchlistSyncing ? '同步中…' : '重试同步' }}</button></p>
       <p v-else class="watch-added-message" role="status">{{ market.watchlistSyncing ? '正在同步自选与历史入库任务…' : market.watchlistHistory?.enabled === false ? '自选已同步；历史自动入库当前未启用。' : '自选同步后自动建立历史入库任务，按可用范围回补并持续更新。' }}</p>
     </section>
-    <section class="panel full-table-panel"><div class="table-panel-heading"><div><div class="eyebrow section-eyebrow">关注行情</div><h2>关注列表 <span class="title-count">{{ visibleInstIds.length }}</span></h2></div><span class="table-count">{{ marketLabel }}行情</span></div><QuoteTable :inst-ids="visibleInstIds" :tickers="market.tickers" :loading="market.loading" :error="market.error" :empty-message="`当前没有${marketLabel}自选，从上方添加一个品种。`" removable @remove="removeInstrument" /></section>
+    <section class="panel full-table-panel"><div class="table-panel-heading"><div><h2>关注列表 <span class="title-count">{{ visibleInstIds.length }}</span></h2></div><span class="table-count">{{ marketLabel }}行情</span></div><QuoteTable :inst-ids="visibleInstIds" :tickers="market.tickers" :loading="market.loading" :error="market.error" :empty-message="`当前没有${marketLabel}自选，从上方添加一个品种。`" removable @remove="removeInstrument" /></section>
     <section v-if="historyJobs.length" class="panel watch-history" aria-label="自选历史自动入库">
-      <div class="watch-history-heading"><div><div class="eyebrow section-eyebrow">历史行情</div><h2>自动入库</h2><p>1m · 5m · 15m · 1H · 4H · 1D，回补该品种全部可获取历史，并持续追更。</p></div><span>{{ historyComplete }} / {{ historyJobs.length }} 个周期完成回补</span></div>
+      <div class="watch-history-heading"><div><h2>自动入库</h2><p>1m · 15m · 1H · 4H · 1D，回补该品种全部可获取历史，并持续追更。</p></div><span>{{ historyComplete }} / {{ historyJobs.length }} 个周期完成回补</span></div>
       <p class="watch-history-total">累计写入或更新 {{ historyWrites.toLocaleString('en-US') }} 根 K 线 · 每 15 秒更新任务状态</p>
       <details><summary>查看各品种与周期的进度</summary><div class="watch-history-jobs"><article v-for="job in historyJobs" :key="`${job.instId}|${job.bar}`"><div><strong>{{ job.instId }}</strong><span>{{ job.bar }}</span><b :class="{ negative: job.state === 'ERROR' }">{{ historyState(job) }}</b></div><p>已写入或更新 {{ Number(job.importedCandles || 0).toLocaleString('en-US') }} 根 · {{ Number(job.importedPages || 0).toLocaleString('en-US') }} 页</p><p>已存范围 {{ historyTime(job.oldestTime) }} — {{ historyTime(job.latestTime) }} 北京时间</p><p v-if="job.lastError" class="negative">{{ job.lastError }}<template v-if="job.nextRetryAt"> · 下次重试 {{ historyTime(job.nextRetryAt) }}</template></p></article></div></details>
     </section>

@@ -101,7 +101,7 @@ class CandleOutlookServiceTest {
         assertEquals("2026-10-07T16:00:00Z", beforeMidnight.candleCloseTime());
     }
 
-    @ParameterizedTest @ValueSource(strings = {"1m", "5m", "15m", "1H", "4H", "1D", "1W"})
+    @ParameterizedTest @ValueSource(strings = {"1m", "15m", "1H", "4H", "1D", "1W"})
     void everySupportedPeriodReportsItsActualClosedWindow(String bar) {
         seed(NOW, bar, 200);
         var value = service.getOutlook("BTC-USDT", bar, NOW.toString());

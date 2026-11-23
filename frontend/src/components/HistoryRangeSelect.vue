@@ -50,15 +50,14 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', closeOutside))
       aria-label="选择历史观察范围" :aria-describedby="modelValue ? `${listId}-value` : undefined" aria-haspopup="listbox" :aria-expanded="open" :aria-controls="listId"
       @click="open ? closeMenu() : showMenu()" @keydown.down.prevent="showMenu()" @keydown.up.prevent="showMenu(historyRanges.length - 1)">
       <AppIcon name="clock" />
-      <span>历史范围<span v-if="modelValue" :id="`${listId}-value`" class="chart-lookback-value">近{{ historyRanges.find(item => item.value === modelValue)?.label }}</span></span>
+      <span>历史范围<span v-if="modelValue" :id="`${listId}-value`" class="chart-lookback-value">{{ historyRanges.find(item => item.value === modelValue)?.intervalLabel }} K 线</span></span>
       <AppIcon name="chevronDown" class="chart-lookback-chevron" />
     </button>
     <ul v-if="open" :id="listId" class="chart-lookback-menu" role="listbox" aria-label="历史观察范围">
       <li v-for="(item, index) in historyRanges" :key="item.value" role="presentation">
         <button :ref="el => options[index] = el" type="button" role="option" tabindex="-1" :aria-selected="modelValue === item.value"
           :class="['chart-lookback-option', { active: modelValue === item.value }]" @click="selectRange(item.value)" @keydown="handleOptionKey($event, index)">
-          <span class="chart-lookback-option-label">近{{ item.label }}</span>
-          <span class="chart-lookback-option-interval">{{ item.intervalLabel }} K 线</span>
+          <span class="chart-lookback-option-label">{{ item.intervalLabel }} K 线</span>
           <span class="chart-lookback-option-mark" aria-hidden="true">{{ modelValue === item.value ? '✓' : '' }}</span>
         </button>
       </li>

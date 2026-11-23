@@ -23,10 +23,10 @@ test('UI percentage converts once while trade quantity and contract multiplier r
 })
 
 test('Bollinger template restricts bar intervals and enforces its longer minute warmup', () => {
-  assert.deepEqual(allowedQuantBars(boll).map(bar => bar.value), ['1m', '15m'])
+  assert.deepEqual(allowedQuantBars(boll).map(bar => bar.value), ['15m'])
   assert.equal(minimumQuantBars(boll, '1m'), 1800)
-  assert.match(quantValidation(boll, { ...settings, bar: '1m' }, { fixed_size: 1 }), /1,800/)
-  assert.equal(quantValidation(boll, { ...settings, bar: '1m', bars: 1800 }, { fixed_size: 1 }), '')
+  assert.match(quantValidation(boll, { ...settings, bar: '1m' }, { fixed_size: 1 }), /支持/)
+  assert.match(quantValidation(boll, { ...settings, bar: '1m', bars: 1800 }, { fixed_size: 1 }), /支持/)
   assert.match(quantValidation(boll, { ...settings, bar: '4H' }, { fixed_size: 1 }), /支持/)
 })
 
@@ -82,10 +82,10 @@ test('all nine templates remain selectable in metadata groups and unknown future
 
 test('additional strategies use their metadata-only interval and warmup limits', () => {
   const multiTimeframe = { id: 'multi-timeframe', allowedBars: ['1m'], minimumBars: { '1m': 1800 }, parameters: [] }
-  assert.deepEqual(allowedQuantBars(multiTimeframe).map(bar => bar.value), ['1m'])
+  assert.deepEqual(allowedQuantBars(multiTimeframe).map(bar => bar.value), [])
   assert.match(quantValidation(multiTimeframe, settings, {}), /支持/)
-  assert.match(quantValidation(multiTimeframe, { ...settings, bar: '1m' }, {}), /1,800/)
-  assert.equal(quantValidation(multiTimeframe, { ...settings, bar: '1m', bars: 1800 }, {}), '')
+  assert.match(quantValidation(multiTimeframe, { ...settings, bar: '1m' }, {}), /支持/)
+  assert.match(quantValidation(multiTimeframe, { ...settings, bar: '1m', bars: 1800 }, {}), /支持/)
   const dualThrust = { id: 'dual-thrust', allowedBars: ['1m', '15m', '1H', '4H'], minimumBars: { '1m': 3000, '15m': 400, '1H': 300, '4H': 300 }, parameters: [] }
   assert.equal(minimumQuantBars(dualThrust, '1m'), 3000)
   assert.match(quantValidation(dualThrust, { ...settings, bar: '15m', bars: 300 }, {}), /400/)

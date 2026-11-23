@@ -38,7 +38,7 @@ function updateSelection() {
 
 <template>
   <div class="page-stack market-research-page">
-    <header class="terminal-page-head market-research-heading"><div><div class="eyebrow"><span class="eyebrow-line"></span>MARKET RESEARCH</div><h1>市场研究</h1><p>独立查看市场状态、候选策略及持仓、资金和成交数据。</p></div><span class="market-research-readonly">研究信号 · 不自动下单</span></header>
+    <header class="terminal-page-head market-research-heading"><div><h1>市场研究</h1></div><span class="market-research-readonly">研究信号 · 不自动下单</span></header>
     <section class="panel market-research-controls" aria-label="选择市场研究范围">
       <label for="market-research-instrument"><span>研究永续合约</span><select id="market-research-instrument" v-model="instId" @change="updateSelection"><option v-for="item in instruments" :key="item.instId" :value="item.instId">{{ item.label }}</option></select></label>
       <label for="market-research-bar"><span>研究 K 线周期</span><select id="market-research-bar" v-model="bar" @change="updateSelection"><option v-for="item in bars" :key="item.value" :value="item.value">{{ item.label }}</option></select></label>

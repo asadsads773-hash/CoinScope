@@ -1,5 +1,7 @@
 server:
   port: ${SERVER_PORT:8080}
+  # Public ingress replaces forwarding headers; the backend port is loopback-only.
+  forward-headers-strategy: native
   servlet:
     session:
       timeout: 30m

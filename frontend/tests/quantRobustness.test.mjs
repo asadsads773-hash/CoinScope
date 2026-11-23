@@ -44,8 +44,8 @@ test('zero-cost, missing contract multiplier, flow-test and excessively long war
   chosen.instrument.ctVal = 0
   assert.match(robustness.robustnessValidation(chosen, costs()), /合约乘数/)
   chosen.instrument.ctVal = 0.01
-  chosen.template.warmupBars['1m'] = 2880
-  chosen.form.bar = '1m'
+  chosen.template.warmupBars['15m'] = 2880
+  chosen.form.bar = '15m'
   assert.match(robustness.robustnessValidation(chosen, costs()), /不足 100 根/)
   chosen.form.bar = '4H'
   assert.equal(robustness.robustnessValidation(chosen, costs()), '')

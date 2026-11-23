@@ -25,6 +25,9 @@ public class QuantServiceClient {
     public JsonNode backtest(JsonNode request) { return exchange("/backtests", request); }
     public JsonNode research(JsonNode request) { return exchange("/research", request); }
     public JsonNode robustness(JsonNode request) { return exchange("/robustness", request); }
+    public JsonNode liveState(String sessionId) {
+        return exchange("/live/sessions/" + java.util.UUID.fromString(sessionId), null);
+    }
     public JsonNode live(String action, JsonNode request) {
         if (!java.util.Set.of("start", "step", "ack", "stop").contains(action)) throw new IllegalArgumentException("Unknown live action");
         return exchange("/live/" + action, request);
@@ -45,6 +48,9 @@ public class QuantServiceClient {
             throw exception;
         } catch (RestClientResponseException exception) {
             int status = exception.getStatusCode().value();
+            if (request == null && path.startsWith("/live/sessions/") && (status == 429 || status >= 500)) {
+                throw new com.stockvision.common.TransientReadException("策略上下文暂时不可读，等待恢复核对。");
+            }
             if (status == 400 || status == 422 || status == 429 || (path.startsWith("/live/") && status == 404)) {
                 String detail = status == 429 ? "量化回测正在运行，请稍后重试。"
                         : "策略参数或回测数据不满足模板要求，请调整后重试。";
@@ -58,6 +64,9 @@ public class QuantServiceClient {
             }
             throw unavailable(exception);
         } catch (Exception exception) {
+            if (request == null && path.startsWith("/live/sessions/")) {
+                throw new com.stockvision.common.TransientReadException("策略上下文读取失败，等待恢复核对。");
+            }
             throw unavailable(exception);
         }
     }

@@ -13,14 +13,14 @@ test('uses the clicked full data index rather than series index, axis value or m
   assert.equal(candles[2].datetime, '2026-10-14T02:00:00Z')
 })
 
-test('each actual chart bar closes after its own interval, including the five minute one-day view', () => {
+test('each actual chart bar closes after its own interval', () => {
   const open = '2026-10-12T16:00:00Z'
-  for (const [bar, seconds] of [['1m', 60], ['5m', 300], ['15m', 900], ['1H', 3600], ['4H', 14400], ['1D', 86400]]) {
+  for (const [bar, seconds] of [['1m', 60], ['15m', 900], ['1H', 3600], ['4H', 14400], ['1D', 86400]]) {
     assert.deepEqual(candleAnalysisSelection(click(), [closed(open)], bar, now), {
       bar, asOf: new Date(Date.parse(open) + seconds * 1000).toISOString(),
     })
   }
-  assert.deepEqual(candleAnalysisSelection(click(), [closed(open)], '5m', now), { bar: '5m', asOf: '2026-10-12T16:05:00.000Z' })
+  assert.equal(candleAnalysisSelection(click(), [closed(open)], '5m', now), null)
   for (const rangeAlias of ['bar:1W', '1M', '3M', '1Y', 'unsupported']) {
     assert.equal(candleAnalysisSelection(click(), [closed(open)], rangeAlias, now), null)
   }

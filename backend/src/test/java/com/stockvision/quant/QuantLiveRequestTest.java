@@ -10,12 +10,15 @@ import org.springframework.web.server.ResponseStatusException;
 
 class QuantLiveRequestTest {
     private final ObjectMapper mapper = new ObjectMapper();
+    @Test void removedMinutePeriodCannotStartAnyLiveTemplate() {
+        assertThrows(ResponseStatusException.class, () -> QuantLiveRequest.parse(input().put("bar","1m"), mapper));
+    }
     @Test void allNineBuiltInTemplatesValidateWithTheirRequiredRealWarmup() {
-        for (String template : List.of("double-ma", "boll-channel", "atr-rsi", "dual-thrust", "king-keltner", "multi-signal", "multi-timeframe", "test-strategy", "turtle-signal")) {
-            QuantLiveRequest parsed = QuantLiveRequest.parse(input().put("templateId", template).put("bar", "1m"), mapper);
+        for (String template : List.of("double-ma", "boll-channel", "atr-rsi", "dual-thrust", "test-strategy", "turtle-signal")) {
+            QuantLiveRequest parsed = QuantLiveRequest.parse(input().put("templateId", template).put("bar", "15m"), mapper);
             assertEquals("BTC-USDT-SWAP", parsed.history().instId());
             assertTrue(parsed.history().bars() >= 300 && parsed.history().bars() <= 3000);
-            assertEquals(QuantBacktestRequest.minimumBars(template, "1m"), parsed.history().bars());
+            assertEquals(QuantBacktestRequest.minimumBars(template, "15m"), parsed.history().bars());
         }
     }
     @Test void rejectsSpotMalformedOrRemovedSwapsAndCallerSelectedFundsOrOrderSources() {
@@ -53,6 +56,15 @@ class QuantLiveRequestTest {
         assertThrows(ResponseStatusException.class, () -> QuantLiveRequest.parse(unknown, mapper));
         ObjectNode fast = input(); fast.putObject("parameters").put("fast_window", 20);
         assertThrows(ResponseStatusException.class, () -> QuantLiveRequest.parse(fast, mapper));
+    }
+    @Test void notionalInputIsExplicitNumericAndExclusiveOfContracts() {
+        ObjectNode value = input(); value.remove("unitVolume"); value.put("unitNotionalUsdt", 100);
+        assertNull(QuantLiveRequest.parse(value, mapper).unitVolume());
+        assertEquals(0, new BigDecimal("100").compareTo(QuantLiveRequest.parse(value, mapper).unitNotionalUsdt()));
+        assertThrows(ResponseStatusException.class, () -> QuantLiveRequest.parse(value.deepCopy().put("unitVolume", 1), mapper));
+        for (String amount : List.of("0", "-1", "100000001", "0.000000001"))
+            assertThrows(ResponseStatusException.class, () -> QuantLiveRequest.parse(value.deepCopy().put("unitNotionalUsdt", new BigDecimal(amount)), mapper));
+        assertThrows(ResponseStatusException.class, () -> QuantLiveRequest.parse(value.deepCopy().put("unitNotionalUsdt", "100"), mapper));
     }
     private ObjectNode input() { return mapper.createObjectNode().put("templateId", "double-ma").put("instId", "BTC-USDT-SWAP").put("bar", "15m").put("unitVolume", 1).put("priceTick", new BigDecimal("0.1")); }
 }

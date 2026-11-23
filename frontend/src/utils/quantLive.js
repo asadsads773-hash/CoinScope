@@ -2,11 +2,48 @@ import { allowedQuantBars, customQuantParameterValidation } from './quantBacktes
 import { isResearchInstrument } from './researchInstruments.js'
 
 export const quantLiveInstruments = ['BTC-USDT-SWAP', 'ETH-USDT-SWAP']
-export const liveStatusLabels = { STARTING: '正在启动', RUNNING: '运行中', STOPPING: '正在停止', STOPPED: '已停止', ERROR: '运行异常', FAILED: '启动失败', RECOVERY_REQUIRED: '等待恢复' }
+export const liveStatusLabels = { STARTING: '正在启动', RUNNING: '运行中', RECOVERING: '重启核对中', STOPPING: '正在停止', STOPPED: '已停止', ERROR: '运行异常', FAILED: '启动失败', RECOVERY_REQUIRED: '等待恢复' }
 export const liveOrderStatusLabels = { SUBMITTING: '提交中', NOTTRADED: '未成交', PARTTRADED: '部分成交', ALLTRADED: '已成交', CANCELLED: '已撤单', REJECTED: '已拒绝' }
 
 export function activeLiveSession(session) {
-  return ['STARTING', 'RUNNING', 'STOPPING'].includes(session?.status)
+  return ['STARTING', 'RUNNING', 'RECOVERING', 'STOPPING'].includes(session?.status)
+}
+
+export function quantLiveReconciliation(session, current = true) {
+  const input = session?.reconciliation || {}
+  const actual = current ? numeric(input.actualNetContracts) : null
+  const managed = numeric(input.managedNetContracts)
+  const difference = numeric(input.differenceContracts)
+  const checkedAt = current && typeof input.checkedAt === 'string' && Number.isFinite(Date.parse(input.checkedAt)) ? input.checkedAt : null
+  const available = current && ['MATCHED', 'EXTERNAL_CHANGE'].includes(input.status)
+    && actual !== null && managed !== null && difference !== null && checkedAt !== null
+  if (!available) return {
+    status: 'UNAVAILABLE', actualNetContracts: checkedAt ? actual : null, managedNetContracts: null,
+    differenceContracts: null, checkedAt, externalFlat: false, canConfirmFlat: false,
+    message: current && input.message ? input.message : '账户持仓暂未核对，实际净仓等待更新。',
+  }
+  const externalFlat = input.status === 'EXTERNAL_CHANGE' && actual === 0 && managed !== 0 && difference !== 0
+  return {
+    status: input.status, actualNetContracts: actual, managedNetContracts: managed,
+    differenceContracts: difference, checkedAt, externalFlat, canConfirmFlat: externalFlat && input.canConfirmFlat === true,
+    message: input.message || (externalFlat
+      ? '交易所已显示空仓，策略账本仍有历史归属。暂停新交易并等待核对。'
+      : input.status === 'EXTERNAL_CHANGE' ? '交易所净仓与策略账本存在差异，暂停新交易并等待核对。' : '账户持仓核对一致。'),
+  }
+}
+
+export function quantLiveSignalVariables(session) {
+  return Object.entries(session?.variables || {}).filter(([key, value]) => key !== 'pos' && value !== null && typeof value !== 'object')
+}
+
+export function liveSessionDisplayStatus(session, current = true) {
+  const status = session?.status
+  if (['RUNNING', 'RECOVERING'].includes(status)) {
+    const reconciliation = quantLiveReconciliation(session, current)
+    if (reconciliation.status === 'EXTERNAL_CHANGE') return { label: '待核对', className: 'reconciliation' }
+    if (reconciliation.status === 'UNAVAILABLE') return { label: '等待更新', className: 'waiting' }
+  }
+  return { label: liveStatusLabels[status] || status || '等待更新', className: String(status || 'waiting').toLowerCase() }
 }
 
 function numeric(value) {
@@ -19,16 +56,19 @@ export function quantLiveValidation(template, form, parameters, instrument) {
   if (!template) return '正在读取策略模板。'
   if (!isResearchInstrument(form.instId)) return '请选择有效的 USDT 永续合约。'
   if (!allowedQuantBars(template).some(bar => bar.value === form.bar)) return '请选择该策略支持的 K 线周期。'
-  const unitVolume = numeric(form.unitVolume)
-  if (!(unitVolume >= 0.00000001 && unitVolume <= 100)) return '每策略单位数量需为 0.00000001 至 100 张。'
-  if (!Number.isInteger(unitVolume * 100000000) && Math.abs(unitVolume * 100000000 - Math.round(unitVolume * 100000000)) > 0.000001) return '每策略单位数量最多保留 8 位小数。'
+  const usesUsdt = Object.hasOwn(form, 'unitNotionalUsdt')
+  const notional = numeric(form.unitNotionalUsdt)
+  if (usesUsdt && (!(notional >= 0.00000001 && notional <= 100000000) || Math.abs(notional * 1e8 - Math.round(notional * 1e8)) > 0.000001)) return '每策略单位金额需为 0.00000001 至 100000000 USDT，最多 8 位小数。'
+  const unitVolume = usesUsdt ? null : numeric(form.unitVolume)
+  if (!usesUsdt && !(unitVolume >= 0.00000001 && unitVolume <= 100)) return '每策略单位数量需为 0.00000001 至 100 张。'
+  if (!usesUsdt && !Number.isInteger(unitVolume * 100000000) && Math.abs(unitVolume * 100000000 - Math.round(unitVolume * 100000000)) > 0.000001) return '每策略单位数量最多保留 8 位小数。'
   if (!instrument) return '正在读取合约规格，请稍后重试连接。'
   if (instrument.instId !== form.instId) return '合约规格与所选品种不一致，请重新读取。'
   if (instrument.state && instrument.state !== 'live' || instrument.settleCcy && instrument.settleCcy !== 'USDT') return '所选合约暂不支持模拟交易。'
   const minSize = numeric(instrument.minSz)
   const lotSize = numeric(instrument.lotSz)
-  if (minSize !== null && unitVolume < minSize) return `每策略单位数量至少为 ${minSize} 张。`
-  if (lotSize > 0 && Math.abs(unitVolume / lotSize - Math.round(unitVolume / lotSize)) > 0.0000001) return `每策略单位数量需按 ${lotSize} 张递增。`
+  if (!usesUsdt && minSize !== null && unitVolume < minSize) return `每策略单位数量至少为 ${minSize} 张。`
+  if (!usesUsdt && lotSize > 0 && Math.abs(unitVolume / lotSize - Math.round(unitVolume / lotSize)) > 0.0000001) return `每策略单位数量需按 ${lotSize} 张递增。`
   const priceTick = numeric(instrument.tickSz)
   if (!(priceTick > 0 && priceTick <= 10000)) return '合约价格规格暂不可用，请重试连接。'
   for (const parameter of template.parameters || []) {
@@ -48,7 +88,7 @@ export function quantLiveValidation(template, form, parameters, instrument) {
 export function quantLivePayload(template, form, parameters, instrument) {
   return {
     templateId: template.id, instId: form.instId, bar: form.bar,
-    unitVolume: Number(form.unitVolume), priceTick: Number(instrument.tickSz),
+    ...(Object.hasOwn(form, 'unitNotionalUsdt') ? { unitNotionalUsdt: Number(form.unitNotionalUsdt) } : { unitVolume: Number(form.unitVolume) }), priceTick: Number(instrument.tickSz),
     parameters: Object.fromEntries((template.parameters || []).map(parameter => [parameter.key, parameter.type === 'boolean' ? parameters[parameter.key] : Number(parameters[parameter.key])])),
   }
 }

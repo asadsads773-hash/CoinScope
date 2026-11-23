@@ -1,5 +1,5 @@
 .login-page { min-height: 100vh; min-height: 100dvh; display: grid; grid-template-rows: 1fr auto; padding: 64px 28px 24px; background: var(--paper); }
-.login-workspace { align-self: center; display: grid; grid-template-columns: minmax(280px, 1fr) minmax(340px, 1fr); width: min(920px, 100%); min-height: 558px; margin: 0 auto 40px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); overflow: hidden; box-shadow: 0 20px 60px #17212b06; }
+.login-workspace { align-self: center; display: block; width: min(460px, 100%); margin: 0 auto 40px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
 .login-context { display: flex; flex-direction: column; padding: 42px 40px 32px; color: white; background: var(--ink); }
 .login-brand { display: flex; align-items: center; gap: 12px; font: 700 27px/1 var(--display); letter-spacing: -.8px; }
 .login-brand > span > span { color: #8ce0c9; }

@@ -112,7 +112,7 @@ test('same-template instances expose their IDs in distinct selection and stop la
   assert.match(view.instanceActionLabel('停止', view.session.value), new RegExp(secondId))
 })
 
-test('connection, net mode, parameter and contract quantity checks still prevent invalid starts', () => {
+test('connection, net mode, parameter and USDT amount checks still prevent invalid starts', () => {
   const { view, requests } = fixture([running('existing')])
   assert.equal(view.canStart.value, true)
   view.liveState.value.connection.connected = false
@@ -130,10 +130,10 @@ test('connection, net mode, parameter and contract quantity checks still prevent
   assert.match(view.validation.value, /快均线周期/)
 
   view.parameters.fast_window = 10
-  view.form.unitVolume = 101
+  view.form.unitNotionalUsdt = 100000001
   assert.equal(view.canStart.value, false)
-  assert.match(view.validation.value, /100 张/)
-  view.form.unitVolume = 1
+  assert.match(view.validation.value, /USDT/)
+  view.form.unitNotionalUsdt = 100
   assert.equal(view.canStart.value, true)
   view.starting.value = true
   assert.equal(view.canStart.value, false)

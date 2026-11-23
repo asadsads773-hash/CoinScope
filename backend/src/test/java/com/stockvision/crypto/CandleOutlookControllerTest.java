@@ -59,9 +59,9 @@ class CandleOutlookControllerTest {
                 .andExpect(jsonPath("$.tradePlan.setups[2].rewardRisk").value(2));
     }
     @Test void selectedHistoricalPeriodAndZonedCutoffArePassedThroughAndErrorsStayExplicit() throws Exception {
-        when(service.getOutlook("ETH-USDT-SWAP", "5m", "2026-10-09T10:30:00+08:00"))
+        when(service.getOutlook("ETH-USDT-SWAP", "15m", "2026-10-09T10:30:00+08:00"))
                 .thenThrow(new ResponseStatusException(HttpStatus.BAD_REQUEST, "分析时间无效。"));
-        mvc.perform(get("/api/crypto/ETH-USDT-SWAP/candle-outlook").param("bar", "5m").param("asOf", "2026-10-09T10:30:00+08:00"))
+        mvc.perform(get("/api/crypto/ETH-USDT-SWAP/candle-outlook").param("bar", "15m").param("asOf", "2026-10-09T10:30:00+08:00"))
                 .andExpect(status().isBadRequest()).andExpect(jsonPath("$.detail").value("分析时间无效。"));
     }
     @Test void selectedAnalysisIsGetOnly() throws Exception {

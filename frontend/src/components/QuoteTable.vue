@@ -108,7 +108,6 @@ function setSort(key) {
         <tr v-for="row in rows" :key="row.instId" class="quote-row">
           <td>
             <RouterLink class="instrument-link" :to="`/markets/${row.instId}`" :aria-label="`查看 ${instrumentLabel(row.instId)} ${instrumentMarketType(row.instId)}行情`">
-              <span class="instrument-badge" :data-asset="row.instId.split('-')[0]" aria-hidden="true">{{ row.instId.split('-')[0].slice(0, 1) }}</span>
               <span class="instrument-label"><span class="ticker">{{ instrumentLabel(row.instId) }}</span><span class="company">{{ row.ticker?.name || row.instId.split('-')[0] }} · {{ instrumentMarketType(row.instId) }}</span></span>
             </RouterLink>
           </td>

@@ -333,7 +333,6 @@ public class CryptoMarketDataService {
     private static RangeWindow rangeWindow(String rawRange, long intervalMillis, Instant now) {
         String range = rawRange == null ? "1M" : rawRange.toUpperCase(Locale.ROOT);
         Instant cutoff = switch (range) {
-            case "1D" -> now.minusSeconds(86_400);
             case "1W" -> now.minusSeconds(7 * 86_400);
             case "1M" -> now.atZone(HISTORY_ZONE).minusMonths(1).toInstant();
             case "3M" -> now.atZone(HISTORY_ZONE).minusMonths(3).toInstant();
@@ -362,13 +361,12 @@ public class CryptoMarketDataService {
         } else {
             String range = rawRange == null ? "1M" : rawRange.toUpperCase(Locale.ROOT);
             return switch (range) {
-                case "1D" -> new HistorySelection("5m", 288, 300_000L);
                 case "1W" -> new HistorySelection("1H", 168, 3_600_000L);
                 case "1M" -> new HistorySelection("4H", 180, 14_400_000L);
                 case "3M" -> new HistorySelection("1D", 90, 86_400_000L);
                 case "1Y" -> new HistorySelection("1D", 365, 86_400_000L);
                 default -> throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
-                        "Range must be one of 1D, 1W, 1M, 3M or 1Y.");
+                        "Range must be one of 1W, 1M, 3M or 1Y.");
             };
         }
     }
@@ -406,6 +404,7 @@ public class CryptoMarketDataService {
     }
 
     private JsonNode requestData(String path, String instId, String bar, Integer limit, String after) {
+        if ("5m".equals(bar)) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "5分钟 K 线已停用。");
         var query = new LinkedHashMap<String, String>();
         if (instId != null) query.put("instId", instId);
         if (bar != null) query.put("bar", bar);

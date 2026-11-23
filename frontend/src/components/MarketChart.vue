@@ -12,6 +12,7 @@ import { quantity } from '../utils/format'
 import { instrumentVolumeUnit } from '../utils/instruments'
 import { defaultChartZoomStart, historyRanges, historyWindowStart, zoomAfterPrepending, historyPanBeyondStart } from '../utils/chartHistory'
 import { chartPriceWindow } from '../utils/chartPriceWindow'
+import { marketChartGrids } from '../utils/marketChartLayout'
 import { candleAnalysisSelection } from '../utils/candleSelection'
 
 echarts.use([CandlestickChart, BarChart, GridComponent, TooltipComponent, AxisPointerComponent, DataZoomInsideComponent, CanvasRenderer])
@@ -59,23 +60,21 @@ const intervalByRange = {
   '1H': 60 * 60_000,
   '4H': 4 * 60 * 60_000,
   'bar:1W': 7 * 24 * 60 * 60_000,
-  '1D': 5 * 60_000,
   '1W': 60 * 60_000,
   '1M': 4 * 60 * 60_000,
   '3M': 24 * 60 * 60_000,
-  '1Y': 24 * 60 * 60_000,
 }
 
 const selectedHistoryRange = computed(() => historyRanges.some((item) => item.value === range.value) ? range.value : '')
 const currentBar = computed(() => ranges.find(item => item.value === range.value)?.bar || historyRanges.find(item => item.value === range.value)?.bar || range.value)
-const resetViewTitle = computed(() => selectedHistoryRange.value ? `恢复近${historyRanges.find(item => item.value === range.value).label}的完整视图` : '恢复最近 100 根 K 线的默认视图')
+const resetViewTitle = computed(() => selectedHistoryRange.value ? `恢复${historyRanges.find(item => item.value === range.value).intervalLabel} K 线的完整视图` : '恢复最近 100 根 K 线的默认视图')
 const currentIntervalLabel = computed(() => {
   const historyRange = historyRanges.find((item) => item.value === range.value)
   return historyRange?.intervalLabel || ranges.find((item) => item.value === range.value)?.label || '15分钟'
 })
 const currentViewLabel = computed(() => {
   const historyRange = historyRanges.find((item) => item.value === range.value)
-  return historyRange && !extendedHistory.value ? `近${historyRange.label} · ${historyRange.intervalLabel} K 线` : `${currentIntervalLabel.value} K 线`
+  return historyRange && !extendedHistory.value ? `${historyRange.intervalLabel} K 线` : `${currentIntervalLabel.value} K 线`
 })
 const dataSourceLabel = computed(() => dataSources.value.includes('mixed') || dataSources.value.length > 1
   ? '行情接口 + 数据库' : dataSources.value[0] === 'database' ? '数据库' : dataSources.value[0] === 'api' ? '行情接口' : '')
@@ -292,10 +291,7 @@ function renderChart() {
     // Finish each transition before the next 200 ms market update.
     animationDurationUpdate: LIVE_ANIMATION_MS,
     animationEasingUpdate: 'cubicOut',
-    grid: [
-      { top: 18, left: 8, right: 18, height: '64%', outerBoundsMode: 'same', outerBoundsContain: 'axisLabel' },
-      { top: '76%', left: 8, right: 18, bottom: 24, outerBoundsMode: 'same', outerBoundsContain: 'axisLabel' },
-    ],
+    grid: marketChartGrids(),
     axisPointer: { link: [{ xAxisIndex: 'all' }] },
     tooltip: {
       trigger: 'axis',
@@ -337,7 +333,7 @@ function renderChart() {
     yAxis: [{
       ...priceWindow, scale: true, position: 'right',
       axisLine: { show: false }, axisTick: { show: false },
-      axisLabel: { color: '#64748b', fontFamily: axisFont, fontSize: 13, margin: 14, formatter: chartPrice },
+      axisLabel: { color: '#64748b', fontFamily: axisFont, fontSize: 13, margin: 14, width: 78, overflow: 'truncate', formatter: chartPrice },
       splitLine: { lineStyle: { color: '#e4e9ef', type: 'dashed' } },
     }, {
       type: 'value', gridIndex: 1, min: 0, position: 'right', splitNumber: 2,

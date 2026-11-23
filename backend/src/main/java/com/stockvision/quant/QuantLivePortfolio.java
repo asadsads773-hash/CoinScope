@@ -29,6 +29,10 @@ final class QuantLivePortfolio {
                 Set<String> clients, BigDecimal actual, BigDecimal managed, boolean uncertain, Set<String> absent) {
         BigDecimal own(Session session) { return positions.getOrDefault(session.sessionId(), BigDecimal.ZERO); }
         BigDecimal difference() { return actual.subtract(managed); }
+        boolean hasOpenOrders() {
+            for (JsonNode order : snapshot.path("orders")) if (open(order)) return true;
+            return false;
+        }
     }
 
     Book refresh(String symbol, JsonNode raw) {
@@ -40,8 +44,8 @@ final class QuantLivePortfolio {
             remember(visible, byClient, order);
         }
         JsonNode pending = gateway.pendingOrders(symbol);
-        if (pending != null && !pending.isArray()) throw upstream("交易服务返回无效挂单列表。");
-        if (pending != null) for (JsonNode order : pending) {
+        if (pending == null || !pending.isArray()) throw upstream("交易服务返回无效挂单列表。");
+        for (JsonNode order : pending) {
             remember(visible, byClient, order);
         }
         Map<String, BigDecimal> positions = new LinkedHashMap<>();
@@ -49,6 +53,7 @@ final class QuantLivePortfolio {
         java.util.Set<String> absent = new java.util.HashSet<>();
         boolean uncertain = false;
         for (Session session : sessions) {
+            if (session.flatReconciledAt() != null) continue;
             BigDecimal net = BigDecimal.ZERO;
             for (QuantLiveRepository.Owned link : repository.links(session)) {
                 clients.add(link.clientOrderId());
@@ -84,10 +89,17 @@ final class QuantLivePortfolio {
     void requireManaged(Book book, boolean starting) {
         for (JsonNode order : book.snapshot().path("orders")) if (open(order)
                 && !book.clients().contains(order.path("clientOrderId").asText())) {
+            if (!starting) throw new com.stockvision.common.TransientReadException("发现手动或无归属挂单，暂停新交易并等待处理；不会自动撤销外部委托。");
             throw conflict("发现此品种的手动或无归属挂单，请先清理后启动或继续策略。");
         }
-        if (starting && book.difference().signum() != 0) throw conflict("此品种的 OKX 净仓与策略成交账本不一致，请先核对外部持仓。");
-        if (starting && book.uncertain()) throw conflict("此品种仍有结果待确认的策略委托，请等待核对完成后重试。");
+        if (book.difference().signum() != 0) {
+            if (!starting) throw new com.stockvision.common.TransientReadException("OKX 净仓与成交账本尚未一致，等待核对外部持仓；不会自动接管或平仓。");
+            throw conflict("此品种的 OKX 净仓与策略成交账本不一致，请先核对外部持仓。");
+        }
+        if (book.uncertain()) {
+            if (!starting) throw new com.stockvision.common.TransientReadException("策略委托结果尚未确认，等待交易所核对。");
+            throw conflict("此品种仍有结果待确认的策略委托，请等待核对完成后重试。");
+        }
     }
 
     ObjectNode project(Session session, Book book) {

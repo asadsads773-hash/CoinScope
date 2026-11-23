@@ -14,7 +14,7 @@ import org.springframework.stereotype.Repository;
 /** Independent durable cursors; never modifies the paused bulk-import checkpoint. */
 @Repository
 public class WatchlistHistoryJobStore {
-    public static final List<String> BARS = List.of("1m", "5m", "15m", "1H", "4H", "1D");
+    public static final List<String> BARS = List.of("1m", "15m", "1H", "4H", "1D");
     private final JdbcTemplate jdbc;
     private final boolean enabled;
     private final Clock clock;
@@ -52,7 +52,7 @@ public class WatchlistHistoryJobStore {
     public List<Job> activeJobs() {
         return readJobs("""
             SELECT j.* FROM market_watchlist_history_job j
-            WHERE EXISTS (SELECT 1 FROM market_watchlist_item w WHERE w.inst_id=j.inst_id AND w.active=TRUE)
+            WHERE j.bar <> '5m' AND EXISTS (SELECT 1 FROM market_watchlist_item w WHERE w.inst_id=j.inst_id AND w.active=TRUE)
             ORDER BY j.last_attempt,j.inst_id,j.bar LIMIT 768
             """);
     }
@@ -82,12 +82,12 @@ public class WatchlistHistoryJobStore {
     }
     public History history(List<String> instIds) {
         if (instIds.isEmpty()) return new History("ALL_AVAILABLE", BARS, List.of(), enabled);
-        // At most 32 selected instruments × six periods. No full candle-table counts.
+        // At most 32 selected instruments × five periods. No full candle-table counts.
         List<String> selected = instIds.stream().distinct().toList();
         String placeholders = String.join(",", Collections.nCopies(selected.size(), "?"));
         List<JobStatus> statuses = readJobs("""
             SELECT j.* FROM market_watchlist_history_job j
-            WHERE j.inst_id IN (%s)
+            WHERE j.inst_id IN (%s) AND j.bar <> '5m'
             AND EXISTS (SELECT 1 FROM market_watchlist_item w WHERE w.inst_id=j.inst_id AND w.active=TRUE)
             ORDER BY j.last_attempt,j.inst_id,j.bar
             """.formatted(placeholders), selected.toArray()).stream().map(job -> {

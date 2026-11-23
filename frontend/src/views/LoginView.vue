@@ -44,13 +44,7 @@ onMounted(() => { if (!authSession.value.ready) void checkSession() })
 <template>
   <main class="login-page">
     <div class="login-workspace">
-      <section class="login-context" aria-label="CoinScope 多资产行情工作台">
-        <div class="login-brand"><span class="brand-mark" aria-hidden="true"><span></span><span></span><span></span><span></span></span><span>coin<span>scope</span></span></div>
-        <div class="login-intro"><p class="login-eyebrow">多资产行情工作台</p><h1>回到你的<br />市场视野。</h1><p>查看行情，管理自选，<br />继续你的策略研究。</p></div>
-        <div class="login-instruments" aria-label="研究市场"><span>BTC <small>数字资产</small></span><span>QQQ <small>纳指 ETF</small></span><span>XAUT <small>黄金</small></span></div>
-      </section>
       <section class="login-panel" aria-labelledby="login-heading">
-        <div class="login-panel-heading"><span class="login-status-mark" aria-hidden="true"></span><span>COINSCOPE ACCOUNT</span></div>
         <h2 id="login-heading">账号登录</h2>
         <p class="login-description">使用管理员提供的账号和密码进入工作台。</p>
         <p v-if="route.query.expired" class="login-notice" role="status">登录已过期，请重新登录。</p>
@@ -67,6 +61,5 @@ onMounted(() => { if (!authSession.value.ready) void checkSession() })
         <p class="login-help">账号由管理员管理。如需重置密码，请联系管理员。</p>
       </section>
     </div>
-    <footer class="login-footer"><span>COINSCOPE</span><span>行情数据仅供学习参考</span></footer>
   </main>
 </template>

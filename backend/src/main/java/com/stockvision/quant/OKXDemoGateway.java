@@ -122,6 +122,13 @@ public class OKXDemoGateway {
 
     public boolean configured() { return !apiKey.isBlank() && !secretKey.isBlank() && !passphrase.isBlank(); }
 
+    /** Read-only bills, isolated from execution polling and its latency budget. */
+    JsonNode incomeBills(long begin, long end, String after) {
+        if (after != null && !after.matches("[0-9]{1,40}")) throw bad("账单游标无效。");
+        return privateRequest("GET", "/api/v5/account/bills?instType=SWAP&ctType=linear&ccy=USDT&begin=" + begin
+                + "&end=" + end + "&limit=100" + (after == null ? "" : "&after=" + after), null);
+    }
+
     public ObjectNode connection() {
         ObjectNode result = mapper.createObjectNode().put("configured", configured())
                 .put("connected", configured() && connected).put("environment", "DEMO")
@@ -264,13 +271,14 @@ public class OKXDemoGateway {
         if (!Set.of("LONG", "SHORT").contains(direction) || !Set.of("MARKET", "LIMIT").contains(type)
                 || !Set.of("OPEN", "CLOSE").contains(offset)) throw bad("委托方向、类型或开平仓参数无效。");
         BigDecimal volume = positive(intent.path("volume"), "委托合约张数");
-        BigDecimal price = "LIMIT".equals(type) ? positive(intent.path("price"), "限价") : null;
+        BigDecimal price = "LIMIT".equals(type) ? positive(intent.has("exchangePrice") ? intent.path("exchangePrice") : intent.path("price"), "限价") : null;
         try {
             JsonNode existing = order(instId, intent.path("clientOrderId").asText());
             if (!direction.equals(existing.path("direction").asText()) || !type.equals(existing.path("type").asText())
                     || existing.path("volume").isNull() || volume.compareTo(existing.path("volume").decimalValue()) != 0
                     || (price != null && (existing.path("price").isNull() || price.compareTo(existing.path("price").decimalValue()) != 0))
-                    || (reduceOnly != existing.path("reduceOnly").asBoolean()))
+                    || (reduceOnly != existing.path("reduceOnly").asBoolean())
+                    || ("LIMIT".equals(type) && !existing.path("postOnly").asBoolean()))
                 throw new ResponseStatusException(HttpStatus.CONFLICT, "clientOrderId 已用于另一笔委托。");
             return existing;
         } catch (ResponseStatusException exception) {
@@ -292,13 +300,16 @@ public class OKXDemoGateway {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "请先在 OKX 官方模拟盘将持仓模式设置为单向持仓（net_mode）。");
         ObjectNode body = mapper.createObjectNode().put("instId", instId).put("tdMode", "cross")
                 .put("posSide", "net").put("side", "LONG".equals(direction) ? "buy" : "sell")
-                .put("ordType", "MARKET".equals(type) ? "market" : "limit")
+                .put("ordType", "MARKET".equals(type) ? "market" : "post_only")
                 .put("sz", volume.stripTrailingZeros().toPlainString()).put("clOrdId", clOrdId)
                 .put("reduceOnly", reduceOnly);
         if (price != null) body.put("px", price.stripTrailingZeros().toPlainString());
         first(request("POST", "/api/v5/trade/order", body, true, true), "下单回执");
         // An accepted placement is not a fill. Return only the exchange's queried state.
-        return order(instId, intent.path("clientOrderId").asText());
+        try { return order(instId, intent.path("clientOrderId").asText()); }
+        catch (RuntimeException exception) {
+            throw unavailable("OKX 已受理委托，但详情尚未确认，后台将按原委托标识核对，禁止重复发单。");
+        }
     }
 
     public JsonNode cancel(String instId, String clientOrderId) {
@@ -336,8 +347,14 @@ public class OKXDemoGateway {
                     : HttpRequest.BodyPublishers.ofString(serialized, StandardCharsets.UTF_8));
             HttpClient transport = authenticated ? client : publicClient;
             HttpResponse<String> response = transport.send(builder.build(), HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
-            if ("GET".equals(method) && (response.statusCode() == 429 || response.statusCode() >= 500))
-                throw new TransientReadException("OKX 读取暂时不可用，等待自动重试。");
+            if ("GET".equals(method) && (response.statusCode() == 429 || response.statusCode() >= 500)) {
+                String code = "";
+                try {
+                    String value = mapper.readTree(response.body()).path("code").asText();
+                    if (value.matches("[0-9]{5}")) code = "，错误码 " + value;
+                } catch (Exception ignored) { /* Never expose an upstream response body. */ }
+                throw new TransientReadException("OKX 读取暂时不可用（HTTP " + response.statusCode() + code + "），等待自动重试。");
+            }
             if (response.statusCode() >= 300 && response.statusCode() < 400) throw upstream("OKX 接口返回重定向，已拒绝转发认证信息。");
             JsonNode result;
             try { result = mapper.readTree(response.body()); }
@@ -348,7 +365,8 @@ public class OKXDemoGateway {
             if (data.isArray()) for (JsonNode item : data)
                 if (item.hasNonNull("sCode") && !item.path("sCode").asText().isBlank()
                         && !"0".equals(item.path("sCode").asText())) throw exchangeError(item.path("sCode").asText());
-            if ("GET".equals(method) && "50011".equals(code)) throw new TransientReadException("OKX 读取限频，等待自动重试（50011）。");
+            if ("GET".equals(method) && Set.of("50001", "50011", "50013").contains(code))
+                throw new TransientReadException("OKX 读取暂时不可用或限频（错误码 " + code + "），等待自动重试。");
             if (!"0".equals(code)) throw exchangeError(code);
             if (response.statusCode() < 200 || response.statusCode() >= 300) throw upstream("OKX 接口暂时不可用，请稍后重试。");
             if (!data.isArray()) throw upstream("OKX 接口响应缺少结果数组。");
@@ -402,6 +420,7 @@ public class OKXDemoGateway {
                 .put("clientOrderId", restoreClientId(item.path("clOrdId").asText()))
                 .put("instId", item.path("instId").asText()).put("direction", side(item.path("side").asText()))
                 .put("type", "market".equals(item.path("ordType").asText()) ? "MARKET" : "LIMIT")
+                .put("postOnly", "post_only".equals(item.path("ordType").asText()))
                 .put("status", status).put("offset", "NONE").put("gatewayName", "OKX_DEMO")
                 .put("reduceOnly", item.path("reduceOnly").asBoolean());
         numeric(result, "price", item, presentNumber(item, "px") ? "px" : "avgPx");
@@ -487,7 +506,7 @@ public class OKXDemoGateway {
     private ResponseStatusException exchangeError(String rawCode) {
         String code = rawCode.matches("[0-9]{1,8}") ? rawCode : "UNKNOWN";
         if ("51603".equals(code)) return new ResponseStatusException(HttpStatus.NOT_FOUND, "OKX 模拟盘不存在该委托（51603）。");
-        if (code.startsWith("501")) return unavailable("OKX 模拟盘认证失败，请检查模拟盘密钥、交易权限及服务器时间（" + code + "）。");
+        if (code.startsWith("501")) return new com.stockvision.common.TransientReadException("OKX 模拟盘认证失败，暂停新交易；请检查模拟盘密钥、交易权限及服务器时间（" + code + "）。");
         if ("50011".equals(code)) return new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS, "OKX 请求频率过高，请稍后重试（50011）。");
         return new ResponseStatusException(HttpStatus.BAD_GATEWAY, "OKX 模拟盘拒绝请求，错误代码 " + code + "。请检查账户模式、保证金和委托参数。");
     }

@@ -47,7 +47,6 @@ class CryptoMarketDataServiceHistoryTest {
 
     @ParameterizedTest
     @CsvSource({
-            "2026-10-09T04:34:56Z, 1D, 5m, 2026-10-08T04:30:00Z, 289, 300000",
             "2026-10-09T04:34:56Z, 1W, 1H, 2026-10-02T04:00:00Z, 169, 3600000",
             "2026-10-09T04:34:56Z, 1M, 4H, 2026-09-09T04:00:00Z, 181, 14400000",
             "2026-10-09T04:34:56Z, 3M, 1D, 2026-07-08T16:00:00Z, 93, 86400000",
@@ -76,14 +75,14 @@ class CryptoMarketDataServiceHistoryTest {
 
     @Test
     void upstreamFailureKeepsOnlySavedCandlesWithinSelectedRange() {
-        Candle recent = candle(Instant.parse("2026-10-09T04:30:00Z"));
+        Candle recent = candle(Instant.parse("2026-10-09T04:00:00Z"));
         Candle stale = candle(Instant.parse("2026-09-01T00:00:00Z"));
-        when(reader.readDescending(eq(INSTRUMENT), eq("5m"), isNull(), anyInt()))
+        when(reader.readDescending(eq(INSTRUMENT), eq("1H"), isNull(), anyInt()))
                 .thenReturn(List.of(recent, stale));
         when(client.get(eq("/api/v5/market/candles"), anyMap()))
                 .thenThrow(new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Unavailable"));
 
-        var page = service.getHistoryPage(INSTRUMENT, "1D", null, null, null, "auto");
+        var page = service.getHistoryPage(INSTRUMENT, "1W", null, null, null, "auto");
 
         assertThat(page.candles()).containsExactly(recent);
         assertThat(page.warning()).isNotBlank();
@@ -92,12 +91,12 @@ class CryptoMarketDataServiceHistoryTest {
 
     @Test
     void upstreamFailureDoesNotPresentOnlyStaleHistoryAsRecentData() {
-        when(reader.readDescending(eq(INSTRUMENT), eq("5m"), isNull(), anyInt()))
+        when(reader.readDescending(eq(INSTRUMENT), eq("1H"), isNull(), anyInt()))
                 .thenReturn(List.of(candle(Instant.parse("2026-09-01T00:00:00Z"))));
         when(client.get(eq("/api/v5/market/candles"), anyMap()))
                 .thenThrow(new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Unavailable"));
 
-        var page = service.getHistoryPage(INSTRUMENT, "1D", null, null, null, "auto");
+        var page = service.getHistoryPage(INSTRUMENT, "1W", null, null, null, "auto");
 
         assertThat(page.candles()).isEmpty();
         assertThat(page.warning()).isNotBlank();
@@ -105,14 +104,14 @@ class CryptoMarketDataServiceHistoryTest {
     }
 
     @Test
-    void apiGapsCannotFillTheSelectedDayWithOlderCandles() {
-        Instant latest = Instant.parse("2026-10-09T04:30:00Z");
-        ArrayNode values = rows(latest, 1, 300_000L);
-        values.add(rows(Instant.parse("2026-09-01T00:00:00Z"), 1, 300_000L).get(0));
-        when(reader.readDescending(eq(INSTRUMENT), eq("5m"), isNull(), anyInt())).thenReturn(List.of());
+    void apiGapsCannotFillTheSelectedWeekWithOlderCandles() {
+        Instant latest = Instant.parse("2026-10-09T04:00:00Z");
+        ArrayNode values = rows(latest, 1, 3_600_000L);
+        values.add(rows(Instant.parse("2026-09-01T00:00:00Z"), 1, 3_600_000L).get(0));
+        when(reader.readDescending(eq(INSTRUMENT), eq("1H"), isNull(), anyInt())).thenReturn(List.of());
         when(client.get(eq("/api/v5/market/candles"), anyMap())).thenReturn(values);
 
-        var page = service.getHistoryPage(INSTRUMENT, "1D", null, null, null, "auto");
+        var page = service.getHistoryPage(INSTRUMENT, "1W", null, null, null, "auto");
 
         assertThat(page.candles()).extracting(Candle::datetime).containsExactly(latest.toString());
         assertThat(page.apiCandles()).isEqualTo(1);
@@ -122,9 +121,9 @@ class CryptoMarketDataServiceHistoryTest {
     void earlierPaginationCanReadBeyondTheInitialRange() {
         long before = Instant.parse("2026-09-02T00:00:00Z").toEpochMilli();
         Candle older = candle(Instant.parse("2026-09-01T00:00:00Z"));
-        when(reader.readDescending(INSTRUMENT, "5m", before, 300)).thenReturn(List.of(older));
+        when(reader.readDescending(INSTRUMENT, "1H", before, 300)).thenReturn(List.of(older));
 
-        var page = service.getHistoryPage(INSTRUMENT, "1D", null, before, 300, "database");
+        var page = service.getHistoryPage(INSTRUMENT, "1W", null, before, 300, "database");
 
         assertThat(page.candles()).containsExactly(older);
         assertThat(page.nextBefore()).isEqualTo(Instant.parse(older.datetime()).toEpochMilli());
@@ -147,7 +146,7 @@ class CryptoMarketDataServiceHistoryTest {
         service = serviceAt(Instant.parse("2024-03-01T04:34:56Z"));
         Instant latest = Instant.parse("2024-02-29T16:00:00Z");
         Instant secondPageStart = latest.minusSeconds(300L * 86_400);
-        when(reader.readDescending(INSTRUMENT, "1D", null, 367)).thenReturn(List.of());
+        when(reader.readDescending(INSTRUMENT, "1W", null, 367)).thenReturn(List.of());
         when(client.get(eq("/api/v5/market/candles"), anyMap()))
                 .thenReturn(rows(latest, 300, 86_400_000L), rows(secondPageStart, 67, 86_400_000L));
 
@@ -159,6 +158,19 @@ class CryptoMarketDataServiceHistoryTest {
         verify(client).get("/api/v5/market/candles", Map.of("instId", INSTRUMENT, "bar", "1D", "limit", "300"));
         verify(client).get("/api/v5/market/candles", Map.of("instId", INSTRUMENT, "bar", "1D", "limit", "67",
                 "after", Long.toString(latest.minusSeconds(299L * 86_400).toEpochMilli())));
+    }
+
+    @Test
+    void removedFiveMinuteRoutesRejectBeforeReadingOrWriting() {
+        for (String[] selection : new String[][] {{"1D", null}, {null, "5m"}}) {
+            var error = org.junit.jupiter.api.Assertions.assertThrows(ResponseStatusException.class,
+                    () -> service.getHistoryPage(INSTRUMENT, selection[0], selection[1], null, null, "auto"));
+            assertThat(error.getStatusCode().value()).isEqualTo(400);
+        }
+        var error = org.junit.jupiter.api.Assertions.assertThrows(ResponseStatusException.class,
+                () -> service.importHistoryPage(INSTRUMENT, "5m", null, 100));
+        assertThat(error.getStatusCode().value()).isEqualTo(400);
+        verifyNoInteractions(client, reader, writer);
     }
 
     private CryptoMarketDataService serviceAt(Instant now) {

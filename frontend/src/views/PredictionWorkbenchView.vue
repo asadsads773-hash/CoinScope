@@ -157,7 +157,7 @@ onBeforeUnmount(() => { disposed = true; document.removeEventListener('visibilit
 <template>
   <div class="prediction-workbench page-stack">
     <header class="prediction-head">
-      <div><div class="eyebrow"><span class="eyebrow-line"></span> BTC · HYBRID FORECAST</div><h1>行情预测<span class="prediction-beta">研究工作台</span></h1><p>用机器学习判断方向，用指标规则筛选信号，再用历史回测检验。</p></div>
+      <div><h1>行情预测<span class="prediction-beta">研究工作台</span></h1><p>用机器学习判断方向，用指标规则筛选信号，再用历史回测检验。</p></div>
       <div class="prediction-instrument"><span class="prediction-btc">₿</span><div><strong>BTC / USDT</strong><small>OKX 永续合约 · 1 小时</small></div><span class="prediction-service" :class="{ online: serviceAvailable }">{{ serviceAvailable ? '服务就绪' : '服务待连接' }}</span></div>
     </header>
 
@@ -182,7 +182,7 @@ onBeforeUnmount(() => { disposed = true; document.removeEventListener('visibilit
     <section v-if="tab === 'overview'" class="prediction-overview">
       <div class="prediction-main-stack">
         <article class="panel prediction-market-panel">
-          <div class="prediction-panel-heading"><div><div class="eyebrow">已收盘行情</div><h2>BTC 永续 <span class="prediction-caption">1H</span></h2></div><div class="prediction-last-price"><strong>{{ number(lastCandle?.close) }}</strong><small>USDT · 最近收盘价</small></div></div>
+          <div class="prediction-panel-heading"><div><h2>BTC 永续 <span class="prediction-caption">1H</span></h2></div><div class="prediction-last-price"><strong>{{ number(lastCandle?.close) }}</strong><small>USDT · 最近收盘价</small></div></div>
           <div class="prediction-chart-legend"><span><i class="ema-fast"></i>EMA {{ config.emaFast }}</span><span><i class="ema-slow"></i>EMA {{ config.emaSlow }}</span><span>成交量 · 张</span></div>
           <PredictionMarketChart v-if="candles.length" :candles="candles" :fast="Number(config.emaFast)" :slow="Number(config.emaSlow)" />
           <div v-else class="prediction-chart-empty"><AppIcon name="chart" /><h3>先把研究数据准备好</h3><p>同步 BTC 永续已收盘 K 线，查看行情、均线与成交量。</p><button type="button" class="primary-action" :disabled="busy" @click="synchronize">同步 {{ number(syncCount, 0) }} 根 K 线</button></div>
@@ -218,7 +218,7 @@ onBeforeUnmount(() => { disposed = true; document.removeEventListener('visibilit
     </section>
 
     <section v-else-if="tab === 'models'" class="prediction-models">
-      <article class="panel prediction-training-intro"><div><div class="eyebrow">HISTOGRAM GRADIENT BOOSTING</div><h2>用过去训练，留出后面的行情检验</h2><p>按时间顺序划分训练与评估样本，并在边界留出预测窗口，避免未来数据泄漏。评估后使用已知历史重新训练最新预测模型。</p><span v-if="selectedStrategy" class="prediction-caption">规则：{{ selectedStrategy.name }} · {{ shortId(strategyId) }}</span></div><button type="button" class="primary-action" :disabled="busy || !strategyId || !hasData || !serviceAvailable" @click="train">{{ runningTasks.some(task => task.kind === 'TRAIN') ? '正在训练…' : '训练新模型' }}<AppIcon name="command" /></button></article>
+      <article class="panel prediction-training-intro"><div><h2>用过去训练，留出后面的行情检验</h2><p>按时间顺序划分训练与评估样本，并在边界留出预测窗口，避免未来数据泄漏。评估后使用已知历史重新训练最新预测模型。</p><span v-if="selectedStrategy" class="prediction-caption">规则：{{ selectedStrategy.name }} · {{ shortId(strategyId) }}</span></div><button type="button" class="primary-action" :disabled="busy || !strategyId || !hasData || !serviceAvailable" @click="train">{{ runningTasks.some(task => task.kind === 'TRAIN') ? '正在训练…' : '训练新模型' }}<AppIcon name="command" /></button></article>
       <p v-if="!hasData || !strategyId" class="prediction-precondition">{{ !hasData ? '请先同步至少 600 根连续的已收盘 K 线。' : '请先在规则配置中保存一个版本。' }}</p>
       <template v-if="selectedModel && metrics">
         <div class="prediction-metrics-grid"><article class="panel"><span>样本外准确率</span><strong>{{ percent(metrics.accuracy) }}</strong><small>按真实未来分类核对</small></article><article class="panel"><span>Macro F1</span><strong>{{ number(metrics.macroF1, 3) }}</strong><small>三个类别等权衡量</small></article><article class="panel"><span>多数类基准</span><strong>{{ percent(metrics.baselineAccuracy) }}</strong><small>始终预测最多的类别</small></article><article class="panel"><span>评估样本</span><strong>{{ number(training?.testSamples, 0) }}</strong><small>训练 {{ number(training?.trainSamples, 0) }} · 留空 {{ training?.purgeBars ?? '—' }} 根</small></article></div>
@@ -229,7 +229,7 @@ onBeforeUnmount(() => { disposed = true; document.removeEventListener('visibilit
     </section>
 
     <section v-else-if="tab === 'backtest'" class="prediction-backtests">
-      <article class="panel prediction-training-intro"><div><div class="eyebrow">OUT-OF-SAMPLE BACKTEST</div><h2>检验规则在后续历史行情中的表现</h2><p>回测单独在前段数据训练，只在后段样本外交易。计入双边手续费和滑点，同根 K 线止盈止损同时触发时先算止损。</p><span class="prediction-caption">单一持仓 · 仓位受权益限制 · 不使用杠杆 · 不计资金费</span></div><button type="button" class="primary-action" :disabled="busy || !strategyId || !hasData || !serviceAvailable" @click="runBacktest">{{ runningTasks.some(task => task.kind === 'BACKTEST') ? '正在回测…' : '运行历史回测' }}<AppIcon name="chart" /></button></article>
+      <article class="panel prediction-training-intro"><div><h2>检验规则在后续历史行情中的表现</h2><p>回测单独在前段数据训练，只在后段样本外交易。计入双边手续费和滑点，同根 K 线止盈止损同时触发时先算止损。</p><span class="prediction-caption">单一持仓 · 仓位受权益限制 · 不使用杠杆 · 不计资金费</span></div><button type="button" class="primary-action" :disabled="busy || !strategyId || !hasData || !serviceAvailable" @click="runBacktest">{{ runningTasks.some(task => task.kind === 'BACKTEST') ? '正在回测…' : '运行历史回测' }}<AppIcon name="chart" /></button></article>
       <div v-if="reports.length" class="prediction-report-select"><label>回测报告<select v-model="reportId"><option v-for="row in reports" :key="row.id" :value="String(row.id)">{{ time(row.createdAt) }} · {{ shortId(row.id) }}</option></select></label></div>
       <template v-if="report">
         <div class="prediction-metrics-grid prediction-backtest-metrics"><article class="panel"><span>策略收益</span><strong :class="Number(report.metrics.totalReturn) >= 0 ? 'positive' : 'negative'">{{ percent(report.metrics.totalReturn) }}</strong><small>买入持有 {{ percent(report.metrics.benchmarkReturn) }}</small></article><article class="panel"><span>最大回撤</span><strong class="negative">{{ percent(report.metrics.maxDrawdown) }}</strong><small>样本外权益回撤</small></article><article class="panel"><span>胜率 / 交易笔数</span><strong>{{ percent(report.metrics.winRate) }}<em>/ {{ number(report.metrics.tradeCount, 0) }}</em></strong><small>已平仓交易</small></article><article class="panel"><span>最终权益</span><strong>{{ number(report.metrics.finalEquity) }}</strong><small>手续费 {{ number(report.metrics.totalFees) }} USDT</small></article></div>

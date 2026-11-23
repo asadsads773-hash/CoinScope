@@ -20,7 +20,7 @@ class QuantLiveSchema {
                 active_key VARCHAR(80) CHARACTER SET ascii COLLATE ascii_bin NULL,
                 created_at TIMESTAMP(6) NOT NULL, updated_at TIMESTAMP(6) NOT NULL,
                 last_bar_time TIMESTAMP(6) NULL, last_tick_time TIMESTAMP(6) NULL,
-                message VARCHAR(1200) NOT NULL, runtime_json LONGTEXT NOT NULL,
+                message VARCHAR(1200) NOT NULL, runtime_json LONGTEXT NOT NULL, flat_reconciled_at TIMESTAMP(6) NULL,
                 UNIQUE KEY quant_live_active (active_key), INDEX quant_live_account (account_id, created_at)
             ) ENGINE=InnoDB
             """);
@@ -46,5 +46,12 @@ class QuantLiveSchema {
               AND table_name='quant_live_order' AND column_name='intent_json'
             """, Integer.class);
         if (intents != null && intents == 0) jdbc.execute("ALTER TABLE quant_live_order ADD COLUMN intent_json LONGTEXT NULL");
+        Integer reconciliations = jdbc.queryForObject("""
+            SELECT COUNT(*) FROM information_schema.columns WHERE table_schema=DATABASE()
+              AND table_name='quant_live_session' AND column_name='flat_reconciled_at'
+            """, Integer.class);
+        if (reconciliations != null && reconciliations == 0) {
+            jdbc.execute("ALTER TABLE quant_live_session ADD COLUMN flat_reconciled_at TIMESTAMP(6) NULL");
+        }
     }
 }

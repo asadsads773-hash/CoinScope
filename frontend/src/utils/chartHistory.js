@@ -1,9 +1,7 @@
 export const historyRanges = [
-  { value: '1D', label: '1天', intervalLabel: '5分钟', bar: '5m', intervalMillis: 300_000, days: 1 },
   { value: '1W', label: '1周', intervalLabel: '1小时', bar: '1H', intervalMillis: 3_600_000, days: 7 },
   { value: '1M', label: '1个月', intervalLabel: '4小时', bar: '4H', intervalMillis: 14_400_000, months: 1 },
   { value: '3M', label: '3个月', intervalLabel: '日线', bar: '1D', intervalMillis: 86_400_000, months: 3 },
-  { value: '1Y', label: '1年', intervalLabel: '日线', bar: '1D', intervalMillis: 86_400_000, months: 12 },
 ]
 
 const MARKET_OFFSET = 8 * 3_600_000

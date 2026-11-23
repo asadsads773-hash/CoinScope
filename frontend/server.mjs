@@ -30,12 +30,23 @@ export function createProductionServer({
     response.end(JSON.stringify({ status:502, detail:'服务连接暂时不可用，请稍后重试。' }))
   }
   const server = http.createServer(async (request, response) => {
+    response.setHeader('X-Content-Type-Options', 'nosniff')
+    response.setHeader('X-Frame-Options', 'DENY')
+    response.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin')
+    response.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()')
     const path = request.url || '/'
     if (path === '/api' || path.startsWith('/api/')) {
       const target = researchPath(path) ? research : api
       const transport = target.protocol === 'https:' ? https : http
+      // This is the public ingress. Derive the client address from the socket,
+      // never from forwarding headers supplied by an untrusted visitor.
+      const headers = { ...request.headers, host:target.host }
+      for (const key of Object.keys(headers)) {
+        if (key === 'forwarded' || key === 'x-real-ip' || key.startsWith('x-forwarded-')) delete headers[key]
+      }
+      headers['x-forwarded-for'] = request.socket.remoteAddress
       const upstream = transport.request(new URL(path, target), {
-        method:request.method, headers:{ ...request.headers, host:target.host },
+        method:request.method, headers,
         agent:target.protocol === 'https:' ? httpsAgent : httpAgent,
       }, incoming => {
         response.writeHead(incoming.statusCode, incoming.headers)

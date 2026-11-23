@@ -33,12 +33,12 @@ class WatchlistHistoryJobStoreTest {
         var history = store.history(List.of());
         assertTrue(history.enabled());
         assertEquals("ALL_AVAILABLE", history.scope());
-        assertEquals(6, history.bars().size());
+        assertEquals(5, history.bars().size());
         assertTrue(history.jobs().isEmpty());
         verifyNoInteractions(jdbc);
     }
 
-    @Test void fullWatchlistCreatesAllSixPeriodsWithOneStatementAndBoundValues() {
+    @Test void fullWatchlistCreatesAllFivePeriodsWithOneStatementAndBoundValues() {
         List<String> ids = IntStream.range(0, 32).mapToObj(i -> "C" + i + "-USDT").toList();
         store.ensureJobs(ids);
         ArgumentCaptor<String> sql = ArgumentCaptor.forClass(String.class);
@@ -46,7 +46,7 @@ class WatchlistHistoryJobStoreTest {
         verify(jdbc).update(sql.capture(), args.capture());
         assertTrue(sql.getValue().startsWith("INSERT IGNORE"));
         assertFalse(sql.getValue().contains("UPDATE"));
-        assertEquals(384, args.getValue().length);
+        assertEquals(320, args.getValue().length);
         Set<String> actual = new HashSet<>();
         for (int i = 0; i < args.getValue().length; i += 2)
             actual.add(args.getValue()[i] + "|" + args.getValue()[i + 1]);
@@ -61,7 +61,7 @@ class WatchlistHistoryJobStoreTest {
         store.ensureJobs(List.of("BTC-USDT", "BTC-USDT", "BTC-USDT-SWAP"));
         ArgumentCaptor<Object[]> args = ArgumentCaptor.forClass(Object[].class);
         verify(jdbc).update(anyString(), args.capture());
-        assertEquals(24, args.getValue().length);
+        assertEquals(20, args.getValue().length);
     }
 
     @SuppressWarnings("unchecked")

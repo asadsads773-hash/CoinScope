@@ -93,7 +93,7 @@ async function followInstrument(item) {
 <template>
   <div class="page-stack market-terminal">
     <section class="terminal-page-head">
-      <div><div class="eyebrow"><span class="eyebrow-line"></span>BTC · 纳指 ETF · 黄金</div><h1>行情概览</h1></div>
+      <div><h1>行情概览</h1></div>
       <div class="terminal-controls"><button class="outline-action" :disabled="refreshing || market.loading" :aria-busy="refreshing" @click="refreshNow"><AppIcon name="clock" />{{ refreshing ? '刷新中…' : '刷新行情' }}</button></div>
     </section>
 
@@ -106,7 +106,7 @@ async function followInstrument(item) {
 
     <section class="dashboard-grid">
       <div class="panel chart-panel">
-        <div class="panel-topline"><div><div class="eyebrow section-eyebrow">价格走势 <span>·</span> {{ featuredInstrument.marketType }}</div><h2>{{ instrumentLabel(instId) }} <span class="title-ticker">{{ featuredInstrument.name }}</span></h2></div><button class="square-action" :aria-label="'查看 ' + featuredInstrument.symbol + ' 详情'" @click="router.push('/markets/' + instId)"><AppIcon name="arrowRight" /></button></div>
+        <div class="panel-topline"><div><h2>{{ instrumentLabel(instId) }} <span class="title-ticker">{{ featuredInstrument.name }}</span></h2></div><button class="square-action" :aria-label="'查看 ' + featuredInstrument.symbol + ' 详情'" @click="router.push('/markets/' + instId)"><AppIcon name="arrowRight" /></button></div>
         <InstrumentTypeSwitch :inst-id="instId" @select="instId = $event" />
         <div class="featured-summary">
           <div class="featured-price-block"><span class="featured-price-label">最新价格</span><div class="featured-price"><strong>{{ money(featuredTicker?.last, featuredTicker?.quoteCcy) }}</strong><span v-if="finiteNumber(featuredTicker?.changePercent24h) !== null" :class="['change-pill', changeTone(featuredTicker.changePercent24h)]">{{ percentLabel(featuredTicker.changePercent24h) }}<span>24h</span></span></div></div>
@@ -117,15 +117,15 @@ async function followInstrument(item) {
       </div>
 
       <aside class="panel movers-panel">
-        <div class="panel-topline"><div><div class="eyebrow section-eyebrow">24h 涨跌</div><h2>市场表现</h2></div><AppIcon name="chart" class="muted-icon" /></div>
+        <div class="panel-topline"><div><h2>市场表现</h2></div><AppIcon name="chart" class="muted-icon" /></div>
         <div class="mover-tabs" aria-label="涨跌榜排序"><button :class="['mover-tab', { active: moverDirection === 'gainers' }]" :aria-pressed="moverDirection === 'gainers'" @click="moverDirection = 'gainers'">涨幅榜</button><button :class="['mover-tab', { active: moverDirection === 'losers' }]" :aria-pressed="moverDirection === 'losers'" @click="moverDirection = 'losers'">跌幅榜</button></div>
-        <div v-if="movers.length" class="mover-list"><button v-for="item in movers" :key="item.instId" class="mover-row" @click="instId = item.instId"><span class="mover-badge">{{ item.symbol.slice(0, 1) }}</span><span class="mover-name"><strong>{{ item.symbol }}</strong><small>{{ item.name }}</small></span><span class="mover-value"><strong>{{ money(item.ticker.last, item.ticker.quoteCcy) }}</strong><small :class="changeTone(item.ticker.changePercent24h)">{{ percentLabel(item.ticker.changePercent24h) }}</small></span></button></div>
+        <div v-if="movers.length" class="mover-list"><button v-for="item in movers" :key="item.instId" class="mover-row" @click="instId = item.instId"><span class="mover-name"><strong>{{ item.symbol }}</strong><small>{{ item.name }}</small></span><span class="mover-value"><strong>{{ money(item.ticker.last, item.ticker.quoteCcy) }}</strong><small :class="changeTone(item.ticker.changePercent24h)">{{ percentLabel(item.ticker.changePercent24h) }}</small></span></button></div>
         <div v-else class="movers-empty"><AppIcon name="chart" /><strong>{{ loadedMovers.length ? (moverDirection === 'gainers' ? '暂无上涨品种' : '暂无下跌品种') : '等待行情' }}</strong><span>{{ loadedMovers.length ? '切换榜单查看其他品种。' : '报价载入后会显示 24 小时涨跌。' }}</span></div>
         <p class="mover-scope">{{ instruments.map(item => item.symbol).join('、') }} · 已载入 {{ loadedMovers.length }}/3</p>
         <div class="overview-follow"><span class="overview-follow-label">添加到自选</span><div class="watch-shortcuts"><button v-for="item in instruments" :key="item.instId" class="watch-shortcut" :disabled="Boolean(addingInstId) || market.watchlist.includes(item.instId)" :aria-label="item.symbol + (market.watchlist.includes(item.instId) ? ' 已在自选中' : ' 加入自选')" @click="followInstrument(item)"><span v-if="addingInstId === item.instId" class="button-loading" aria-hidden="true"></span><AppIcon v-else-if="!market.watchlist.includes(item.instId)" name="plus" />{{ item.symbol }}<span v-if="market.watchlist.includes(item.instId)">已添加</span></button></div><p v-if="addError" class="form-error" role="alert">{{ addError }}</p><p v-else-if="addFeedback" class="form-feedback" role="status">{{ addFeedback }}</p></div>
       </aside>
     </section>
 
-    <section class="section-block terminal-watchlist"><div class="section-heading"><div><div class="eyebrow section-eyebrow">{{ instruments.map(item => item.symbol).join(' · ') }}</div><h2>关注行情 <span class="table-count">3</span></h2></div><button class="text-action" @click="router.push('/watchlist')">管理自选 <AppIcon name="arrowRight" /></button></div><div class="panel table-panel"><QuoteTable :inst-ids="overviewIds" :tickers="market.tickers" :loading="market.loading" :error="market.error" /></div></section>
+    <section class="section-block terminal-watchlist"><div class="section-heading"><div><h2>关注行情 <span class="table-count">3</span></h2></div><button class="text-action" @click="router.push('/watchlist')">管理自选 <AppIcon name="arrowRight" /></button></div><div class="panel table-panel"><QuoteTable :inst-ids="overviewIds" :tickers="market.tickers" :loading="market.loading" :error="market.error" /></div></section>
   </div>
 </template>

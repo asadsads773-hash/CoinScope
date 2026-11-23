@@ -1,11 +1,89 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { activeLiveSession, liveLogText, quantLiveParameterLabel, quantLivePayload, quantLiveValidation, quantLiveVariableLabel } from '../src/utils/quantLive.js'
+import { activeLiveSession, liveLogText, liveSessionDisplayStatus, quantLiveParameterLabel, quantLivePayload, quantLiveReconciliation, quantLiveSignalVariables, quantLiveValidation, quantLiveVariableLabel } from '../src/utils/quantLive.js'
 
 const template = { id: 'double-ma', allowedBars: ['1m', '15m'], parameters: [{ key: 'fast_window', label: '快均线周期', type: 'integer', min: 2, max: 98 }, { key: 'slow_window', label: '慢均线周期', type: 'integer', min: 3, max: 99 }] }
 const form = { instId: 'BTC-USDT-SWAP', bar: '15m', unitVolume: 1 }
 const parameters = { fast_window: 10, slow_window: 20 }
 const instrument = { instId: form.instId, minSz: 0.01, lotSz: 0.01, tickSz: 0.1, ctVal: 0.01, ctValCcy: 'BTC' }
+
+const reconciledAt = '2026-11-06T06:10:00Z'
+function checkedSession(status = 'EXTERNAL_CHANGE', values = {}) {
+  return { status: 'RUNNING', positionUnits: 1, reconciliation: {
+    status, actualNetContracts: 0, managedNetContracts: 1, differenceContracts: -1,
+    checkedAt: reconciledAt, ...values,
+  } }
+}
+
+test('a manual close displays the exchange zero without rewriting the historical strategy ledger', () => {
+  const session = checkedSession()
+  const reconciliation = quantLiveReconciliation(session)
+  assert.equal(reconciliation.actualNetContracts, 0)
+  assert.equal(reconciliation.managedNetContracts, 1)
+  assert.equal(reconciliation.externalFlat, true)
+  assert.equal(reconciliation.checkedAt, reconciledAt)
+  assert.equal(session.positionUnits, 1)
+  assert.deepEqual(liveSessionDisplayStatus(session), { label: '待核对', className: 'reconciliation' })
+})
+
+test('a failed refresh hides the old actual position and leaves terminal session states truthful', () => {
+  const previous = checkedSession('MATCHED', { actualNetContracts: 1, differenceContracts: 0 })
+  assert.equal(quantLiveReconciliation(previous, false).actualNetContracts, null)
+  assert.equal(quantLiveReconciliation(previous, false).checkedAt, null)
+  assert.equal(liveSessionDisplayStatus(previous, false).label, '等待更新')
+  assert.equal(liveSessionDisplayStatus({ ...previous, status: 'ERROR' }).label, '运行异常')
+  assert.equal(liveSessionDisplayStatus({ ...previous, status: 'STOPPED' }).label, '已停止')
+  assert.equal(liveSessionDisplayStatus({ ...previous, status: 'STOPPING' }).label, '正在停止')
+})
+
+test('a fresh account zero remains visible when its per-strategy reconciliation is unavailable', () => {
+  const session = checkedSession('UNAVAILABLE', { managedNetContracts: null, differenceContracts: null, message: '委托详情暂未读取完整。' })
+  const reconciliation = quantLiveReconciliation(session)
+  assert.equal(reconciliation.actualNetContracts, 0)
+  assert.equal(reconciliation.managedNetContracts, null)
+  assert.equal(reconciliation.differenceContracts, null)
+  assert.equal(reconciliation.message, '委托详情暂未读取完整。')
+  assert.equal(reconciliation.externalFlat, false)
+  assert.equal(liveSessionDisplayStatus(session).label, '等待更新')
+})
+
+test('missing or malformed exchange quantities never become an apparent flat position', () => {
+  for (const value of [null, undefined, '', false, 'invalid', Number.NaN]) {
+    const reconciliation = quantLiveReconciliation(checkedSession('UNAVAILABLE', { actualNetContracts: value }))
+    assert.equal(reconciliation.actualNetContracts, null)
+    assert.equal(reconciliation.externalFlat, false)
+  }
+  assert.equal(quantLiveReconciliation(checkedSession('MATCHED', { checkedAt: null })).actualNetContracts, null)
+  assert.equal(quantLiveReconciliation({}).actualNetContracts, null)
+})
+
+test('a foreign pending order is pending reconciliation without falsely claiming a manual close', () => {
+  const session = checkedSession('EXTERNAL_CHANGE', { managedNetContracts: 0, differenceContracts: 0, message: '发现无归属挂单，等待核对。' })
+  const reconciliation = quantLiveReconciliation(session)
+  assert.equal(reconciliation.externalFlat, false)
+  assert.equal(reconciliation.message, '发现无归属挂单，等待核对。')
+  assert.equal(liveSessionDisplayStatus(session).label, '待核对')
+  const matched = checkedSession('MATCHED', { managedNetContracts: 0, differenceContracts: 0 })
+  assert.equal(liveSessionDisplayStatus(matched).label, '运行中')
+})
+
+test('flat confirmation requires a fresh, explicitly eligible exchange-flat reconciliation', () => {
+  const eligible = checkedSession('EXTERNAL_CHANGE', { actualNetContracts: 0, managedNetContracts: -1, differenceContracts: 1, canConfirmFlat: true })
+  assert.equal(quantLiveReconciliation(eligible).canConfirmFlat, true)
+  assert.equal(quantLiveReconciliation(eligible, false).canConfirmFlat, false)
+  const external = checkedSession('EXTERNAL_CHANGE', { actualNetContracts: 1, managedNetContracts: 0, differenceContracts: 1, canConfirmFlat: true })
+  assert.equal(quantLiveReconciliation(external).canConfirmFlat, false)
+})
+
+test('signal variables omit the engine position so it cannot appear as another current account position', () => {
+  assert.deepEqual(quantLiveSignalVariables({ variables: { pos: 1, fast_ma0: 100, slow_ma0: 101, inited: true, nested: {}, absent: null } }),
+    [['fast_ma0', 100], ['slow_ma0', 101], ['inited', true]])
+  assert.deepEqual(quantLiveSignalVariables(null), [])
+})
+
+test('recovering instance remains active so its owner can stop it',()=>{
+  assert.equal(activeLiveSession({status:'RECOVERING'}),true)
+})
 
 test('live payload uses exchange contracts and omits historical account and cost settings', () => {
   assert.equal(quantLiveValidation(template, form, parameters, instrument), '')
@@ -65,4 +143,15 @@ test('live custom strategy validates ADX and reversion thresholds while preservi
   assert.match(quantLiveValidation(custom, form, { ...values, exit_z: 3 }, instrument), /离场 Z-score/)
   assert.equal(quantLiveParameterLabel('adx-regime', { key: 'target_volatility' }), '目标年化波动率（%）')
   assert.equal(quantLiveVariableLabel('risk_factor'), '仓位缩放系数')
+})
+
+
+test('USDT input sends notional only and leaves exchange rounding to the server', () => {
+  const amountForm = { instId: form.instId, bar: form.bar, unitNotionalUsdt: 100 }
+  assert.equal(quantLiveValidation(template, amountForm, parameters, instrument), '')
+  const payload = quantLivePayload(template, amountForm, parameters, instrument)
+  assert.equal(payload.unitNotionalUsdt, 100)
+  assert.equal(Object.hasOwn(payload, 'unitVolume'), false)
+  for (const value of ['', null, true, 0, -1, Infinity, 100000001, 0.000000001])
+    assert.notEqual(quantLiveValidation(template, { ...amountForm, unitNotionalUsdt: value }, parameters, instrument), '')
 })

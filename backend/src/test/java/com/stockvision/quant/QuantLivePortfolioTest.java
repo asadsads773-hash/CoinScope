@@ -97,7 +97,7 @@ class QuantLivePortfolioTest {
         decimal("1.25", portfolio.project(a, book).path("positions").get(0).path("volume").decimalValue());
         decimal("-0.75", portfolio.project(b, book).path("positions").get(0).path("volume").decimalValue());
         assertConflict(() -> portfolio.requireManaged(book, true));
-        assertDoesNotThrow(() -> portfolio.requireManaged(book, false));
+        assertThrows(com.stockvision.common.TransientReadException.class, () -> portfolio.requireManaged(book, false));
         decimal("1", portfolio.position(a)); decimal("-1", portfolio.position(b));
     }
 
@@ -109,7 +109,7 @@ class QuantLivePortfolioTest {
         var book = portfolio.refresh(SYMBOL, snapshot("0", pending, filled));
         assertEquals(3, book.snapshot().path("orders").size());
         assertConflict(() -> portfolio.requireManaged(book, true));
-        assertConflict(() -> portfolio.requireManaged(book, false));
+        assertThrows(com.stockvision.common.TransientReadException.class, () -> portfolio.requireManaged(book, false));
         verify(repository, never()).saveOrder(any(), any());
     }
 
@@ -120,7 +120,7 @@ class QuantLivePortfolioTest {
         var book = portfolio.refresh(SYMBOL, snapshot("0", pending, filled));
         assertEquals(2, book.snapshot().path("orders").size());
         assertConflict(() -> portfolio.requireManaged(book, true));
-        assertConflict(() -> portfolio.requireManaged(book, false));
+        assertThrows(com.stockvision.common.TransientReadException.class, () -> portfolio.requireManaged(book, false));
     }
 
     @Test void stoppedSiblingResidualStillContributesToNetBookAndSharedCloseRouting() {
@@ -178,12 +178,12 @@ class QuantLivePortfolioTest {
     @Test void committedIntentRetryKeepsOriginalReduceOnlyWhenSiblingBookChanges() {
         Session a = session("owner-a", "RUNNING");
         own(a, order("a-open", "LONG", "1", "1", "ALLTRADED"), null);
-        ObjectNode request = intent("durable-close", "SHORT", "CLOSE", "0.5");
+        ObjectNode request = intent("durable-close", "SHORT", "CLOSE", "0.5").put("postOnly", true).put("exchangePrice", 100);
         ObjectNode committed = route(a, request, portfolio.refresh(SYMBOL, snapshot("1")));
         assertTrue(committed.path("exchangeReduceOnly").asBoolean());
         session("owner-b", "RUNNING");
         var shared = portfolio.refresh(SYMBOL, snapshot("1"));
-        ObjectNode retried = portfolio.route(a, request.deepCopy(), shared);
+        ObjectNode retried = portfolio.route(a, request.deepCopy().put("exchangePrice", 200), shared);
         assertEquals(committed, retried);
         assertTrue(retried.path("exchangeReduceOnly").asBoolean());
         verify(repository, times(1)).saveIntent(eq(a), eq("durable-close"), any());

@@ -13,6 +13,7 @@ import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
+import org.springframework.web.server.ResponseStatusException;
 
 class QuantLiveRepositoryTest {
     private final ObjectMapper json = new ObjectMapper();
@@ -38,6 +39,52 @@ class QuantLiveRepositoryTest {
         assertEquals(session.sessionId().replace("-", ""), args.getValue()[11]);
         assertEquals(32, args.getValue()[11].toString().length());
         assertNotEquals(session.instId(), args.getValue()[11]);
+    }
+    @Test void restartPreservesManualStopAndTerminalRowsWhileMarkingRunningForReconciliation() {
+        var dataSource=new org.springframework.jdbc.datasource.DriverManagerDataSource("jdbc:h2:mem:recovery;MODE=MySQL;DB_CLOSE_DELAY=-1","sa","");
+        var db=new JdbcTemplate(dataSource);
+        db.execute("DROP TABLE IF EXISTS quant_live_session");
+        db.execute("CREATE TABLE quant_live_session(session_id INT PRIMARY KEY,status VARCHAR(20),terminal_status VARCHAR(20),updated_at TIMESTAMP,message VARCHAR(1200),active_key VARCHAR(40))");
+        db.update("INSERT INTO quant_live_session VALUES(1,'RUNNING','STOPPED',NULL,'','1'),(2,'STOPPING','STOPPED',NULL,'manual stop','2'),(3,'STARTING','STOPPED',NULL,'','3'),(4,'STOPPED','STOPPED',NULL,'',NULL)");
+        new QuantLiveRepository(db,json,mock(QuantLiveSchema.class)).recover(Instant.now());
+        assertEquals("RECOVERING",db.queryForObject("SELECT status FROM quant_live_session WHERE session_id=1",String.class));
+        assertEquals("STOPPED",db.queryForObject("SELECT terminal_status FROM quant_live_session WHERE session_id=2",String.class));
+        assertEquals("manual stop",db.queryForObject("SELECT message FROM quant_live_session WHERE session_id=2",String.class));
+        assertEquals("STOPPING",db.queryForObject("SELECT status FROM quant_live_session WHERE session_id=3",String.class));
+        assertEquals("STOPPED",db.queryForObject("SELECT status FROM quant_live_session WHERE session_id=4",String.class));
+        new QuantLiveRepository(db,json,mock(QuantLiveSchema.class)).recover(Instant.now());
+        assertEquals("RECOVERING",db.queryForObject("SELECT status FROM quant_live_session WHERE session_id=1",String.class));
+    }
+
+    @Test void flatConfirmationMarksOnlySelectedOwnedTerminalRowsAndRechecksActiveMarker() {
+        var dataSource = new org.springframework.jdbc.datasource.DriverManagerDataSource(
+                "jdbc:h2:mem:flat_reconciliation;MODE=MySQL;DB_CLOSE_DELAY=-1", "sa", "");
+        var db = new JdbcTemplate(dataSource);
+        db.execute("""
+            CREATE TABLE quant_live_session(session_id VARCHAR(40) PRIMARY KEY, account_id VARCHAR(40),
+              inst_id VARCHAR(40), status VARCHAR(20), active_key VARCHAR(40), flat_reconciled_at TIMESTAMP)
+            """);
+        db.update("""
+            INSERT INTO quant_live_session VALUES
+              ('selected','owner','BTC-USDT-SWAP','STOPPED',NULL,NULL),
+              ('same-owner','owner','BTC-USDT-SWAP','ERROR',NULL,NULL),
+              ('other','other','BTC-USDT-SWAP','STOPPED','still-active',NULL),
+              ('other-symbol','owner','ETH-USDT-SWAP','RUNNING','eth-active',NULL)
+            """);
+        var realRepository = new QuantLiveRepository(db, json, mock(QuantLiveSchema.class));
+        Instant confirmedAt = Instant.parse("2026-10-18T00:00:00Z");
+        assertThrows(ResponseStatusException.class,
+                () -> realRepository.confirmFlat("owner", "BTC-USDT-SWAP", List.of("selected"), confirmedAt));
+        assertThrows(ResponseStatusException.class,
+                () -> realRepository.confirmFlat("owner", "BTC-USDT-SWAP", List.of("other"), confirmedAt));
+        assertEquals(0, db.queryForObject("SELECT COUNT(*) FROM quant_live_session WHERE flat_reconciled_at IS NOT NULL", Integer.class));
+
+        db.update("UPDATE quant_live_session SET active_key=NULL WHERE session_id='other'");
+        assertThrows(ResponseStatusException.class,
+                () -> realRepository.confirmFlat("owner", "BTC-USDT-SWAP", List.of("other"), confirmedAt));
+        realRepository.confirmFlat("owner", "BTC-USDT-SWAP", List.of("selected"), confirmedAt);
+        assertEquals(List.of("selected"), db.queryForList(
+                "SELECT session_id FROM quant_live_session WHERE flat_reconciled_at IS NOT NULL", String.class));
     }
 
     private QuantLiveModels.Session session(String status) {

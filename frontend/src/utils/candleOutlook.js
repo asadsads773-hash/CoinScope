@@ -1,7 +1,6 @@
 import { validFourHourTradePlan } from './fourHourTradePlan.js'
 
 export const candleOutlookBars = [
-  { value: '5m', label: '5 分钟', milliseconds: 300000 },
   { value: '15m', label: '15 分钟', milliseconds: 900000 },
   { value: '1H', label: '1 小时', milliseconds: 3600000 },
   { value: '4H', label: '4 小时', milliseconds: 14400000 },

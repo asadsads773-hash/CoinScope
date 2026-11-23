@@ -15,7 +15,7 @@ const waitFor = async predicate => {
 function serverFixture(initial = []) {
   const saved = new Set(initial), removed = new Set(), requests = []
   let offline = false
-  const result = () => ({ data: { instIds: [...saved], revision: requests.length, history: { scope: 'ALL_AVAILABLE', bars: ['1m', '5m', '15m', '1H', '4H', '1D'], jobs: [] } } })
+  const result = () => ({ data: { instIds: [...saved], revision: requests.length, history: { scope: 'ALL_AVAILABLE', bars: ['1m', '15m', '1H', '4H', '1D'], jobs: [] } } })
   const request = async (method, url, body) => {
     requests.push({ method, url, body })
     if (url === '/crypto/tickers') return { data: body.params.instIds.split(',').map(instId => ({ instId, datetime: new Date().toISOString(), last: 100, open24h: 99 })) }

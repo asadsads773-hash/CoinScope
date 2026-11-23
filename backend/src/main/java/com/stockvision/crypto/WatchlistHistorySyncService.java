@@ -119,7 +119,7 @@ public class WatchlistHistorySyncService {
         store.saved(job, backfill, complete, follow, target, head, latest, earliest, next, candles.size());
     }
     static long interval(String bar) {
-        return switch (bar) { case "1m" -> 60_000; case "5m" -> 300_000; case "15m" -> 900_000;
+        return switch (bar) { case "1m" -> 60_000; case "15m" -> 900_000;
             case "1H" -> 3_600_000; case "4H" -> 14_400_000; case "1D" -> 86_400_000;
             default -> throw new IllegalArgumentException("Unsupported watchlist period"); };
     }

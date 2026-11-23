@@ -33,6 +33,17 @@ class QuantServiceClientTest {
         assertEquals("double-ma", client.templates().path("templates").get(0).path("id").asText());
         server.verify();
     }
+    @Test void recoveryProbeIsReadOnlyAndRetainsMissingContext404() {
+        String id="12345678-1234-4567-89ab-123456789abc";
+        server.expect(requestTo("http://quant.test/live/sessions/"+id)).andExpect(method(HttpMethod.GET))
+                .andRespond(withStatus(HttpStatus.NOT_FOUND).contentType(MediaType.APPLICATION_JSON).body("{\"detail\":\"上下文已失效\"}"));
+        assertEquals(404,assertThrows(ResponseStatusException.class,()->client.liveState(id)).getStatusCode().value());server.verify();
+    }
+    @Test void unavailableRecoveryProbeCanBeRetriedWithoutInvokingEngine() {
+        String id="12345678-1234-4567-89ab-123456789abc";
+        server.expect(requestTo("http://quant.test/live/sessions/"+id)).andExpect(method(HttpMethod.GET)).andRespond(withServerError());
+        assertThrows(com.stockvision.common.TransientReadException.class,()->client.liveState(id));server.verify();
+    }
 
     @Test void backtestUsesBoundedUtf8JsonBodyWithExplicitLength() throws Exception {
         var payload = mapper.createObjectNode().put("templateId", "double-ma").put("description", "双均线策略");
