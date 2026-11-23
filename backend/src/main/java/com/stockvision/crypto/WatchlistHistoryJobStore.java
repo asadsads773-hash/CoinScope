@@ -1,5 +1,6 @@
 package com.stockvision.crypto;
 
+import com.stockvision.storage.MarketHistoryLifecycle;
 import jakarta.annotation.PostConstruct;
 import java.time.Clock;
 import java.time.Instant;
@@ -18,13 +19,15 @@ public class WatchlistHistoryJobStore {
     private final JdbcTemplate jdbc;
     private final boolean enabled;
     private final Clock clock;
-    private volatile String runningKey;
+    private final MarketHistoryLifecycle lifecycle;
+    private volatile Running running;
 
-    @Autowired public WatchlistHistoryJobStore(JdbcTemplate jdbc, @Value("${coinscope.watchlist-history.enabled:true}") boolean enabled) {
-        this(jdbc, enabled, Clock.systemUTC());
+    @Autowired public WatchlistHistoryJobStore(JdbcTemplate jdbc, @Value("${coinscope.watchlist-history.enabled:true}") boolean enabled,
+            MarketHistoryLifecycle lifecycle) {
+        this(jdbc, enabled, lifecycle, Clock.systemUTC());
     }
-    WatchlistHistoryJobStore(JdbcTemplate jdbc, boolean enabled, Clock clock) {
-        this.jdbc = jdbc; this.enabled = enabled; this.clock = clock;
+    WatchlistHistoryJobStore(JdbcTemplate jdbc, boolean enabled, MarketHistoryLifecycle lifecycle, Clock clock) {
+        this.jdbc = jdbc; this.enabled = enabled; this.lifecycle = lifecycle; this.clock = clock;
     }
     @PostConstruct public void initialize() {
         jdbc.execute("""
@@ -56,6 +59,13 @@ public class WatchlistHistoryJobStore {
             ORDER BY j.last_attempt,j.inst_id,j.bar LIMIT 768
             """);
     }
+    public Job activeJob(String instId, String bar) {
+        return readJobs("""
+            SELECT j.* FROM market_watchlist_history_job j
+            WHERE j.inst_id=? AND j.bar=? AND j.bar <> '5m'
+            AND EXISTS (SELECT 1 FROM market_watchlist_item w WHERE w.inst_id=j.inst_id AND w.active=TRUE)
+            """, instId, bar).stream().findFirst().orElse(null);
+    }
     private List<Job> readJobs(String sql, Object... arguments) {
         return jdbc.query(sql, (row, index) -> new Job(row.getString("inst_id"), row.getString("bar"),
                 (Long) row.getObject("backfill_cursor"), row.getBoolean("backfill_complete"),
@@ -65,7 +75,7 @@ public class WatchlistHistoryJobStore {
                 row.getLong("imported_candles"), row.getString("last_error")), arguments);
     }
     public boolean enabled() { return enabled; }
-    public void running(Job job) { runningKey = job == null ? null : job.instId() + "|" + job.bar(); }
+    public void running(Job job, long generation) { running = job == null ? null : new Running(job, generation); }
     public void failed(Job job) {
         jdbc.update("UPDATE market_watchlist_history_job SET last_attempt=?,retry_at=?,last_error=? WHERE inst_id=? AND bar=?",
                 clock.millis(), clock.millis() + 60_000, "公开历史行情或历史数据库暂不可用，将从原断点重试。", job.instId(), job.bar());
@@ -91,8 +101,9 @@ public class WatchlistHistoryJobStore {
             AND EXISTS (SELECT 1 FROM market_watchlist_item w WHERE w.inst_id=j.inst_id AND w.active=TRUE)
             ORDER BY j.last_attempt,j.inst_id,j.bar
             """.formatted(placeholders), selected.toArray()).stream().map(job -> {
-            String key = job.instId() + "|" + job.bar();
-            String state = key.equals(runningKey) ? "RUNNING" : job.lastError() != null ? "ERROR"
+            var active = running;
+            boolean current = active != null && job.equals(active.job()) && active.generation() == lifecycle.generation(job.instId());
+            String state = current ? "RUNNING" : job.lastError() != null ? "ERROR"
                     : job.importedPages() == 0 ? "QUEUED" : job.backfillComplete() ? "FOLLOWING" : "BACKFILL";
             return new JobStatus(job.instId(), job.bar(), state, job.backfillComplete(), job.importedPages(),
                     job.importedCandles(), iso(job.oldestOpen()), job.latestOpen() == 0 ? null : iso(job.latestOpen()),
@@ -101,6 +112,7 @@ public class WatchlistHistoryJobStore {
         return new History("ALL_AVAILABLE", BARS, statuses, enabled);
     }
     private static String iso(Long millis) { return millis == null ? null : Instant.ofEpochMilli(millis).toString(); }
+    private record Running(Job job, long generation) { }
     public record History(String scope, List<String> bars, List<JobStatus> jobs, boolean enabled) { }
     public record JobStatus(String instId, String bar, String state, boolean backfillComplete, long importedPages,
             long importedCandles, String oldestTime, String latestTime, String lastError, String nextRetryAt) { }

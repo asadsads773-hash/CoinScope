@@ -173,7 +173,7 @@ export const useMarketStore = defineStore('market', () => {
       } catch (error) {
         if ((!signal.aborted || timedOut) && !watchlistDisposed) {
           watchlistSyncError.value = timedOut ? '自选同步超时，已保留当前自选，将自动重试。'
-            : error?.message === watchlistLimitMessage ? watchlistLimitMessage : '自选已保存在当前浏览器，跨页面同步和历史入库待重试。'
+            : error?.message === watchlistLimitMessage ? watchlistLimitMessage : '自选已保存在当前浏览器，服务器同步未完成，将自动重试。'
           watchlistRetryTimer = window.setTimeout(() => { void syncSavedWatchlist() }, 30000)
         }
         return false

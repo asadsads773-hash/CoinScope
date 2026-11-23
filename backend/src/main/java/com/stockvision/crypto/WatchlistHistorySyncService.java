@@ -1,6 +1,8 @@
 package com.stockvision.crypto;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.stockvision.storage.MarketHistoryLifecycle;
+import com.stockvision.storage.MarketHistoryLifecycle.Phase;
 import jakarta.annotation.PreDestroy;
 import java.time.Clock;
 import java.time.Instant;
@@ -24,6 +26,7 @@ public class WatchlistHistorySyncService {
     private final WatchlistHistoryJobStore store;
     private final OkxPublicClient client;
     private final CryptoCandleHistoryWriter writer;
+    private final MarketHistoryLifecycle lifecycle;
     private final Clock clock;
     private final AtomicBoolean running = new AtomicBoolean();
     private final ExecutorService executor = Executors.newSingleThreadExecutor(task -> {
@@ -31,10 +34,12 @@ public class WatchlistHistorySyncService {
     });
 
     @Autowired public WatchlistHistorySyncService(WatchlistHistoryJobStore store, OkxPublicClient client,
-            CryptoCandleHistoryWriter writer) { this(store, client, writer, Clock.systemUTC()); }
+            CryptoCandleHistoryWriter writer, MarketHistoryLifecycle lifecycle) {
+        this(store, client, writer, lifecycle, Clock.systemUTC());
+    }
     WatchlistHistorySyncService(WatchlistHistoryJobStore store, OkxPublicClient client,
-            CryptoCandleHistoryWriter writer, Clock clock) {
-        this.store = store; this.client = client; this.writer = writer; this.clock = clock;
+            CryptoCandleHistoryWriter writer, MarketHistoryLifecycle lifecycle, Clock clock) {
+        this.store = store; this.client = client; this.writer = writer; this.lifecycle = lifecycle; this.clock = clock;
     }
     @Scheduled(initialDelay = 2000, fixedDelayString = "${coinscope.watchlist-history.page-delay-ms:500}")
     public void tick() {
@@ -43,22 +48,55 @@ public class WatchlistHistorySyncService {
         catch (RuntimeException exception) { running.set(false); }
     }
     private void runOnePage() {
-        WatchlistHistoryJobStore.Job selected = null;
         try {
             long now = clock.millis();
             List<WatchlistHistoryJobStore.Job> jobs = store.activeJobs().stream().filter(job -> job.retryAt() <= now).toList();
-            selected = jobs.stream().filter(job -> job.liveCursor() != null || job.nextLiveAt() <= now).findFirst()
+            WatchlistHistoryJobStore.Job selected = jobs.stream().filter(job -> job.liveCursor() != null || job.nextLiveAt() <= now).findFirst()
                     .orElseGet(() -> jobs.stream().filter(job -> !job.backfillComplete()).findFirst().orElse(null));
-            if (selected == null) return;
-            store.running(selected);
-            sync(selected);
-        } catch (RuntimeException exception) {
-            if (selected != null) store.failed(selected);
-        } finally { store.running(null); running.set(false); }
+            if (selected != null) sync(selected);
+        } catch (RuntimeException ignored) {
+            // The guarded page records failures only while it still owns the current checkpoint.
+        } finally { running.set(false); }
     }
     @PreDestroy public void close() { executor.shutdownNow(); }
-    void sync(WatchlistHistoryJobStore.Job job) {
-        long now = clock.millis(), interval = interval(job.bar());
+    void sync(WatchlistHistoryJobStore.Job candidate) {
+        String id = candidate.instId();
+        Work work = lifecycle.withLock(id, () -> {
+            if (lifecycle.phase(id) != Phase.ACTIVE) return null;
+            // The candidate query is only a hint; a delete/re-add can replace it before we acquire the lock.
+            var current = store.activeJob(id, candidate.bar());
+            long now = clock.millis();
+            if (current == null || current.retryAt() > now || current.backfillComplete()
+                    && current.liveCursor() == null && current.nextLiveAt() > now) return null;
+            return new Work(current, lifecycle.generation(id), now);
+        });
+        if (work == null) return;
+        store.running(work.job(), work.generation());
+        try {
+            syncPage(work);
+        } catch (RuntimeException exception) {
+            try {
+                lifecycle.withLock(id, () -> {
+                    if (current(work)) store.failed(work.job());
+                    return null;
+                });
+            } catch (RuntimeException recordFailure) {
+                exception.addSuppressed(recordFailure);
+            }
+            throw exception;
+        } finally {
+            store.running(null, 0);
+        }
+    }
+    private boolean current(Work work) {
+        var job = work.job();
+        return lifecycle.phase(job.instId()) == Phase.ACTIVE
+                && lifecycle.generation(job.instId()) == work.generation()
+                && job.equals(store.activeJob(job.instId(), job.bar()));
+    }
+    private void syncPage(Work work) {
+        var job = work.job();
+        long now = work.now(), interval = interval(job.bar());
         boolean live = job.liveCursor() != null || job.nextLiveAt() <= now;
         Long cursor = live ? job.liveCursor() : job.backfillCursor();
         Map<String, String> query = new HashMap<>(Map.of("instId", job.instId(), "bar", job.bar(), "limit", "100"));
@@ -88,8 +126,6 @@ public class WatchlistHistorySyncService {
             candles.add(candle); newest = Math.max(newest, open);
         }
         candles.sort(Comparator.comparing(Candle::datetime));
-        if (!candles.isEmpty()) writer.upsert(job.instId(), job.bar(), candles);
-        // No cursor or counters advance until the database write above succeeds.
         Long backfill = job.backfillCursor(), follow = job.liveCursor(), earliest = job.oldestOpen();
         boolean complete = job.backfillComplete();
         long latest = job.latestOpen(), target = job.liveTarget(), head = job.liveHead(), next = job.nextLiveAt();
@@ -116,8 +152,19 @@ public class WatchlistHistorySyncService {
             backfill = oldest == Long.MAX_VALUE ? backfill : oldest;
             complete = end;
         }
-        store.saved(job, backfill, complete, follow, target, head, latest, earliest, next, candles.size());
+        var progress = new PageProgress(backfill, complete, follow, target, head, latest, earliest, next);
+        lifecycle.withLock(job.instId(), () -> {
+            if (current(work)) {
+                if (!candles.isEmpty()) writer.upsert(job.instId(), job.bar(), candles);
+                store.saved(job, progress.backfill(), progress.complete(), progress.follow(), progress.target(),
+                        progress.head(), progress.latest(), progress.earliest(), progress.next(), candles.size());
+            }
+            return null;
+        });
     }
+    private record Work(WatchlistHistoryJobStore.Job job, long generation, long now) { }
+    private record PageProgress(Long backfill, boolean complete, Long follow, long target, long head, long latest,
+                                Long earliest, long next) { }
     static long interval(String bar) {
         return switch (bar) { case "1m" -> 60_000; case "15m" -> 900_000;
             case "1H" -> 3_600_000; case "4H" -> 14_400_000; case "1D" -> 86_400_000;

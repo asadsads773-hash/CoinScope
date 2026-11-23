@@ -4,7 +4,7 @@ import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
-import java.util.function.Consumer;
+import java.util.function.Supplier;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -12,36 +12,37 @@ import org.junit.jupiter.params.provider.EnumSource;
 import org.mockito.ArgumentCaptor;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
-import org.springframework.transaction.TransactionStatus;
-import org.springframework.transaction.support.TransactionTemplate;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
-import static org.mockito.Mockito.doAnswer;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 class CandleArchiveWorkerTest {
     private static final long OLD_TIME = Instant.parse("2020-01-01T00:00:00Z").toEpochMilli();
     private JdbcTemplate jdbc;
-    private TransactionTemplate transaction;
+    private MarketHistoryLifecycle lifecycle;
     private ClickHouseCandleClient cold;
     private CandleArchiveWorker worker;
 
     @BeforeEach
     void setUp() {
         jdbc = mock(JdbcTemplate.class);
-        transaction = mock(TransactionTemplate.class);
+        lifecycle = mock(MarketHistoryLifecycle.class);
+        when(lifecycle.withLock(eq(MarketHistoryLifecycle.ARCHIVE_LOCK), any())).thenAnswer(call -> {
+            Supplier<?> action = call.getArgument(1);
+            return action.get();
+        });
         cold = mock(ClickHouseCandleClient.class);
-        worker = new CandleArchiveWorker(jdbc, transaction, cold, mock(MarketStorageSchema.class), 1000, 2);
+        worker = new CandleArchiveWorker(jdbc, lifecycle, cold, mock(MarketStorageSchema.class), 1000, 2);
     }
 
     @Test
@@ -109,19 +110,13 @@ class CandleArchiveWorkerTest {
         // revision 17, so a concurrently updated MySQL row cannot match the delete predicate.
         StoredCandle newerColdRevision = row(OLD_TIME, 19);
         when(cold.verify(pending)).thenReturn(Map.of(expired.key(), newerColdRevision, recent.key(), recent));
-        doAnswer(invocation -> {
-            Consumer<TransactionStatus> callback = invocation.getArgument(0);
-            callback.accept(mock(TransactionStatus.class));
-            return null;
-        }).when(transaction).executeWithoutResult(any());
-
         worker.archive();
 
-        var order = inOrder(cold, transaction, jdbc);
+        var order = inOrder(lifecycle, cold, jdbc);
+        order.verify(lifecycle).withLock(eq(MarketHistoryLifecycle.ARCHIVE_LOCK), any());
         order.verify(jdbc).query(anyString(), org.mockito.ArgumentMatchers.<RowMapper<StoredCandle>>any());
         order.verify(cold).insert(pending);
         order.verify(cold).verify(pending);
-        order.verify(transaction).executeWithoutResult(any());
         ArgumentCaptor<String> deletes = ArgumentCaptor.forClass(String.class);
         order.verify(jdbc, times(2)).update(deletes.capture());
         String hotDelete = deletes.getAllValues().get(0);
@@ -146,7 +141,6 @@ class CandleArchiveWorkerTest {
 
     private void assertRetainedAndRetrying() {
         verify(jdbc, never()).update(anyString());
-        verifyNoInteractions(transaction);
         Map<String, Object> status = worker.status(false);
         assertThat(status).containsEntry("deliveredThisRun", 0L).containsEntry("lastSuccess", null);
         assertThat(status.get("warning")).isNotNull();

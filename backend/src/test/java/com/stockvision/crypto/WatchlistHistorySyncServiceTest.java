@@ -6,10 +6,13 @@ import static org.mockito.Mockito.*;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.stockvision.storage.MarketHistoryLifecycle;
+import com.stockvision.storage.MarketHistoryLifecycle.Phase;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
+import java.util.function.Supplier;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -22,15 +25,21 @@ class WatchlistHistorySyncServiceTest {
     private WatchlistHistoryJobStore store;
     private OkxPublicClient client;
     private CryptoCandleHistoryWriter writer;
+    private MarketHistoryLifecycle lifecycle;
     private WatchlistHistorySyncService service;
     @BeforeEach void setup() {
         store = mock(WatchlistHistoryJobStore.class); client = mock(OkxPublicClient.class); writer = mock(CryptoCandleHistoryWriter.class);
-        service = new WatchlistHistorySyncService(store, client, writer, Clock.fixed(Instant.ofEpochMilli(NOW), ZoneOffset.UTC));
+        lifecycle = mock(MarketHistoryLifecycle.class);
+        when(lifecycle.phase(INST)).thenReturn(Phase.ACTIVE);
+        when(lifecycle.withLock(eq(INST), any())).thenAnswer(invocation -> ((Supplier<?>) invocation.getArgument(1)).get());
+        service = new WatchlistHistorySyncService(store, client, writer, lifecycle, Clock.fixed(Instant.ofEpochMilli(NOW), ZoneOffset.UTC));
     }
     @AfterEach void close() { service.close(); }
     private WatchlistHistoryJobStore.Job job(Long cursor, boolean complete, Long follow, long target, long head, long latest, long next, long pages) {
-        return new WatchlistHistoryJobStore.Job(INST, "1m", cursor, complete, follow, target, head, latest,
+        var job = new WatchlistHistoryJobStore.Job(INST, "1m", cursor, complete, follow, target, head, latest,
                 cursor, next, 0, 0, pages, pages * 100, null);
+        when(store.activeJob(INST, "1m")).thenReturn(job);
+        return job;
     }
     private ArrayNode row(long time, String close, String confirmed) {
         return mapper.createArrayNode().add(Long.toString(time)).add(close).add(close).add(close).add(close).add("1").add("1").add("1").add(confirmed);
@@ -90,10 +99,33 @@ class WatchlistHistorySyncServiceTest {
     }
     @Test void shanghaiDailyBoundariesAreAcceptedButUtcDailyRowsAreRejected() {
         var daily = new WatchlistHistoryJobStore.Job(INST, "1D", null, false, null, 0, 0, 0, null, 0, 0, 0, 0, 0, null);
+        when(store.activeJob(INST, "1D")).thenReturn(daily);
         long open = Instant.parse("2026-10-12T16:00:00Z").toEpochMilli();
         when(client.get(anyString(), anyMap())).thenReturn(mapper.createArrayNode().add(row(open, "100", "1")));
         service.sync(daily); verify(writer).upsert(eq(INST), eq("1D"), anyList());
         when(client.get(anyString(), anyMap())).thenReturn(mapper.createArrayNode().add(row(open + 8 * 3600000L, "100", "1")));
         assertThrows(IllegalArgumentException.class, () -> service.sync(daily));
+    }
+    @Test void removedSnapshotCandidateCannotFetchIfNoActiveJobRemains() {
+        var candidate = job(null, false, null, 0, 0, 0, 0, 0);
+        when(store.activeJob(INST, "1m")).thenReturn(null);
+        service.sync(candidate);
+        verifyNoInteractions(client, writer);
+    }
+    @Test void responseFromOldGenerationCannotWriteIntoIdenticalReaddedJob() {
+        var candidate = job(null, false, null, 0, 0, 0, 0, 0);
+        when(lifecycle.generation(INST)).thenReturn(7L, 8L);
+        when(client.get(anyString(), anyMap())).thenReturn(page(2, NOW - 60000));
+        service.sync(candidate);
+        verifyNoInteractions(writer);
+        verify(store, never()).saved(any(), any(), anyBoolean(), any(), anyLong(), anyLong(), anyLong(), any(), anyLong(), anyInt());
+    }
+    @Test void failedResponseFromOldGenerationCannotMarkReaddedJobFailed() {
+        var candidate = job(null, false, null, 0, 0, 0, 0, 0);
+        when(lifecycle.generation(INST)).thenReturn(7L, 8L);
+        when(client.get(anyString(), anyMap())).thenThrow(new IllegalStateException("provider offline"));
+        assertThrows(IllegalStateException.class, () -> service.sync(candidate));
+        verifyNoInteractions(writer);
+        verify(store, never()).failed(any());
     }
 }

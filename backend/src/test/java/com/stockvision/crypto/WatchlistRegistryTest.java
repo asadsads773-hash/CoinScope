@@ -3,7 +3,9 @@ package com.stockvision.crypto;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
+import static com.stockvision.storage.LifecycleTestSupport.activeLifecycle;
 
+import com.stockvision.storage.MarketHistoryLifecycle;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
@@ -25,15 +27,19 @@ class WatchlistRegistryTest {
     private CryptoMarketDataService market;
     private WatchlistHistoryJobStore history;
     private WatchlistRegistry registry;
+    private MarketHistoryLifecycle lifecycle;
 
     @BeforeEach void setup() {
         jdbc = mock(JdbcTemplate.class); manager = mock(PlatformTransactionManager.class);
         market = mock(CryptoMarketDataService.class); history = mock(WatchlistHistoryJobStore.class);
+        lifecycle = activeLifecycle();
+        when(lifecycle.hasActiveWatchers("BTC-USDT")).thenReturn(true);
+        when(lifecycle.hasActiveWatchers("ETH-USDT-SWAP")).thenReturn(true);
         when(manager.getTransaction(any())).thenReturn(new SimpleTransactionStatus());
         when(jdbc.queryForObject(startsWith("SELECT revision"), eq(Long.class), eq(OWNER))).thenReturn(7L);
         when(jdbc.queryForObject(startsWith("SELECT COUNT"), eq(Long.class), eq(OWNER), anyString())).thenReturn(0L);
         when(jdbc.queryForList(anyString(), eq(String.class), eq(OWNER))).thenReturn(List.of("BTC-USDT"));
-        registry = new WatchlistRegistry(jdbc, new TransactionTemplate(manager), market, history,
+        registry = new WatchlistRegistry(jdbc, new TransactionTemplate(manager), market, history, lifecycle,
                 Clock.fixed(Instant.parse("2026-10-14T12:30:00Z"), ZoneOffset.UTC));
     }
 
@@ -87,7 +93,40 @@ class WatchlistRegistryTest {
         verify(jdbc).update(argThat(sql -> sql.contains("VALUES(?,?,FALSE,?)") && sql.contains("active=FALSE")),
                 eq(OWNER), eq("BTC-USDT-SWAP"), anyLong());
         verify(jdbc, never()).update(contains("DELETE"), any(Object[].class));
+        verify(lifecycle, never()).requestPurge(anyString(), anyLong());
         verifyNoInteractions(market); verify(history).ensureJobs(List.of("BTC-USDT"));
+    }
+
+    @Test void removingLastActiveOwnerQueuesOnlyTheExactMarketAndCancelsItsJobs() {
+        when(jdbc.queryForList(startsWith("SELECT active"), eq(Boolean.class), eq(OWNER), eq("BTC-USDT-SWAP")))
+                .thenReturn(List.of(true));
+        registry.remove(OWNER, "BTC-USDT-SWAP");
+        verify(lifecycle).requestPurge(eq("BTC-USDT-SWAP"), anyLong());
+        verify(jdbc).update("DELETE FROM market_watchlist_history_job WHERE inst_id=?", "BTC-USDT-SWAP");
+        verify(lifecycle, never()).requestPurge(eq("BTC-USDT"), anyLong());
+        verify(history).ensureJobs(List.of("BTC-USDT"));
+    }
+
+    @Test void remainingOwnerKeepsSharedHistoryAndTask() {
+        when(jdbc.queryForList(startsWith("SELECT active"), eq(Boolean.class), eq(OWNER), eq("ETH-USDT-SWAP")))
+                .thenReturn(List.of(true));
+        registry.remove(OWNER, "ETH-USDT-SWAP");
+        verify(lifecycle, never()).requestPurge(anyString(), anyLong());
+        verify(jdbc, never()).update(startsWith("DELETE FROM market_watchlist_history_job"), anyString());
+    }
+
+    @Test void cleanupInProgressBlocksReaddingAndRetiredHistoryRequiresExplicitAdd() {
+        var ticker = mock(CryptoTicker.class);
+        when(ticker.instId()).thenReturn("ETH-USDT-SWAP");
+        when(market.getTicker("ETH-USDT-SWAP")).thenReturn(ticker);
+        when(lifecycle.phase("ETH-USDT-SWAP")).thenReturn(MarketHistoryLifecycle.Phase.PENDING);
+        assertEquals(409, assertThrows(ResponseStatusException.class, () -> registry.add(OWNER, "ETH-USDT-SWAP")).getStatusCode().value());
+        when(lifecycle.phase("ETH-USDT-SWAP")).thenReturn(MarketHistoryLifecycle.Phase.RETIRED);
+        registry.migrate(OWNER, List.of("ETH-USDT-SWAP"));
+        verify(jdbc, never()).update(startsWith("INSERT IGNORE INTO market_watchlist_item"), any(Object[].class));
+        verify(lifecycle, never()).reactivate(anyString());
+        registry.add(OWNER, "ETH-USDT-SWAP");
+        verify(lifecycle).reactivate("ETH-USDT-SWAP");
     }
 
     @Test void fullWatchlistMigrationCannotSilentlyReplaceExistingSavedItems() {

@@ -12,6 +12,7 @@ import { useTickerPolling } from '../composables/useTickerPolling'
 import { money, signed } from '../utils/format'
 import { instrumentLabel, instrumentMarketType, overviewInstruments } from '../utils/instruments'
 import { candleOutlookBar, candleOutlookBars } from '../utils/candleOutlook'
+import { confirmWatchlistRemoval, watchlistRemovalFeedback } from '../utils/watchlistRemoval'
 
 const route = useRoute()
 const router = useRouter()
@@ -86,13 +87,14 @@ async function toggleWatchlist() {
   if (watchBusy.value) return
   const requestedInstId = instId.value
   const removing = inWatchlist.value
+  if (removing && !confirmWatchlistRemoval(requestedInstId)) return
   watchBusy.value = true
   actionError.value = ''
   actionFeedback.value = ''
   try {
     if (removing) market.removeInstrument(requestedInstId)
     else await market.addInstrument(requestedInstId)
-    if (!disposed && instId.value === requestedInstId) actionFeedback.value = removing ? '已移出自选' : '已加入自选'
+    if (!disposed && instId.value === requestedInstId) actionFeedback.value = removing ? watchlistRemovalFeedback(requestedInstId) : '已加入自选'
   } catch (requestError) {
     if (!disposed && instId.value === requestedInstId) actionError.value = requestError.message || '自选保存失败，请重试。'
   } finally {
@@ -110,6 +112,8 @@ async function toggleWatchlist() {
     </section>
     <div v-if="actionError" class="notice error-notice detail-action-notice" role="alert"><span>{{ actionError }}</span><button :disabled="watchBusy" @click="toggleWatchlist">重试</button></div>
     <div v-else-if="actionFeedback" class="detail-action-notice form-feedback" role="status">{{ actionFeedback }}</div>
+    <div v-if="actionFeedback && market.watchlistSyncError" class="notice error-notice detail-action-notice" role="status"><span>{{ market.watchlistSyncError }}</span><button type="button" :disabled="market.watchlistSyncing" @click="market.syncSavedWatchlist()">{{ market.watchlistSyncing ? '同步中…' : '重试同步' }}</button></div>
+    <div v-else-if="actionFeedback && market.watchlistSyncing" class="detail-action-notice form-feedback" role="status">正在同步自选…</div>
     <div v-if="market.error && !actionError" class="notice error-notice" role="alert"><span>{{ market.error }}</span><button :disabled="refreshing || market.loading" @click="refreshNow">{{ refreshing ? '刷新中…' : '重试' }}</button></div>
     <section class="detail-market-line">
       <div class="detail-price-block"><span class="featured-price-label">最新价格</span><strong>{{ money(ticker?.last, ticker?.quoteCcy) }}</strong><span v-if="changePercent !== null" :class="['change-pill', changeTone]">{{ signed(changePercent, 2) }}% <span>24h</span></span></div>

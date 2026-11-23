@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
+import com.stockvision.storage.MarketHistoryLifecycle;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
@@ -20,11 +21,13 @@ import org.springframework.jdbc.core.RowMapper;
 
 class WatchlistHistoryJobStoreTest {
     private JdbcTemplate jdbc;
+    private MarketHistoryLifecycle lifecycle;
     private WatchlistHistoryJobStore store;
 
     @BeforeEach void setup() {
         jdbc = mock(JdbcTemplate.class);
-        store = new WatchlistHistoryJobStore(jdbc, true,
+        lifecycle = mock(MarketHistoryLifecycle.class);
+        store = new WatchlistHistoryJobStore(jdbc, true, lifecycle,
                 Clock.fixed(Instant.parse("2026-10-14T12:00:00Z"), ZoneOffset.UTC));
     }
 
@@ -94,8 +97,10 @@ class WatchlistHistoryJobStoreTest {
         when(jdbc.query(anyString(), any(RowMapper.class), any(Object[].class))).thenReturn(List.of(failed));
         assertEquals("ERROR", store.history(List.of(failed.instId())).jobs().getFirst().state());
         assertEquals("retry", store.history(List.of(failed.instId())).jobs().getFirst().lastError());
-        store.running(failed);
+        store.running(failed, 0);
         assertEquals("RUNNING", store.history(List.of(failed.instId())).jobs().getFirst().state());
+        when(lifecycle.generation(failed.instId())).thenReturn(1L);
+        assertEquals("ERROR", store.history(List.of(failed.instId())).jobs().getFirst().state());
     }
 
     private WatchlistHistoryJobStore.Job job(String id, String bar) {

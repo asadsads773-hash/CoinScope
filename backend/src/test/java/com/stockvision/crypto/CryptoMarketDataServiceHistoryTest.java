@@ -1,5 +1,7 @@
 package com.stockvision.crypto;
 
+import static com.stockvision.storage.LifecycleTestSupport.activeLifecycle;
+
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.stockvision.storage.CandleHistoryReader;
@@ -174,7 +176,7 @@ class CryptoMarketDataServiceHistoryTest {
     }
 
     private CryptoMarketDataService serviceAt(Instant now) {
-        return new CryptoMarketDataService(client, reader, writer, tickerWriter, Clock.fixed(now, ZoneOffset.UTC));
+        return new CryptoMarketDataService(client, reader, writer, tickerWriter, activeLifecycle(), Clock.fixed(now, ZoneOffset.UTC));
     }
 
     private static Candle candle(Instant instant) {

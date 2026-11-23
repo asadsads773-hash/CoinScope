@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import jakarta.annotation.PostConstruct;
+import java.io.IOException;
 import java.math.BigDecimal;
 import java.net.URI;
 import java.net.URLEncoder;
@@ -27,7 +28,7 @@ import org.springframework.stereotype.Component;
 public class ClickHouseCandleClient {
     private final ObjectMapper mapper;
     private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
-    private final String url, database, username, password;
+    private final String endpoint, archiveSession, username, password;
     public ClickHouseCandleClient(ObjectMapper mapper,
             @Value("${coinscope.storage.clickhouse.url}") String url,
             @Value("${coinscope.storage.clickhouse.database}") String database,
@@ -35,7 +36,12 @@ public class ClickHouseCandleClient {
             @Value("${coinscope.storage.clickhouse.password}") String password) {
         // JSONEachRow Decimal numbers must not pass through a DoubleNode during verification.
         this.mapper = mapper.copy().enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS);
-        this.url = url; this.database = database; this.username = username; this.password = password;
+        String encodedDatabase = URLEncoder.encode(database, StandardCharsets.UTF_8);
+        this.endpoint = url + "/?database=" + encodedDatabase + "&wait_end_of_query=1";
+        // ClickHouse permits only one query per HTTP session. Even if a caller loses its
+        // connection, purge cannot start while a previously submitted archive insert is running.
+        this.archiveSession = "&session_id=coinscope-candle-archive-" + encodedDatabase;
+        this.username = username; this.password = password;
     }
     @PostConstruct
     public void initialize() throws Exception {
@@ -46,7 +52,26 @@ public class ClickHouseCandleClient {
         try {
             for (StoredCandle row : rows) body.append(mapper.writeValueAsString(row.json())).append('\n');
         } catch (Exception ex) { throw new IllegalStateException("Cannot encode archive batch", ex); }
-        execute(body.toString());
+        executeWithoutRows(body.toString(), archiveSession + "&async_insert=0&max_execution_time=25");
+    }
+    public void deleteInstrument(long instrumentId, long throughVersion) {
+        String count = "SELECT count() FROM market_candle_history WHERE instrument_id=" + instrumentId;
+        if (countForPurge(count) == 0) return;
+        // Mutation, not lightweight DELETE: rewrite parts and verify without FINAL or
+        // on-the-fly mutations, so even superseded revisions must be gone.
+        executeWithoutRows("ALTER TABLE market_candle_history DELETE WHERE instrument_id=" + instrumentId + " AND version<=" + throughVersion,
+                archiveSession + "&mutations_sync=2");
+        if (countForPurge(count) != 0) {
+            throw new IllegalStateException("ClickHouse purge verification failed for instrument " + instrumentId);
+        }
+    }
+    private long countForPurge(String sql) {
+        return Long.parseLong(execute(sql, archiveSession + "&apply_mutations_on_fly=0&use_query_cache=0").trim());
+    }
+    private void executeWithoutRows(String sql, String settings) {
+        if (!execute(sql, settings).isBlank()) {
+            throw new IllegalStateException("ClickHouse write returned an unexpected response body");
+        }
     }
     public List<StoredCandle> read(long instrumentId, int intervalId, Long before, int limit, Long minimum) {
         String query = "SELECT " + StoredCandle.COLUMNS + " FROM market_candle_history FINAL WHERE instrument_id=" + instrumentId
@@ -66,20 +91,23 @@ public class ClickHouseCandleClient {
     public long count() { return Long.parseLong(execute("SELECT count() FROM market_candle_history FINAL").trim()); }
     public void ping() { execute("SELECT 1"); }
     private String execute(String sql) {
+        return execute(sql, "");
+    }
+    private String execute(String sql, String settings) {
         try {
-            URI uri = URI.create(url + "/?database=" + URLEncoder.encode(database, StandardCharsets.UTF_8));
+            URI uri = URI.create(endpoint + settings);
             HttpRequest request = HttpRequest.newBuilder(uri).timeout(Duration.ofSeconds(30))
                     .header("X-ClickHouse-User", username).header("X-ClickHouse-Key", password)
                     .POST(HttpRequest.BodyPublishers.ofString(sql, StandardCharsets.UTF_8)).build();
             HttpResponse<String> response = http.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
-            if (response.statusCode() != 200) {
+            if (response.statusCode() != 200 || response.headers().firstValue("X-ClickHouse-Exception-Code").isPresent()) {
                 String reason=response.body().lines().findFirst().orElse("unknown error");
                 throw new IllegalStateException("ClickHouse HTTP " + response.statusCode() + ": " + reason.substring(0,Math.min(800,reason.length())));
             }
             return response.body();
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt(); throw new IllegalStateException("Archive request interrupted", ex);
-        } catch (Exception ex) { throw new IllegalStateException("ClickHouse request failed", ex); }
+        } catch (IOException ex) { throw new IllegalStateException("ClickHouse request failed: " + ex.getMessage(), ex); }
     }
     private List<StoredCandle> decode(String body) {
         var rows = new ArrayList<StoredCandle>();

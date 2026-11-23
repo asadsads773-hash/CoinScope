@@ -6,6 +6,7 @@ import java.time.Instant;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import com.fasterxml.jackson.databind.JsonNode;
+import com.stockvision.storage.MarketHistoryLifecycle;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -16,23 +17,27 @@ public class CryptoFundingService {
     private final OkxPublicClient client;
     private final CryptoFundingObservationRepository repository;
     private final Clock clock;
+    private final MarketHistoryLifecycle lifecycle;
     private final Map<String, Cached> cache = new ConcurrentHashMap<>();
 
     @Autowired
-    public CryptoFundingService(OkxPublicClient client, CryptoFundingObservationRepository repository) {
-        this(client, repository, Clock.systemUTC());
+    public CryptoFundingService(OkxPublicClient client, CryptoFundingObservationRepository repository, MarketHistoryLifecycle lifecycle) {
+        this(client, repository, lifecycle, Clock.systemUTC());
     }
 
-    CryptoFundingService(OkxPublicClient client, CryptoFundingObservationRepository repository, Clock clock) {
+    CryptoFundingService(OkxPublicClient client, CryptoFundingObservationRepository repository, MarketHistoryLifecycle lifecycle, Clock clock) {
         this.client = client;
         this.repository = repository;
         this.clock = clock;
+        this.lifecycle = lifecycle;
     }
 
     public FundingRate getRate(String rawInstId) {
         String instId = CryptoMarketDataService.validateInstId(rawInstId);
         if (!instId.endsWith("-SWAP")) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Funding rates apply to perpetual contracts only.");
-        return cache.compute(instId, (key, previous) -> {
+        return cache.compute(instId, (key, cached) -> {
+            long generation = lifecycle.generation(key);
+            Cached previous = cached != null && cached.generation() == generation ? cached : null;
             Instant now = clock.instant();
             if (previous != null && previous.fetchedAt().plusSeconds(30).isAfter(now)
                     && (previous.rate().stale() || !Instant.parse(previous.rate().datetime()).isBefore(now.minusSeconds(120)))) return previous;
@@ -61,14 +66,18 @@ public class CryptoFundingService {
                 FundingRate result = new FundingRate(key, rate, decimal(row, "settFundingRate"), state,
                         fundingTime, nextFundingTime, datetime, stale,
                         stale ? "资金费率时间较旧，请等待刷新。" : null);
-                repository.save(new CryptoFundingObservation(result));
-                return new Cached(result, clock.instant());
+                lifecycle.whenActive(key, () -> {
+                    if (lifecycle.generation(key) == generation) repository.save(new CryptoFundingObservation(result));
+                });
+                return new Cached(result, clock.instant(), generation);
             } catch (ResponseStatusException exception) {
                 // Saved observations remain explicitly stale when the provider is unavailable.
+                if (lifecycle.phase(key) != MarketHistoryLifecycle.Phase.ACTIVE)
+                    throw exception.getStatusCode().value() == 404 ? exception : unavailable();
                 FundingRate saved = repository.findFirstByInstIdOrderByObservedAtDesc(key)
                         .map(value -> value.toRate(true, "资金费率暂不可用，显示已保存费率。"))
                         .orElseThrow(() -> exception.getStatusCode().value() == 404 ? exception : unavailable());
-                return new Cached(saved, clock.instant());
+                return new Cached(saved, clock.instant(), generation);
             }
         }).rate();
     }
@@ -107,5 +116,5 @@ public class CryptoFundingService {
         return new ResponseStatusException(HttpStatus.BAD_GATEWAY, "OKX 资金费率数据暂不可用，请稍后重试。");
     }
 
-    private record Cached(FundingRate rate, Instant fetchedAt) { }
+    private record Cached(FundingRate rate, Instant fetchedAt, long generation) { }
 }

@@ -1,5 +1,7 @@
 package com.stockvision.crypto;
 
+import static com.stockvision.storage.LifecycleTestSupport.activeLifecycle;
+
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
@@ -47,7 +49,7 @@ class CryptoMarketDataValidationTest {
         client = mock(OkxPublicClient.class);
         candleWriter = mock(CryptoCandleHistoryWriter.class);
         tickerWriter = mock(CryptoTickerSnapshotWriter.class);
-        service = new CryptoMarketDataService(client, mock(CandleHistoryReader.class), candleWriter, tickerWriter);
+        service = new CryptoMarketDataService(client, mock(CandleHistoryReader.class), candleWriter, tickerWriter, activeLifecycle());
     }
 
     @ParameterizedTest(name = "{0}")

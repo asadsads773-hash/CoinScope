@@ -25,7 +25,8 @@
 | `crypto/CryptoMarketDataService.java` | 品种校验、报价转换、REST保存、历史分页/数据库合并、实时批次校验与入库；不计算预测 |
 | `crypto/WatchlistController.java`、`WatchlistRegistry.java` | 登录账户自选身份、跨 localhost 端口共用收藏；按精确品种单项添加／删除、事务行锁和版本号；旧收藏合并迁移保留删除墓碑 |
 | `crypto/WatchlistHistoryJobStore.java` | 专用 MySQL `market_watchlist_history_job`：六周期回补／增量游标、写入或更新计数、已存范围、重试状态；最后一位访客删除后停止调度，记录与行情保留 |
-| `crypto/WatchlistHistorySyncService.java` | 独立线程逐页回补自选全部可用 `1m / 5m / 15m / 1H / 4H / 1D` 历史，校验正式已收盘数据；写入成功后推进持久断点，完成后追更／停机补齐，不恢复旧 48 个 PAUSED 批量任务 |
+| `crypto/WatchlistHistorySyncService.java` | 独立线程逐页回补自选全部可用 `1m / 15m / 1H / 4H / 1D` 历史，校验正式已收盘数据；写入成功后推进持久断点，完成后追更／停机补齐，不恢复旧 48 个 PAUSED 批量任务 |
+| `storage/MarketHistoryLifecycle.java`、`storage/WatchlistDataPurger.java` | 最后移除自选后的持久清理、交易对写入屏障；精准清理 MySQL 与 ClickHouse，不影响交易记录 |
 | `crypto/CryptoTicker.java` | 报价 DTO，包含24h量、币种量、现货成交额 |
 | `crypto/Candle.java` | K线 DTO：datetime、OHLC、volume、quoteVolume、confirmed |
 | `crypto/CryptoCandleHistory.java` | K线JPA实体、主键生成及DTO转换 |

@@ -4,6 +4,7 @@ import java.sql.Timestamp;
 import java.sql.Types;
 import java.time.Instant;
 import java.util.List;
+import com.stockvision.storage.MarketHistoryLifecycle;
 import com.stockvision.storage.TieredCandleStore;
 import org.springframework.beans.factory.ObjectProvider;
 
@@ -15,6 +16,7 @@ import org.springframework.transaction.annotation.Transactional;
 public class CryptoCandleHistoryWriter {
     private final JdbcTemplate jdbcTemplate;
     private final TieredCandleStore tiered;
+    private final MarketHistoryLifecycle lifecycle;
 
     // A reconnect or delayed browser must not replace a newer live candle with
     // an earlier update of the same bucket. Trade volume accumulates per bucket.
@@ -32,21 +34,28 @@ public class CryptoCandleHistoryWriter {
                 confirmed = IF(COALESCE(confirmed, 0) = 1, 1, IF(CAST(VALUES(volume) AS DECIMAL(36,18)) >= CAST(COALESCE(volume,'0') AS DECIMAL(36,18)), COALESCE(VALUES(confirmed), confirmed), confirmed))
             """;
 
-    public CryptoCandleHistoryWriter(JdbcTemplate jdbcTemplate, ObjectProvider<TieredCandleStore> tiered) {
+    public CryptoCandleHistoryWriter(JdbcTemplate jdbcTemplate, ObjectProvider<TieredCandleStore> tiered, MarketHistoryLifecycle lifecycle) {
         this.jdbcTemplate = jdbcTemplate;
         this.tiered = tiered.getIfAvailable();
+        this.lifecycle = lifecycle;
     }
 
     @Transactional
     public void upsert(String instId, String bar, List<Candle> candles) {
-        if (tiered != null) { tiered.write(instId, bar, candles, 1); return; }
-        write(LIVE_UPSERT_SQL, instId, bar, candles);
+        persist(instId, bar, candles, 1);
     }
 
     @Transactional
     public void upsertLive(String instId, String bar, List<Candle> candles) {
-        if (tiered != null) { tiered.write(instId, bar, candles, 2); return; }
-        write(LIVE_UPSERT_SQL, instId, bar, candles);
+        persist(instId, bar, candles, 2);
+    }
+
+    private void persist(String instId, String bar, List<Candle> candles, int source) {
+        if (candles.isEmpty()) return;
+        lifecycle.whenActive(instId, () -> {
+            if (tiered != null) tiered.write(instId, bar, candles, source);
+            else write(LIVE_UPSERT_SQL, instId, bar, candles);
+        });
     }
 
     private void write(String sql, String instId, String bar, List<Candle> candles) {

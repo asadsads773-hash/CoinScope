@@ -1,6 +1,8 @@
 package com.stockvision.crypto;
 
 import jakarta.annotation.PostConstruct;
+import com.stockvision.storage.MarketHistoryLifecycle;
+import com.stockvision.storage.MarketHistoryLifecycle.Phase;
 import java.time.Clock;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -22,17 +24,19 @@ public class WatchlistRegistry {
     private final TransactionTemplate transactions;
     private final CryptoMarketDataService market;
     private final WatchlistHistoryJobStore history;
+    private final MarketHistoryLifecycle lifecycle;
     private final Clock clock;
 
     @Autowired
     public WatchlistRegistry(JdbcTemplate jdbc, PlatformTransactionManager manager,
-            CryptoMarketDataService market, WatchlistHistoryJobStore history) {
-        this(jdbc, new TransactionTemplate(manager), market, history, Clock.systemUTC());
+            CryptoMarketDataService market, WatchlistHistoryJobStore history, MarketHistoryLifecycle lifecycle) {
+        this(jdbc, new TransactionTemplate(manager), market, history, lifecycle, Clock.systemUTC());
     }
 
     WatchlistRegistry(JdbcTemplate jdbc, TransactionTemplate transactions, CryptoMarketDataService market,
-            WatchlistHistoryJobStore history, Clock clock) {
-        this.jdbc = jdbc; this.transactions = transactions; this.market = market; this.history = history; this.clock = clock;
+            WatchlistHistoryJobStore history, MarketHistoryLifecycle lifecycle, Clock clock) {
+        this.jdbc = jdbc; this.transactions = transactions; this.market = market; this.history = history;
+        this.lifecycle = lifecycle; this.clock = clock;
     }
 
     @PostConstruct void initialize() {
@@ -66,10 +70,12 @@ public class WatchlistRegistry {
     public Snapshot migrate(String rawOwner, List<String> rawInstIds) {
         String owner = owner(rawOwner);
         List<String> ids = normalize(rawInstIds);
-        return withHistory(Objects.requireNonNull(transactions.execute(status -> {
+        return withHistory(Objects.requireNonNull(transactions.execute(status -> lifecycle.withLocks(ids, () -> {
             lock(owner);
             List<String> active = active(owner);
             for (String id : ids) {
+                // Only an explicit add can re-enable storage after the last watcher removed it.
+                if (lifecycle.phase(id) != Phase.ACTIVE) continue;
                 // The PK includes inactive rows. INSERT IGNORE deliberately preserves their tombstones.
                 Long present = jdbc.queryForObject("SELECT COUNT(*) FROM market_watchlist_item WHERE owner_id=? AND inst_id=?", Long.class, owner, id);
                 if (present != null && present > 0) continue;
@@ -80,7 +86,7 @@ public class WatchlistRegistry {
             }
             increment(owner);
             return read(owner);
-        })));
+        }))));
     }
 
     public Snapshot add(String rawOwner, String rawInstId) {
@@ -89,31 +95,40 @@ public class WatchlistRegistry {
         CryptoTicker ticker = market.getTicker(instId);
         if (ticker == null || !instId.equals(ticker.instId()))
             throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "交易所未返回所选品种的有效行情，原有自选保持保存。");
-        return withHistory(Objects.requireNonNull(transactions.execute(status -> {
+        return withHistory(Objects.requireNonNull(transactions.execute(status -> lifecycle.withLock(instId, () -> {
             lock(owner);
+            Phase phase = lifecycle.phase(instId);
+            if (phase == Phase.PENDING) throw new ResponseStatusException(HttpStatus.CONFLICT, "该品种的历史数据正在清理，请稍后再添加。");
             List<String> active = active(owner);
             if (!active.contains(instId) && active.size() >= MAX_ITEMS) throw full();
             jdbc.update("""
                 INSERT INTO market_watchlist_item(owner_id,inst_id,active,updated_at) VALUES(?,?,TRUE,?)
                 ON DUPLICATE KEY UPDATE active=TRUE,updated_at=VALUES(updated_at)
                 """, owner, instId, clock.millis());
+            if (phase == Phase.RETIRED) lifecycle.reactivate(instId);
             increment(owner);
             return read(owner);
-        })));
+        }))));
     }
 
     public Snapshot remove(String rawOwner, String rawInstId) {
         String owner = owner(rawOwner), instId = CryptoMarketDataService.validateInstId(rawInstId);
-        return withHistory(Objects.requireNonNull(transactions.execute(status -> {
+        return withHistory(Objects.requireNonNull(transactions.execute(status -> lifecycle.withLock(instId, () -> {
             lock(owner);
+            boolean wasActive = jdbc.queryForList("SELECT active FROM market_watchlist_item WHERE owner_id=? AND inst_id=? FOR UPDATE",
+                    Boolean.class, owner, instId).stream().anyMatch(Boolean.TRUE::equals);
             // An absent item also needs a tombstone: a delayed local migration must not resurrect it.
             jdbc.update("""
                 INSERT INTO market_watchlist_item(owner_id,inst_id,active,updated_at) VALUES(?,?,FALSE,?)
                 ON DUPLICATE KEY UPDATE active=FALSE,updated_at=VALUES(updated_at)
                 """, owner, instId, clock.millis());
+            if (wasActive && !lifecycle.hasActiveWatchers(instId)) {
+                lifecycle.requestPurge(instId, clock.millis());
+                jdbc.update("DELETE FROM market_watchlist_history_job WHERE inst_id=?", instId);
+            }
             increment(owner);
             return read(owner);
-        })));
+        }))));
     }
 
     private void lock(String owner) {
@@ -136,8 +151,12 @@ public class WatchlistRegistry {
     }
 
     private Snapshot withHistory(Core core) {
-        // History task writes follow the committed watchlist transaction and never change membership.
-        history.ensureJobs(core.instIds());
+        // The membership snapshot may already be stale. Recheck under the same gates as removal.
+        if (!core.instIds().isEmpty()) lifecycle.withLocks(core.instIds(), () -> {
+            var eligible = core.instIds().stream().filter(id -> lifecycle.phase(id) == Phase.ACTIVE && lifecycle.hasActiveWatchers(id)).toList();
+            history.ensureJobs(eligible);
+            return null;
+        });
         return new Snapshot(core.instIds(), core.revision(), history.history(core.instIds()));
     }
 

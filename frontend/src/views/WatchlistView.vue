@@ -6,6 +6,7 @@ import { useMarketStore } from '../stores/market'
 import { useTickerPolling } from '../composables/useTickerPolling'
 import { normalizeInstId, isValidInstrument, overviewInstruments, instrumentLabel, instrumentMarketType } from '../utils/instruments'
 import { watchlistMarketInstId, watchlistMarketRows } from '../utils/watchlistMarkets'
+import { confirmWatchlistRemoval, watchlistRemovalFeedback } from '../utils/watchlistRemoval'
 
 const market = useMarketStore()
 const marketType = ref(readMarketType())
@@ -91,11 +92,11 @@ async function addInstrument(rawInstId = instIdInput.value) {
 }
 
 function removeInstrument(instId) {
+  if (!visibleInstIds.value.includes(instId) || !confirmWatchlistRemoval(instId)) return
   clearFeedback()
   try {
-    if (!visibleInstIds.value.includes(instId)) return
     market.removeInstrument(instId)
-    addedMessage.value = `${instrumentLabel(instId)} ${instrumentMarketType(instId)}已从自选移除。`
+    addedMessage.value = watchlistRemovalFeedback(instId)
   } catch {
     addError.value = '自选更改暂时无法保存，请检查浏览器的存储权限。'
   }
@@ -127,7 +128,8 @@ function removeInstrument(instId) {
       <p v-if="addError" class="form-error watch-error" role="alert">{{ addError }}</p>
       <p v-if="addedMessage" class="watch-added-message" role="status">{{ addedMessage }}</p>
       <p v-if="market.watchlistSyncError" class="form-error watch-error" role="status">{{ market.watchlistSyncError }} <button type="button" class="text-action" :disabled="market.watchlistSyncing" @click="market.syncSavedWatchlist()">{{ market.watchlistSyncing ? '同步中…' : '重试同步' }}</button></p>
-      <p v-else class="watch-added-message" role="status">{{ market.watchlistSyncing ? '正在同步自选与历史入库任务…' : market.watchlistHistory?.enabled === false ? '自选已同步；历史自动入库当前未启用。' : '自选同步后自动建立历史入库任务，按可用范围回补并持续更新。' }}</p>
+      <p v-else-if="market.watchlistSyncing" class="watch-added-message" role="status">正在同步自选…</p>
+      <p v-else class="watch-added-message">{{ market.watchlistHistory?.enabled === false ? '历史自动入库当前未启用。' : '添加自选并同步后，后台按可用范围回补行情并持续更新。' }}</p>
     </section>
     <section class="panel full-table-panel"><div class="table-panel-heading"><div><h2>关注列表 <span class="title-count">{{ visibleInstIds.length }}</span></h2></div><span class="table-count">{{ marketLabel }}行情</span></div><QuoteTable :inst-ids="visibleInstIds" :tickers="market.tickers" :loading="market.loading" :error="market.error" :empty-message="`当前没有${marketLabel}自选，从上方添加一个品种。`" removable @remove="removeInstrument" /></section>
     <section v-if="historyJobs.length" class="panel watch-history" aria-label="自选历史自动入库">

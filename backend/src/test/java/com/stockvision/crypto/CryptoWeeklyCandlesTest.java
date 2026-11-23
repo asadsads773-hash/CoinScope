@@ -1,5 +1,7 @@
 package com.stockvision.crypto;
 
+import static com.stockvision.storage.LifecycleTestSupport.activeLifecycle;
+
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
@@ -32,7 +34,7 @@ class CryptoWeeklyCandlesTest {
     @BeforeEach void setUp() {
         client = mock(OkxPublicClient.class); reader = mock(CandleHistoryReader.class);
         writer = mock(CryptoCandleHistoryWriter.class); tickerWriter = mock(CryptoTickerSnapshotWriter.class);
-        service = new CryptoMarketDataService(client, reader, writer, tickerWriter, Clock.fixed(NOW, ZoneOffset.UTC));
+        service = new CryptoMarketDataService(client, reader, writer, tickerWriter, activeLifecycle(), Clock.fixed(NOW, ZoneOffset.UTC));
     }
 
     @Test void explicitWeeklyBarReadsAndPersistsRealWeeklyCandlesWithCountBasedWindow() {

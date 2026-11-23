@@ -1,5 +1,7 @@
 package com.stockvision.crypto;
 
+import static com.stockvision.storage.LifecycleTestSupport.activeLifecycle;
+
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
@@ -42,7 +44,7 @@ class CryptoFundingServiceTest {
         client = mock(OkxPublicClient.class);
         repository = mock(CryptoFundingObservationRepository.class);
         when(repository.findFirstByInstIdOrderByObservedAtDesc(anyString())).thenReturn(Optional.empty());
-        service = new CryptoFundingService(client, repository, clock);
+        service = new CryptoFundingService(client, repository, activeLifecycle(), clock);
     }
 
     @Test void preservesSignedRatioAndSettlementTimesWithCredentialFreePublicRequest() {

@@ -1,5 +1,6 @@
 package com.stockvision.crypto;
 
+import com.stockvision.storage.MarketHistoryLifecycle;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.List;
@@ -34,16 +35,26 @@ public class CryptoTickerSnapshotWriter {
             """;
 
     private final JdbcTemplate jdbcTemplate;
+    private final MarketHistoryLifecycle lifecycle;
 
-    public CryptoTickerSnapshotWriter(JdbcTemplate jdbcTemplate) {
+    public CryptoTickerSnapshotWriter(JdbcTemplate jdbcTemplate, MarketHistoryLifecycle lifecycle) {
         this.jdbcTemplate = jdbcTemplate;
+        this.lifecycle = lifecycle;
     }
 
     @Transactional
     public void upsert(List<CryptoTicker> tickers, String source) {
         var valid = tickers.stream().filter(ticker -> ticker.datetime() != null && ticker.last() != null).toList();
         if (valid.isEmpty()) return;
-        jdbcTemplate.batchUpdate(UPSERT_SQL, valid, 32, (statement, ticker) -> {
+        lifecycle.withLocks(valid.stream().map(CryptoTicker::instId).toList(), () -> {
+            var writable = valid.stream().filter(t -> lifecycle.phase(t.instId()) == MarketHistoryLifecycle.Phase.ACTIVE).toList();
+            if (!writable.isEmpty()) write(writable, source);
+            return null;
+        });
+    }
+
+    private void write(List<CryptoTicker> tickers, String source) {
+        jdbcTemplate.batchUpdate(UPSERT_SQL, tickers, 32, (statement, ticker) -> {
             statement.setString(1, ticker.instId());
             statement.setString(2, ticker.name());
             statement.setString(3, ticker.baseCcy());

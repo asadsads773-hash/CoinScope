@@ -14,10 +14,13 @@ import org.springframework.stereotype.Repository;
 public class CandleHistoryReader {
     private final CryptoCandleHistoryRepository legacy;
     private final TieredCandleStore tiered;
-    public CandleHistoryReader(CryptoCandleHistoryRepository legacy,ObjectProvider<TieredCandleStore> tiered) {
-        this.legacy=legacy; this.tiered=tiered.getIfAvailable();
+    private final MarketHistoryLifecycle lifecycle;
+    public CandleHistoryReader(CryptoCandleHistoryRepository legacy,ObjectProvider<TieredCandleStore> tiered,
+            MarketHistoryLifecycle lifecycle) {
+        this.legacy=legacy; this.tiered=tiered.getIfAvailable(); this.lifecycle=lifecycle;
     }
     public List<Candle> readDescending(String instId,String bar,Long before,int limit) {
+        if (lifecycle.phase(instId) != MarketHistoryLifecycle.Phase.ACTIVE) return List.of();
         if (tiered!=null) return tiered.read(instId,bar,before,limit);
         var page=PageRequest.of(0,limit);
         return (before==null ? legacy.findByInstIdAndBarOrderByCandleTimeDesc(instId,bar,page)

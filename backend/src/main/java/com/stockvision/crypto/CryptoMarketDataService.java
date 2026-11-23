@@ -23,6 +23,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 import com.stockvision.storage.CandleHistoryReader;
+import com.stockvision.storage.MarketHistoryLifecycle;
 
 @Service
 public class CryptoMarketDataService {
@@ -41,20 +42,24 @@ public class CryptoMarketDataService {
     private final CandleHistoryReader candleHistoryRepository;
     private final CryptoCandleHistoryWriter candleHistoryWriter;
     private final CryptoTickerSnapshotWriter tickerSnapshotWriter;
+    private final MarketHistoryLifecycle lifecycle;
     private final Clock clock;
 
     @Autowired
     public CryptoMarketDataService(OkxPublicClient okxRestClient, CandleHistoryReader candleHistoryRepository,
-            CryptoCandleHistoryWriter candleHistoryWriter, CryptoTickerSnapshotWriter tickerSnapshotWriter) {
-        this(okxRestClient, candleHistoryRepository, candleHistoryWriter, tickerSnapshotWriter, Clock.systemUTC());
+            CryptoCandleHistoryWriter candleHistoryWriter, CryptoTickerSnapshotWriter tickerSnapshotWriter,
+            MarketHistoryLifecycle lifecycle) {
+        this(okxRestClient, candleHistoryRepository, candleHistoryWriter, tickerSnapshotWriter, lifecycle, Clock.systemUTC());
     }
 
     CryptoMarketDataService(OkxPublicClient okxRestClient, CandleHistoryReader candleHistoryRepository,
-            CryptoCandleHistoryWriter candleHistoryWriter, CryptoTickerSnapshotWriter tickerSnapshotWriter, Clock clock) {
+            CryptoCandleHistoryWriter candleHistoryWriter, CryptoTickerSnapshotWriter tickerSnapshotWriter,
+            MarketHistoryLifecycle lifecycle, Clock clock) {
         this.client = okxRestClient;
         this.candleHistoryRepository = candleHistoryRepository;
         this.candleHistoryWriter = candleHistoryWriter;
         this.tickerSnapshotWriter = tickerSnapshotWriter;
+        this.lifecycle = lifecycle;
         this.clock = clock;
     }
 
@@ -160,12 +165,22 @@ public class CryptoMarketDataService {
             groupedCandles.computeIfAbsent(instId + "|" + bar, ignored -> new ArrayList<>())
                     .add(new Candle(candleTime.toString(), open, high, low, close, volume.toPlainString(), quoteVolume.toPlainString(), "1".equals(row.path(8).asText())));
         }
-        tickerSnapshotWriter.upsert(tickers, "websocket");
-        groupedCandles.forEach((key, candles) -> {
-            String[] selection = key.split("\\|");
-            candleHistoryWriter.upsertLive(selection[0], selection[1], candles);
+        var instIds = new ArrayList<>(tickers.stream().map(CryptoTicker::instId).toList());
+        groupedCandles.keySet().forEach(key -> instIds.add(key.substring(0, key.indexOf('|'))));
+        return lifecycle.withLocks(instIds, () -> {
+            var writable = instIds.stream().distinct().filter(id -> lifecycle.phase(id) == MarketHistoryLifecycle.Phase.ACTIVE)
+                    .collect(java.util.stream.Collectors.toSet());
+            var savedTickers = tickers.stream().filter(ticker -> writable.contains(ticker.instId())).toList();
+            tickerSnapshotWriter.upsert(savedTickers, "websocket");
+            int savedCandles = 0;
+            for (var entry : groupedCandles.entrySet()) {
+                String[] selection = entry.getKey().split("\\|");
+                if (!writable.contains(selection[0])) continue;
+                candleHistoryWriter.upsertLive(selection[0], selection[1], entry.getValue());
+                savedCandles += entry.getValue().size();
+            }
+            return Map.of("tickers", savedTickers.size(), "candles", savedCandles);
         });
-        return Map.of("tickers", tickers.size(), "candles", rawCandles.size());
     }
 
     private static Instant validateStreamTimestamp(String raw) {
@@ -373,11 +388,16 @@ public class CryptoMarketDataService {
 
     public HistoryImportPage importHistoryPage(String rawInstId, String bar, String after, int limit) {
         String instId = validateInstId(rawInstId);
+        HistoryImportPage page = fetchImportPage(instId, bar, after, limit);
+        candleHistoryWriter.upsert(instId, bar, page.candles());
+        return page;
+    }
+
+    HistoryImportPage fetchImportPage(String instId, String bar, String after, int limit) {
         JsonNode values = requestData("/api/v5/market/history-candles", instId, bar, limit, after);
         var byTime = new TreeMap<String, Candle>();
         addCandles(byTime, values);
         List<Candle> candles = new ArrayList<>(byTime.values());
-        candleHistoryWriter.upsert(instId, bar, candles);
 
         String nextAfter = values.isArray() && !values.isEmpty()
                 ? values.get(values.size() - 1).path(0).asText(null)
