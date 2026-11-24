@@ -237,18 +237,32 @@ class OKXDemoGatewayTest {
         assertEquals("ALLTRADED", result.path("status").asText());
         Request post = requests.get(3);
         JsonNode body = mapper.readTree(post.body());
-        assertEquals("cross", body.path("tdMode").asText());
+        assertEquals("isolated", body.path("tdMode").asText());
         assertEquals("net", body.path("posSide").asText());
         assertEquals("buy", body.path("side").asText());
-        assertEquals("market", body.path("ordType").asText());
+        assertEquals("post_only", body.path("ordType").asText());
         assertEquals("1", body.path("sz").asText());
         assertEquals(CLID, body.path("clOrdId").asText());
         assertFalse(body.path("reduceOnly").asBoolean());
-        assertFalse(body.has("px"));
+        assertEquals("100.2", body.path("px").asText());
         assertEquals(Long.toString(CLOCK.millis() + 5000), post.header("expTime"));
         assertEquals(sign(post), post.header("OK-ACCESS-SIGN"));
         for (Request request : requests) assertEquals("1", request.header("x-simulated-trading"));
         assertNull(requests.get(1).header("OK-ACCESS-KEY"), "Public metadata must not receive credentials");
+    }
+
+    @Test void rejectsMarketPlacementAndMissingLimitPriceBeforeAnyHttp() {
+        ObjectNode market = intent().put("type", "MARKET");
+        ObjectNode missingPrice = intent();
+        missingPrice.remove("price");
+        assertEquals(400, error(() -> gateway.place(market)).getStatusCode().value());
+        assertEquals(400, error(() -> gateway.place(missingPrice)).getStatusCode().value());
+        assertTrue(requests.isEmpty());
+    }
+
+    @Test void previousMarketOrdersRemainReadable() {
+        reply("GET", LOOKUP, success(order("filled", "1", "100.5").replace("\"post_only\"", "\"market\"")));
+        assertEquals("MARKET", gateway.order(INST, UUID).path("type").asText());
     }
     @Test void acceptedPostFollowedByMissingDetailIsUncertainInsteadOfRejected() {
         missing();spec();config("net_mode","2");
@@ -263,8 +277,7 @@ class OKXDemoGatewayTest {
     @Test void closePlacementUsesActualContractQuantityAndReduceOnly() throws Exception {
         missing(); spec(); config("net_mode", "2");
         reply("POST", "/api/v5/trade/order", success("{\"ordId\":\"9988\",\"sCode\":\"0\"}"));
-        reply("GET", LOOKUP, success(order("live", "0", "").replace("\"buy\"", "\"sell\"").replace("\"market\"", "\"post_only\"")
-                .replace("\"px\":\"\"", "\"px\":\"100.2\"").replace("\"false\"", "\"true\"")));
+        reply("GET", LOOKUP, success(order("live", "0", "").replace("\"buy\"", "\"sell\"").replace("\"false\"", "\"true\"")));
         ObjectNode request = intent().put("direction", "SHORT").put("offset", "CLOSE").put("type", "LIMIT").put("price", new java.math.BigDecimal("100.2"));
         JsonNode result = gateway.place(request);
         JsonNode body = mapper.readTree(requests.get(3).body());
@@ -284,8 +297,7 @@ class OKXDemoGatewayTest {
     }
 
     @Test void makerRetryUsesPersistedExchangePriceAndNeverSendsAnotherPost() {
-        reply("GET", LOOKUP, success(order("live", "0", "").replace("\"market\"", "\"post_only\"")
-                .replace("\"px\":\"\"", "\"px\":\"100.2\"")));
+        reply("GET", LOOKUP, success(order("live", "0", "")));
         JsonNode result = gateway.place(intent().put("type", "LIMIT").put("price", 110).put("exchangePrice", new java.math.BigDecimal("100.2")));
         assertTrue(result.path("postOnly").asBoolean());
         assertEquals(1, requests.size());
@@ -294,8 +306,7 @@ class OKXDemoGatewayTest {
     @Test void exchangeCancelledMakerOrderDoesNotFallBackToMarket() throws Exception {
         missing(); spec(); config("net_mode", "2");
         reply("POST", "/api/v5/trade/order", success("{\"ordId\":\"9988\",\"sCode\":\"0\"}"));
-        reply("GET", LOOKUP, success(order("canceled", "0", "").replace("\"market\"", "\"post_only\"")
-                .replace("\"px\":\"\"", "\"px\":\"100.2\"")));
+        reply("GET", LOOKUP, success(order("canceled", "0", "")));
         JsonNode result = gateway.place(intent().put("type", "LIMIT").put("price", 110).put("exchangePrice", new java.math.BigDecimal("100.2")));
         assertEquals("CANCELLED", result.path("status").asText());
         assertEquals("100.2", mapper.readTree(requests.get(3).body()).path("px").asText());
@@ -303,7 +314,7 @@ class OKXDemoGatewayTest {
         assertEquals(1, requests.stream().filter(r -> r.method().equals("POST")).count());
     }
 
-    @Test void virtualCloseCanIncreaseExchangeNetExposureWithoutReduceOnly() throws Exception {
+    @Test void isolatedCloseAlwaysSetsReduceOnlyEvenWithLegacyIntentMetadata() throws Exception {
         missing(); spec(); config("net_mode", "2");
         reply("POST", "/api/v5/trade/order", success("{\"ordId\":\"9988\",\"sCode\":\"0\"}"));
         reply("GET", LOOKUP, success(order("filled", "1", "100.5").replace("\"buy\"", "\"sell\"")));
@@ -313,38 +324,23 @@ class OKXDemoGatewayTest {
 
         JsonNode body = mapper.readTree(requests.get(3).body());
         assertEquals("sell", body.path("side").asText());
+        assertEquals("isolated", body.path("tdMode").asText());
         assertTrue(body.path("reduceOnly").isBoolean());
-        assertFalse(body.path("reduceOnly").asBoolean());
+        assertTrue(body.path("reduceOnly").asBoolean());
         assertFalse(body.has("exchangeReduceOnly"), "Internal execution metadata must not be sent to OKX");
         assertEquals("ALLTRADED", result.path("status").asText());
     }
 
-    @Test void committedVirtualCloseRetryMatchesActualExchangeReduceOnlyWithoutPosting() {
+    @Test void committedLegacyCloseWithoutReduceOnlyCannotBeReused() {
         reply("GET", LOOKUP, success(order("filled", "1", "100.5").replace("\"buy\"", "\"sell\"")));
-
-        JsonNode result = gateway.place(intent().put("direction", "SHORT").put("offset", "CLOSE")
-                .put("exchangeReduceOnly", false));
-
-        assertEquals("9988", result.path("orderId").asText());
-        assertFalse(result.path("reduceOnly").asBoolean());
-        assertEquals(1, requests.size());
-    }
-
-    @Test void reusedClientIdWithDifferentResolvedReduceOnlyIsConflict() {
-        reply("GET", LOOKUP, success(order("live", "0", "").replace("\"false\"", "\"true\"")));
-
-        assertEquals(409, error(() -> gateway.place(intent().put("offset", "CLOSE")
+        assertEquals(409, error(() -> gateway.place(intent().put("direction", "SHORT").put("offset", "CLOSE")
                 .put("exchangeReduceOnly", false))).getStatusCode().value());
         assertEquals(1, requests.size());
     }
 
-    @Test void explicitExchangeReduceOnlyCanOverrideVirtualOpenForIdempotentRetry() {
-        reply("GET", LOOKUP, success(order("filled", "1", "100.5").replace("\"false\"", "\"true\"")));
-
-        JsonNode result = gateway.place(intent().put("exchangeReduceOnly", true));
-
-        assertEquals("9988", result.path("orderId").asText());
-        assertTrue(result.path("reduceOnly").asBoolean());
+    @Test void existingCrossOrderCannotSatisfyAnIsolatedIntent() {
+        reply("GET", LOOKUP, success(order("live", "0", "").replace("\"isolated\"", "\"cross\"")));
+        assertEquals(409, error(() -> gateway.place(intent())).getStatusCode().value());
         assertEquals(1, requests.size());
     }
 
@@ -405,7 +401,7 @@ class OKXDemoGatewayTest {
         missing(); spec(); config("net_mode", "1");
         var failure = error(() -> gateway.place(intent()));
         assertEquals(409, failure.getStatusCode().value());
-        assertTrue(failure.getReason().contains("网页"));
+        assertTrue(failure.getReason().contains("逐仓永续"));
     }
 
     @Test void itemRejectionOverridesTopLevelBatchFailureWithoutLeakingMessage() {
@@ -680,7 +676,7 @@ class OKXDemoGatewayTest {
     }
     private ObjectNode intent() {
         return mapper.createObjectNode().put("clientOrderId", UUID).put("instId", INST)
-                .put("direction", "LONG").put("offset", "OPEN").put("type", "MARKET").put("volume", 1);
+                .put("direction", "LONG").put("offset", "OPEN").put("type", "LIMIT").put("price", new java.math.BigDecimal("100.2")).put("volume", 1);
     }
     private void reply(String method, String path, String body) { replies.add(new Reply(method, path, 200, body, null)); }
     private void missing() { reply("GET", LOOKUP, "{\"code\":\"51603\",\"data\":[]}"); }
@@ -695,9 +691,9 @@ class OKXDemoGatewayTest {
     }
     private String order(String state, String traded, String average) {
         return "{\"ordId\":\"9988\",\"clOrdId\":\"" + CLID + "\",\"instId\":\"" + INST
-                + "\",\"side\":\"buy\",\"ordType\":\"market\",\"px\":\"\",\"sz\":\"1\",\"accFillSz\":\"" + traded
+                + "\",\"side\":\"buy\",\"ordType\":\"post_only\",\"px\":\"100.2\",\"sz\":\"1\",\"accFillSz\":\"" + traded
                 + "\",\"avgPx\":\"" + average + "\",\"state\":\"" + state
-                + "\",\"reduceOnly\":\"false\",\"cTime\":\"1791627630000\",\"uTime\":\"1791627630456\"}";
+                + "\",\"tdMode\":\"isolated\",\"reduceOnly\":\"false\",\"cTime\":\"1791627630000\",\"uTime\":\"1791627630456\"}";
     }
     private String sign(Request request) throws Exception {
         Mac mac = Mac.getInstance("HmacSHA256"); mac.init(new SecretKeySpec(SECRET.getBytes(StandardCharsets.UTF_8), "HmacSHA256"));

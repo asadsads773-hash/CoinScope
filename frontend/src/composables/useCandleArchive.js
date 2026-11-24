@@ -1,9 +1,9 @@
 import { onBeforeUnmount, onMounted, watch } from 'vue'
 import api from '../utils/api'
-import { queueStreamCandles, streamCandleBars } from '../utils/streamArchive'
 import { isValidInstrument } from '../utils/instruments'
 import { useMarketStore } from '../stores/market'
 
+const streamCandleBars = Object.freeze(['15m', '1H', '4H', '1W'])
 const PUBLIC_PATH = import.meta.env.VITE_OKX_WS_URL || '/okx-ws/ws/v5/public'
 const CANDLE_PATH = import.meta.env.VITE_OKX_CANDLE_WS_URL || PUBLIC_PATH.replace(/\/public\/?$/, '/business')
 const WS_URL = /^wss?:\/\//i.test(CANDLE_PATH) ? CANDLE_PATH
@@ -111,7 +111,6 @@ export function useCandleArchive(resolveInstIds) {
         const instId = message.arg?.instId
         const bar = message.arg?.channel?.replace(/^candle/, '')
         if (!instIds().includes(instId) || !streamCandleBars.includes(bar) || !Array.isArray(message.data)) return
-        queueStreamCandles(instId, bar, message.data)
         for (const row of message.data) market.applyStreamCandle(instId, bar, row)
       } catch { /* Ignore protocol messages. */ }
     })

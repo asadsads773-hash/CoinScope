@@ -96,7 +96,7 @@ public class QuantTradingService {
         if ((boundary - interval - after.toEpochMilli()) / interval > 300) {
             throw dataError("实时策略中断超过 300 根 K 线，已停止；请重新启动以预热指标。");
         }
-        List<Candle> candles = usable(market.getHistoryPage(instId, "1M", bar, null, 300, "auto").candles(), null, boundary)
+        List<Candle> candles = usable(market.getQuantHistoryPage(instId, bar, null, 300, "auto").candles(), null, boundary)
                 .stream().filter(candle -> timestamp(candle).isAfter(after)).toList();
         if (candles.isEmpty() || timestamp(candles.getLast()).toEpochMilli() != boundary - interval) {
             // The public feed may publish the just-closed bar a few seconds later.
@@ -161,7 +161,7 @@ public class QuantTradingService {
 
     private CandleHistoryPage readPage(QuantBacktestRequest request, Long before, String source) {
         try {
-            return market.getHistoryPage(request.instId(), "1M", request.bar(), before, 300, source);
+            return market.getQuantHistoryPage(request.instId(), request.bar(), before, 300, source);
         } catch (ResponseStatusException exception) {
             throw new ResponseStatusException(HttpStatus.BAD_GATEWAY,
                     "历史行情暂不可用，回测尚未运行。请稍后重试。", exception);

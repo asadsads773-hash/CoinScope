@@ -1,6 +1,5 @@
 package com.stockvision.crypto;
 
-import static com.stockvision.storage.LifecycleTestSupport.activeLifecycle;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
@@ -43,7 +42,7 @@ class CryptoMarketDataServicePaginationTest {
         client = mock(OkxPublicClient.class);
         reader = mock(CandleHistoryReader.class);
         writer = mock(CryptoCandleHistoryWriter.class);
-        service = new CryptoMarketDataService(client, reader, writer, mock(CryptoTickerSnapshotWriter.class), activeLifecycle(),
+        service = new CryptoMarketDataService(client, reader, writer, mock(CryptoTickerSnapshotWriter.class),
                 Clock.fixed(NOW, ZoneOffset.UTC));
     }
 

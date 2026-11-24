@@ -44,6 +44,7 @@ public class AuthSecurityConfiguration {
     @Bean SecurityFilterChain securityFilterChain(HttpSecurity http, CsrfTokenRepository csrf,
             SecurityContextRepository contexts, ObjectMapper mapper, TradingAuthorization trading) throws Exception {
         return http
+                .headers(headers -> headers.contentSecurityPolicy(csp -> csp.policyDirectives("default-src 'none'; frame-ancestors 'none'")))
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers("/api/auth/session", "/api/auth/login", "/actuator/health", "/error").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/quant/live/instruments/*").authenticated()

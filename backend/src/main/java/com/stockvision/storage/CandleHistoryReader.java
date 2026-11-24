@@ -30,4 +30,9 @@ public class CandleHistoryReader {
     public boolean existsBefore(String instId,String bar,long before) {
         return !readDescending(instId,bar,before,1).isEmpty();
     }
+    public List<Candle> readServerDescending(String instId, String bar, Long before, int limit) {
+        // The legacy table stores no data-source marker.
+        if (tiered == null || lifecycle.phase(instId) != MarketHistoryLifecycle.Phase.ACTIVE) return List.of();
+        return tiered.read(instId, bar, before, limit, true);
+    }
 }

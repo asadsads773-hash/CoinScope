@@ -56,6 +56,9 @@ public class TieredCandleStore {
         });
     }
     public List<Candle> read(String code, String bar, Long before, int limit) {
+        return read(code, bar, before, limit, false);
+    }
+    List<Candle> read(String code, String bar, Long before, int limit, boolean serverOnly) {
         long id = instrument(code); int interval = interval(bar);
         var hot = jdbc.query("SELECT " + StoredCandle.COLUMNS + " FROM market_candle_hot WHERE instrument_id=? AND interval_id=? AND price_basis=0"
                 + (before == null ? "" : " AND open_time<?") + " ORDER BY open_time DESC LIMIT " + limit,
@@ -69,7 +72,8 @@ public class TieredCandleStore {
             if (hot.size() < limit) throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "历史数据库暂不可用，请稍后重试。", ex);
         }
         hot.forEach(row -> merged.merge(row.openTime(), row, (a,b) -> a.version() > b.version() ? a : b));
-        return merged.values().stream().limit(limit).map(StoredCandle::toCandle).toList();
+        return merged.values().stream().filter(row -> !serverOnly || row.source() == 1)
+                .limit(limit).map(StoredCandle::toCandle).toList();
     }
     public void write(String code, String bar, List<Candle> values, int source) {
         if (values.isEmpty()) return;

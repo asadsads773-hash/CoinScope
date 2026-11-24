@@ -123,15 +123,14 @@ class QuantLivePortfolioTest {
         assertThrows(com.stockvision.common.TransientReadException.class, () -> portfolio.requireManaged(book, false));
     }
 
-    @Test void stoppedSiblingResidualStillContributesToNetBookAndSharedCloseRouting() {
+    @Test void stoppedSiblingResidualStillContributesAndBlocksExclusiveRouting() {
         Session a = session("owner-a", "RUNNING"), stopped = session("owner-b", "STOPPED");
         own(a, order("a-open", "LONG", "1", "1", "ALLTRADED"), null);
         own(stopped, order("stopped-open", "SHORT", "0.4", "0.4", "ALLTRADED"), null);
         var book = portfolio.refresh(SYMBOL, snapshot("0.6"));
         decimal("0.6", book.managed()); decimal("-0.4", book.own(stopped));
         assertDoesNotThrow(() -> portfolio.requireManaged(book, true));
-        ObjectNode routed = route(a, intent("a-close", "SHORT", "CLOSE", "0.5"), book);
-        assertFalse(routed.path("exchangeReduceOnly").asBoolean());
+        assertThrows(com.stockvision.common.TransientReadException.class, () -> portfolio.requireExclusive(book, a));
     }
 
     @Test void exclusiveCloseIsReduceOnlyButCannotExceedOwnPositionOrUseWrongDirection() {
@@ -144,13 +143,13 @@ class QuantLivePortfolioTest {
         assertConflict(() -> route(a, intent("wrong-side", "LONG", "CLOSE", "0.1"), book));
     }
 
-    @Test void sharedVirtualLongAndShortCanCloseWithoutAccountReduceOnlyFlag() {
+    @Test void sharedLegacyStrategiesMustPauseNewOrders() {
         Session a = session("owner-a", "RUNNING"), b = session("owner-b", "RUNNING");
         own(a, order("a-open", "LONG", "1", "1", "ALLTRADED"), null);
         own(b, order("b-open", "SHORT", "1", "1", "ALLTRADED"), null);
         var book = portfolio.refresh(SYMBOL, snapshot("0"));
-        assertFalse(route(a, intent("a-close", "SHORT", "CLOSE", "0.5"), book).path("exchangeReduceOnly").asBoolean());
-        assertFalse(route(b, intent("b-close", "LONG", "CLOSE", "0.5"), book).path("exchangeReduceOnly").asBoolean());
+        assertThrows(com.stockvision.common.TransientReadException.class, () -> portfolio.requireExclusive(book, a));
+        assertThrows(com.stockvision.common.TransientReadException.class, () -> portfolio.requireExclusive(book, b));
         verify(gateway, never()).place(any());
     }
 
@@ -246,13 +245,13 @@ class QuantLivePortfolioTest {
                 .put("offset", offset).put("type", "LIMIT").put("volume", new BigDecimal(volume)).put("price", new BigDecimal("60000"));
     }
     private ObjectNode order(String client, String direction, String volume, String traded, String status) {
-        return intent(client, direction, "OPEN", volume).put("orderId", "exchange-" + client)
+        return intent(client, direction, "OPEN", volume).put("orderId", "exchange-" + client).put("marginMode", "isolated")
                 .put("traded", new BigDecimal(traded)).put("status", status).put("createdAt", NOW.toString())
                 .put("updatedAt", NOW.toString()).put("gatewayName", "OKX_DEMO");
     }
     private ObjectNode snapshot(String actual, JsonNode... orders) {
         ObjectNode result = mapper.createObjectNode();
-        result.putArray("positions").addObject().put("instId", SYMBOL).put("posSide", "net").put("volume", new BigDecimal(actual));
+        result.putArray("positions").addObject().put("instId", SYMBOL).put("posSide", "net").put("marginMode", "isolated").put("volume", new BigDecimal(actual));
         ArrayNode array = result.putArray("orders"); for (JsonNode order : orders) array.add(order.deepCopy());
         result.putArray("trades"); result.putNull("account"); return result;
     }

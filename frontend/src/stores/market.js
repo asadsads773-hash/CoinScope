@@ -2,7 +2,6 @@ import { defineStore } from 'pinia'
 import { onScopeDispose, ref } from 'vue'
 import api from '../utils/api'
 import { isRemovedInstrument, isValidInstrument, normalizeInstId } from '../utils/instruments'
-import { archiveError } from '../utils/streamArchive'
 import { accountWatchlistKeys, claimLegacyWatchlist } from '../utils/accountStorage.js'
 import { expireSession, getCurrentUser, refreshSession } from '../utils/authSession.js'
 
@@ -362,5 +361,5 @@ export const useMarketStore = defineStore('market', () => {
     if (typeof window !== 'undefined') { enqueueWatchlist([...removed].filter(isValidInstrument), 'remove'); void syncSavedWatchlist() }
   }
 
-  return { watchlist, watchlistSyncError, watchlistSyncing, watchlistHistory, tickers, streamCandles, fundingRates, turnovers, metricErrors, persistenceError: archiveError, loading, error, lastUpdated, feedMode, fetchTickers, applyStreamTicker, applyStreamCandle, applyRestCandles, commitStreamUpdate, addInstrument, removeInstrument, removeInstruments, syncWatchlist, syncSavedWatchlist }
+  return { watchlist, watchlistSyncError, watchlistSyncing, watchlistHistory, tickers, streamCandles, fundingRates, turnovers, metricErrors, loading, error, lastUpdated, feedMode, fetchTickers, applyStreamTicker, applyStreamCandle, applyRestCandles, commitStreamUpdate, addInstrument, removeInstrument, removeInstruments, syncWatchlist, syncSavedWatchlist }
 })

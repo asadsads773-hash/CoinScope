@@ -13,19 +13,22 @@ export function quantLiveReconciliation(session, current = true) {
   const input = session?.reconciliation || {}
   const actual = current ? numeric(input.actualNetContracts) : null
   const managed = numeric(input.managedNetContracts)
+  const sessionManaged = numeric(input.sessionManagedNetContracts)
   const difference = numeric(input.differenceContracts)
   const checkedAt = current && typeof input.checkedAt === 'string' && Number.isFinite(Date.parse(input.checkedAt)) ? input.checkedAt : null
   const available = current && ['MATCHED', 'EXTERNAL_CHANGE'].includes(input.status)
     && actual !== null && managed !== null && difference !== null && checkedAt !== null
   if (!available) return {
     status: 'UNAVAILABLE', actualNetContracts: checkedAt ? actual : null, managedNetContracts: null,
-    differenceContracts: null, checkedAt, externalFlat: false, canConfirmFlat: false,
+    differenceContracts: null, sessionManagedNetContracts: sessionManaged, checkedAt, externalFlat: false, canConfirmFlat: false,
     message: current && input.message ? input.message : '账户持仓暂未核对，实际净仓等待更新。',
   }
-  const externalFlat = input.status === 'EXTERNAL_CHANGE' && actual === 0 && managed !== 0 && difference !== 0
+  const externalFlat = input.status === 'EXTERNAL_CHANGE' && actual === 0
+    && (input.canConfirmFlat === true || input.exchangeFlat === true && managed !== 0
+      || input.exchangeFlat == null && managed !== 0 && difference !== 0)
   return {
     status: input.status, actualNetContracts: actual, managedNetContracts: managed,
-    differenceContracts: difference, checkedAt, externalFlat, canConfirmFlat: externalFlat && input.canConfirmFlat === true,
+    differenceContracts: difference, sessionManagedNetContracts: sessionManaged, checkedAt, externalFlat, canConfirmFlat: externalFlat && input.canConfirmFlat === true,
     message: input.message || (externalFlat
       ? '交易所已显示空仓，策略账本仍有历史归属。暂停新交易并等待核对。'
       : input.status === 'EXTERNAL_CHANGE' ? '交易所净仓与策略账本存在差异，暂停新交易并等待核对。' : '账户持仓核对一致。'),

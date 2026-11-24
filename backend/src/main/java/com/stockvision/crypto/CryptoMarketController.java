@@ -1,7 +1,7 @@
 package com.stockvision.crypto;
 
 import java.util.List;
-import java.util.Map;
+import org.springframework.http.HttpStatus;
 
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -10,6 +10,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.ResponseStatus;
 
 @RestController
 @RequestMapping("/api/crypto")
@@ -72,8 +73,10 @@ public class CryptoMarketController {
     }
 
     @PostMapping("/stream/archive")
-    public Map<String, Integer> archiveStream(@RequestBody CryptoMarketDataService.StreamBatch batch) {
-        return marketDataService.saveStreamData(batch);
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void archiveStream(@RequestBody CryptoMarketDataService.StreamBatch batch) {
+        // Older browser builds still send these batches. Only server-fetched prices enter the archive.
+        marketDataService.validateStreamBatch(batch);
     }
 
     @GetMapping("/history/import")

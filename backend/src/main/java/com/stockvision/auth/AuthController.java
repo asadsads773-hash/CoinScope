@@ -63,9 +63,14 @@ public class AuthController {
     public SessionState login(@RequestBody JsonNode input, HttpServletRequest request, HttpServletResponse response) {
         response.setHeader(HttpHeaders.CACHE_CONTROL, "no-store");
         if (input == null || !input.isObject() || input.size() != 2 || !input.path("username").isTextual()
-                || !input.path("password").isTextual() || input.path("username").asText().length() > 64
-                || input.path("password").asText().length() > 256) {
+                || !input.path("password").isTextual()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "请提供文本格式的账号和密码。");
+        }
+        if (input.path("username").asText().length() > 64) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "账号长度不得超过 64 个字符。");
+        }
+        if (input.path("password").asText().length() > 256) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "密码长度不得超过 256 个字符。");
         }
         String key = request.getRemoteAddr();
         long now = Instant.now().getEpochSecond();

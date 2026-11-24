@@ -26,9 +26,13 @@ final class QuantLivePortfolio {
         this.repository = repository; this.gateway = gateway; this.mapper = mapper; this.clock = clock;
     }
     record Book(String symbol, ObjectNode snapshot, List<Session> sessions, Map<String, BigDecimal> positions,
-                Set<String> clients, BigDecimal actual, BigDecimal managed, boolean uncertain, Set<String> absent) {
+                Set<String> clients, BigDecimal actual, BigDecimal managed, boolean exchangeFlat,
+                boolean incompatibleMargin, boolean uncertain, Set<String> absent) {
         BigDecimal own(Session session) { return positions.getOrDefault(session.sessionId(), BigDecimal.ZERO); }
         BigDecimal difference() { return actual.subtract(managed); }
+        boolean holdsOwnership(Session session) {
+            return !Set.of("STOPPED", "ERROR").contains(session.status()) || own(session).signum() != 0;
+        }
         boolean hasOpenOrders() {
             for (JsonNode order : snapshot.path("orders")) if (open(order)) return true;
             return false;
@@ -79,14 +83,29 @@ final class QuantLivePortfolio {
         ArrayNode orders = mapper.createArrayNode(); visible.values().forEach(orders::add);
         snapshot.set("orders", orders);
         BigDecimal actual = BigDecimal.ZERO;
+        boolean exchangeFlat = true;
+        boolean incompatibleMargin = false;
         for (JsonNode position : raw.path("positions")) if (symbol.equals(position.path("instId").asText())) {
-            actual = actual.add(number(position, "volume"));
+            BigDecimal volume = number(position, "volume");
+            actual = actual.add(volume);
+            if (volume.signum() != 0) {
+                exchangeFlat = false;
+                incompatibleMargin |= !OKXDemoGateway.MARGIN_MODE.equals(position.path("marginMode").asText());
+            }
         }
+        incompatibleMargin |= visible.values().stream().anyMatch(order -> open(order)
+                && !OKXDemoGateway.MARGIN_MODE.equals(order.path("marginMode").asText()));
         BigDecimal managed = positions.values().stream().reduce(BigDecimal.ZERO, BigDecimal::add);
-        return new Book(symbol, snapshot, sessions, positions, Set.copyOf(clients), actual, managed, uncertain, Set.copyOf(absent));
+        return new Book(symbol, snapshot, sessions, positions, Set.copyOf(clients), actual, managed,
+                exchangeFlat, incompatibleMargin, uncertain, Set.copyOf(absent));
     }
 
     void requireManaged(Book book, boolean starting) {
+        if (book.incompatibleMargin()) {
+            String message = "此合约存在全仓或保证金模式未知的持仓或挂单，处理后才能执行逐仓策略。";
+            if (starting) throw conflict(message);
+            throw new com.stockvision.common.TransientReadException(message);
+        }
         for (JsonNode order : book.snapshot().path("orders")) if (open(order)
                 && !book.clients().contains(order.path("clientOrderId").asText())) {
             if (!starting) throw new com.stockvision.common.TransientReadException("发现手动或无归属挂单，暂停新交易并等待处理；不会自动撤销外部委托。");
@@ -99,6 +118,17 @@ final class QuantLivePortfolio {
         if (book.uncertain()) {
             if (!starting) throw new com.stockvision.common.TransientReadException("策略委托结果尚未确认，等待交易所核对。");
             throw conflict("此品种仍有结果待确认的策略委托，请等待核对完成后重试。");
+        }
+    }
+
+    void requireExclusive(Book book, Session current) {
+        boolean occupied = book.sessions().stream()
+                .filter(other -> current == null || !current.sessionId().equals(other.sessionId()))
+                .anyMatch(book::holdsOwnership);
+        if (occupied) {
+            String message = "此合约已有运行中的策略或其他策略留仓，处理后才能执行新委托。";
+            if (current == null) throw conflict(message);
+            throw new com.stockvision.common.TransientReadException(message);
         }
     }
 
@@ -159,12 +189,7 @@ final class QuantLivePortfolio {
                 throw conflict("平仓数量超过此策略自身可用虚拟持仓，不能平掉其他策略仓位。");
             }
         }
-        boolean siblings = book.sessions().stream().anyMatch(other -> !other.sessionId().equals(session.sessionId())
-                && (!Set.of("STOPPED", "ERROR").contains(other.status()) || book.own(other).signum() != 0));
-        boolean reduces = book.actual().signum() != 0 && buy == (book.actual().signum() < 0)
-                && quantity.compareTo(book.actual().abs()) <= 0;
-        // Shared-net reduce-only orders can otherwise be cancelled/shrunk by a sibling's later execution.
-        routed.put("exchangeReduceOnly", close && !siblings && reduces);
+        routed.put("exchangeReduceOnly", close);
         repository.saveIntent(session, client, routed);
         return routed;
     }
@@ -173,7 +198,10 @@ final class QuantLivePortfolio {
         return repository.links(session).stream().map(QuantLiveRepository.Owned::order).filter(java.util.Objects::nonNull)
                 .map(QuantLivePortfolio::signedFill).reduce(BigDecimal.ZERO, BigDecimal::add);
     }
-    BigDecimal positionUnits(Session session) { return position(session).divide(session.unitVolume(), MathContext.DECIMAL128); }
+    BigDecimal positionUnits(Session session, BigDecimal contracts) {
+        BigDecimal units = contracts.divide(session.unitVolume(), MathContext.DECIMAL128).stripTrailingZeros();
+        return units.scale() < 0 ? units.setScale(0) : units;
+    }
 
     private static BigDecimal signedFill(JsonNode order) {
         BigDecimal filled = number(order, "traded");

@@ -57,6 +57,9 @@ const setupReconciliation = computed(() => quantLiveReconciliation(
   sessions.value.find(item => item.instId === form.instId), accountSnapshotFresh.value,
 ))
 const setupHasActiveSessions = computed(() => activeSessions.value.some(item => item.instId === form.instId))
+const setupHasManagedPosition = computed(() => sessions.value.some(item =>
+  item.instId === form.instId && Number(item.reconciliation?.sessionManagedNetContracts || 0) !== 0,
+))
 const sessionOrders = computed(() => [...(session.value?.orders || [])].sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt)))
 const sessionTrades = computed(() => {
   const ids = new Set(sessionOrders.value.map(order => order.orderId))
@@ -76,7 +79,10 @@ const connectionHint = computed(() => {
   if (stateError.value) return '账户状态暂未更新，请重试连接后启动。'
   if (!connection.value.configured) return '先连接 OKX 模拟盘，账户就绪后即可启动策略。'
   if (!connection.value.connected) return connection.value.message || '模拟盘尚未连接，请检查服务端配置后重试。'
+  if (connection.value.acctLv && !['2', '3'].includes(connection.value.acctLv)) return '请在 OKX 模拟盘选择支持逐仓永续的账户模式。'
   if (!netMode.value) return '账户需使用单向持仓模式（net），请在 OKX 模拟盘调整后重试连接。'
+  if (setupHasActiveSessions.value) return '该合约已有运行中的策略。'
+  if (setupHasManagedPosition.value && setupReconciliation.value.status === 'MATCHED') return '该合约还有已停止策略的留仓。'
   return ''
 })
 const connectionActionLabel = computed(() => !tradingAllowed.value ? '无交易权限' : stateLoading.value
@@ -249,9 +255,9 @@ async function confirmFlatPosition() {
   actionError.value = ''
   feedback.value = ''
   try {
-    await api.post(`/quant/live/reconciliation/${encodeURIComponent(symbol)}/confirm-flat`, {}, { headers: paperAccountHeaders(), timeout: 30000 })
+    const response = await api.post(`/quant/live/reconciliation/${encodeURIComponent(symbol)}/confirm-flat`, {}, { headers: paperAccountHeaders(), timeout: 30000 })
     if (disposed) return
-    feedback.value = `${symbol} 已确认空仓，保留历史成交。现在可以重新启动策略。`
+    feedback.value = response.data?.message || `${symbol} 已确认空仓，历史成交已归档。`
     await loadState()
   } catch (error) {
     if (!disposed) {
@@ -266,8 +272,14 @@ async function stopStrategy(current) {
   actionError.value = ''
   feedback.value = ''
   try {
-    await api.post(`/quant/live/sessions/${encodeURIComponent(current.sessionId)}/stop`, {}, { headers: paperAccountHeaders(), timeout: 60000 })
+    const response = await api.post(`/quant/live/sessions/${encodeURIComponent(current.sessionId)}/stop`, {}, { headers: paperAccountHeaders(), timeout: 60000 })
     if (disposed) return
+    if (response.data?.sessionId === current.sessionId) {
+      liveState.value = {
+        ...liveState.value,
+        sessions: sessions.value.map(item => item.sessionId === current.sessionId ? { ...item, ...response.data } : item),
+      }
+    }
     feedback.value = '已提交停止，策略挂单与保护单将撤销，已成交持仓保留。'
     await loadState()
   } catch (error) { if (!disposed) actionError.value = readableError(error, '停止操作未确认，请刷新状态后重试。') }
@@ -328,11 +340,11 @@ OKX_DEMO_PASSPHRASE=你的模拟盘 Passphrase</pre><p>保存后在项目目录�
           <template v-if="parameterGroups.risk.length"><div class="quant-section-label">波动率与仓位控制</div><div class="quant-fields quant-fields-two"><label v-for="parameter in parameterGroups.risk" :key="parameter.key" class="quant-field"><span>{{ quantLiveParameterLabel(template.id, parameter) }}</span><input v-model="parameters[parameter.key]" type="number" :min="parameter.min" :max="parameter.max" :step="parameter.type === 'integer' ? 1 : 'any'" required /></label></div><p class="quant-field-hint">目标波动率按年化百分比填写；0 关闭缩放。仓位按相对策略单位缩放，并受最大单位数与合约数量规格限制。</p></template>
           <p v-if="template?.parameters?.some(item => item.key === 'fixed_size')" class="quant-field-hint">「每次交易单位数」在委托时按上方合约张数换算。</p>
           <p class="quant-field-hint quant-warmup-note">启动时先用已收盘历史 K 线预热；预热不下单，随后按实时信号交易。</p>
-          <p class="quant-field-hint">普通开平仓只挂单等成交；未成交或被取消时不会改市价追单。已有触发单仍按市价执行。</p>
+          <p class="quant-field-hint">开仓、平仓和条件触发后的委托均使用限价只挂单（Maker）。</p>
         </fieldset>
         <div v-if="setupReconciliation.status === 'EXTERNAL_CHANGE'" class="quant-reconciliation-notice" role="status">
           <strong>{{ setupReconciliation.externalFlat ? '当前合约已空仓，历史账本待确认' : '当前合约持仓待核对' }}</strong>
-          <p>OKX 净仓 {{ quantity(setupReconciliation.actualNetContracts) }} 张，策略账本 {{ quantity(setupReconciliation.managedNetContracts) }} 张。</p>
+          <p>账户合约净仓 {{ quantity(setupReconciliation.actualNetContracts) }} 张，账户策略账本合计 {{ quantity(setupReconciliation.managedNetContracts) }} 张。</p>
           <template v-if="setupReconciliation.canConfirmFlat">
             <p>确认后会保留历史成交，并以当前空仓作为新策略的起点。</p>
             <button class="outline-action" type="button" :disabled="confirmingFlat || starting || Boolean(stoppingId)" @click="confirmFlatPosition">{{ confirmingFlat ? '正在确认…' : '确认空仓并归档旧账本' }}</button>
@@ -340,7 +352,7 @@ OKX_DEMO_PASSPHRASE=你的模拟盘 Passphrase</pre><p>保存后在项目目录�
           <p v-else-if="setupReconciliation.externalFlat && setupHasActiveSessions">请先停止此合约的活动实例，等待挂单核对完成。</p>
           <p v-else>{{ setupReconciliation.message }}</p>
         </div>
-        <div class="quant-run-action"><p v-if="connectionHint" class="quant-start-hint" role="status">{{ connectionHint }}</p><p v-else-if="validation" class="quant-validation" role="status">{{ validation }}</p><button class="primary-action quant-run-button" type="submit" :disabled="!canStart"><AppIcon :name="starting ? 'clock' : 'command'" />{{ starting ? '正在启动…' : '启动实时策略' }}<AppIcon v-if="!starting" name="arrowRight" /></button><p class="quant-run-note">OKX 模拟盘 · 单向持仓 · 全仓 · 普通委托只挂单（Maker）</p></div>
+        <div class="quant-run-action"><p v-if="connectionHint" class="quant-start-hint" role="status">{{ connectionHint }}</p><p v-else-if="validation" class="quant-validation" role="status">{{ validation }}</p><button class="primary-action quant-run-button" type="submit" :disabled="!canStart"><AppIcon :name="starting ? 'clock' : 'command'" />{{ starting ? '正在启动…' : '启动实时策略' }}<AppIcon v-if="!starting" name="arrowRight" /></button><p class="quant-run-note">OKX 模拟盘 · 单向持仓 · 逐仓 · 限价只挂单（Maker）</p></div>
       </form>
 
       <section class="quant-results" aria-label="实时策略运行">
@@ -357,8 +369,8 @@ OKX_DEMO_PASSPHRASE=你的模拟盘 Passphrase</pre><p>保存后在项目目录�
           <div class="quant-runtime-heading"><div><h3>{{ session.strategyName }}</h3><p>{{ session.instId }}<span>{{ barLabel(session.bar) }}</span><span :title="session.sessionId">实例 {{ shortSessionId(session.sessionId) }}</span></p></div><button v-if="activeLiveSession(session)" type="button" class="quant-stop-button" :aria-label="instanceActionLabel('停止', session)" :disabled="Boolean(stoppingId) || starting" @click="stopStrategy(session)"><AppIcon name="close" />{{ stoppingId === session.sessionId || session.status === 'STOPPING' ? '正在停止…' : '停止策略' }}</button><span v-else :class="['quant-session-status', `status-${String(session.status).toLowerCase()}`]">{{ liveStatusLabels[session.status] || session.status }}</span></div>
           <p :class="['quant-runtime-message', { negative: ['ERROR', 'FAILED'].includes(session.status) }]" role="status">{{ session.message || (session.status === 'RUNNING' ? '正在接收实时行情，等待策略交易信号。' : '策略状态已同步。') }}</p>
           <div v-if="reconciliation.status !== 'MATCHED'" :class="['quant-reconciliation-notice', { unavailable: reconciliation.status === 'UNAVAILABLE' }]" role="status"><strong>{{ reconciliation.externalFlat ? '交易所已显示空仓' : reconciliation.status === 'EXTERNAL_CHANGE' ? '账户持仓待核对' : '账户持仓等待更新' }}</strong><p>{{ reconciliation.message }}</p><p v-if="reconciliation.status === 'EXTERNAL_CHANGE'">策略账本保留历史成交归属，账本数字不代表当前交易所持仓。</p></div>
-          <dl class="quant-runtime-data"><div><dt>账户实际净仓</dt><dd>{{ quantity(reconciliation.actualNetContracts) }} <small>张</small></dd></div><div><dt>策略账本持仓（历史）</dt><dd>{{ quantity(session.positionUnits) }} <small>单位</small></dd></div><div><dt>持仓核对时间</dt><dd>{{ dateTime(reconciliation.checkedAt) }}</dd></div><div><dt>最新收盘 K 线</dt><dd>{{ dateTime(session.lastBarTime) }}</dd></div><div><dt>最新实时报价</dt><dd>{{ dateTime(session.lastTickTime) }}</dd></div><div><dt>折算每策略单位</dt><dd>{{ quantity(session.unitVolume) }} <small>张</small></dd></div><div><dt>策略委托</dt><dd>{{ sessionOrders.length }} <small>笔</small></dd></div><div><dt>开始时间</dt><dd>{{ dateTime(session.createdAt) }}</dd></div></dl>
-          <div v-if="waitingStops.length" class="quant-trigger-orders"><h4>等待触发委托 <span>{{ waitingStops.length }} 笔</span></h4><ul><li v-for="order in waitingStops" :key="order.stopId"><span :class="order.direction === 'LONG' ? 'positive' : 'negative'">{{ order.direction === 'LONG' ? '买入' : '卖出' }}</span><span>触发价 {{ quantity(order.price) }} USDT</span><span>{{ quantity(order.volume) }} 张</span></li></ul><p>行情触及触发价后，由策略提交模拟盘市价委托。</p></div>
+          <dl class="quant-runtime-data"><div><dt>账户合约净仓</dt><dd>{{ quantity(reconciliation.actualNetContracts) }} <small>张</small></dd></div><div><dt>本策略管理仓位</dt><dd>{{ quantity(reconciliation.sessionManagedNetContracts) }} <small>张</small></dd></div><div><dt>策略账本持仓（历史）</dt><dd>{{ quantity(session.positionUnits) }} <small>单位</small></dd></div><div><dt>持仓核对时间</dt><dd>{{ dateTime(reconciliation.checkedAt) }}</dd></div><div><dt>最新收盘 K 线</dt><dd>{{ dateTime(session.lastBarTime) }}</dd></div><div><dt>最新实时报价</dt><dd>{{ dateTime(session.lastTickTime) }}</dd></div><div><dt>折算每策略单位</dt><dd>{{ quantity(session.unitVolume) }} <small>张</small></dd></div><div><dt>策略委托</dt><dd>{{ sessionOrders.length }} <small>笔</small></dd></div><div><dt>开始时间</dt><dd>{{ dateTime(session.createdAt) }}</dd></div></dl>
+          <div v-if="waitingStops.length" class="quant-trigger-orders"><h4>等待触发委托 <span>{{ waitingStops.length }} 笔</span></h4><ul><li v-for="order in waitingStops" :key="order.stopId"><span :class="order.direction === 'LONG' ? 'positive' : 'negative'">{{ order.direction === 'LONG' ? '买入' : '卖出' }}</span><span>触发价 {{ quantity(order.price) }} USDT</span><span>{{ quantity(order.volume) }} 张</span></li></ul><p>行情触及触发价后提交限价挂单，委托可能因价格变动未成交。</p></div>
           <p class="quant-stop-note">停止策略会撤销本策略的挂单与保护单，保留已成交持仓。持仓可在 OKX 模拟盘管理。</p>
         </section>
 
@@ -371,7 +383,7 @@ OKX_DEMO_PASSPHRASE=你的模拟盘 Passphrase</pre><p>保存后在项目目录�
           </div>
         </section>
 
-        <section class="panel quant-position-panel"><div class="quant-live-section-heading"><div><h2>账户持仓</h2></div><span class="quant-update-note">{{ accountSnapshotFresh ? `${positions.length} 个品种` : '等待连接' }}</span></div><div v-if="accountSnapshotFresh && positions.length" class="quant-table-scroll"><table class="quant-table"><thead><tr><th>合约</th><th>方向</th><th>数量 · 张</th><th>持仓均价</th><th>浮动盈亏 · USDT</th></tr></thead><tbody><tr v-for="position in positions" :key="position.instId"><td>{{ position.instId }}</td><td :class="Number(position.volume) > 0 ? 'positive' : 'negative'">{{ Number(position.volume) > 0 ? '多头' : '空头' }}</td><td>{{ quantity(Math.abs(Number(position.volume))) }}</td><td>{{ quantity(position.averagePrice) }}</td><td :class="tone(position.unrealizedPnl)">{{ signed(position.unrealizedPnl) }}</td></tr></tbody></table></div><div v-else class="quant-no-trades"><AppIcon name="wallet" /><strong>{{ accountSnapshotFresh ? '当前没有合约持仓' : '连接后显示模拟盘持仓' }}</strong><span>{{ accountSnapshotFresh ? '这里显示 OKX 账户的实际净仓，包含手动调整。' : '这里读取 OKX 模拟账户的实际资金与仓位。' }}</span></div></section>
+        <section class="panel quant-position-panel"><div class="quant-live-section-heading"><div><h2>账户持仓</h2></div><span class="quant-update-note">{{ accountSnapshotFresh ? `${positions.length} 个品种` : '等待连接' }}</span></div><div v-if="accountSnapshotFresh && positions.length" class="quant-table-scroll"><table class="quant-table"><thead><tr><th>合约</th><th>保证金模式</th><th>方向</th><th>数量 · 张</th><th>持仓均价</th><th>浮动盈亏 · USDT</th></tr></thead><tbody><tr v-for="position in positions" :key="position.instId + ':' + position.marginMode + ':' + position.posSide"><td>{{ position.instId }}</td><td>{{ position.marginMode === 'isolated' ? '逐仓' : position.marginMode === 'cross' ? '全仓' : '—' }}</td><td :class="Number(position.volume) > 0 ? 'positive' : 'negative'">{{ Number(position.volume) > 0 ? '多头' : '空头' }}</td><td>{{ quantity(Math.abs(Number(position.volume))) }}</td><td>{{ quantity(position.averagePrice) }}</td><td :class="tone(position.unrealizedPnl)">{{ signed(position.unrealizedPnl) }}</td></tr></tbody></table></div><div v-else class="quant-no-trades"><AppIcon name="wallet" /><strong>{{ accountSnapshotFresh ? '当前没有合约持仓' : '连接后显示模拟盘持仓' }}</strong><span>{{ accountSnapshotFresh ? '这里显示 OKX 账户的实际净仓，包含手动调整。' : '这里读取 OKX 模拟账户的实际资金与仓位。' }}</span></div></section>
       </section>
     </div>
   </div>

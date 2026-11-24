@@ -123,6 +123,8 @@ class LiveEngine:
                     for row in snapshot["positions"] if row.get("instId") == self.symbol), Decimal(0))
 
     def write_log(self, message, strategy=None):
+        if self.spec["class"] is TestStrategy and message == "执行市价单测试":
+            message = "执行限价开仓测试（按盘口挂单）"
         self.logs.append(f"{self.now().isoformat()}  {str(message)[:1000]}")
 
     def get_engine_type(self):
@@ -187,7 +189,7 @@ class LiveEngine:
             self.stop_quantities[stop_id] = quantity
             strategy.on_stop_order(order)
             return [stop_id]
-        return [self._place(direction, offset, rounded, quantity, "LIMIT")]
+        return [self._place_limit(direction, offset, rounded, quantity)]
 
     def round_strategy_volume(self, volume):
         """Project templates floor risk quantities; original strategy rules stay unchanged."""
@@ -195,21 +197,20 @@ class LiveEngine:
         quantity = (quantity / self.lot).to_integral_value(rounding=ROUND_DOWN) * self.lot
         return float(quantity / self.unit) if quantity >= self.minimum else 0.0
 
-    def _place(self, direction, offset, price, quantity, order_type):
+    def _place_limit(self, direction, offset, price, quantity):
         if len(self.commands) >= 100 or sum(row["order"].is_active() for row in self.orders.values()) >= 100:
             raise InputError("策略待处理委托数量超过上限。")
         client_id = str(uuid.uuid4())
         order = OrderData(symbol=self.symbol, exchange=Exchange.LOCAL, orderid=client_id,
                           gateway_name="OKX_DEMO", direction=direction, offset=offset,
-                          type=OrderType.MARKET if order_type == "MARKET" else OrderType.LIMIT,
+                          type=OrderType.LIMIT,
                           price=float(price), volume=float(quantity / self.unit), datetime=self.now())
         self.orders[client_id] = {"order": order, "filled": Decimal(0), "cost": Decimal(0), "cancel": False,
                                   "quantity": quantity, "exchangeId": None}
         command_id = str(uuid.uuid4())
         self.commands[command_id] = {"commandId": command_id, "action": "PLACE", "clientOrderId": client_id,
                                      "instId": self.symbol, "direction": direction.name, "offset": offset.name,
-                                     "type": order_type, "volume": float(quantity),
-                                     "price": float(price) if order_type == "LIMIT" else None}
+                                     "type": "LIMIT", "volume": float(quantity), "price": float(price)}
         return order.vt_orderid
 
     def cancel_order(self, strategy, vt_orderid):
@@ -419,9 +420,9 @@ class LiveEngine:
                     quantity = min(quantity, abs(self.position))
                     if quantity < self.minimum or quantity % self.lot:
                         raise InputError("停止单平仓数量不符合合约规格。")
-                vt_id = self._place(order.direction, order.offset, Decimal(str(price)), quantity, "MARKET")
+                vt_id = self._place_limit(order.direction, order.offset, Decimal(str(price)), quantity)
                 self.stop_children[vt_id.removeprefix("OKX_DEMO.")] = stop_id
-                self.write_log(f"停止单触发，已请求模拟盘市价委托：{stop_id}。")
+                self.write_log(f"停止单触发，已请求模拟盘限价委托：{stop_id}。")
                 break  # Ack one fill before evaluating another stop / OCO side.
         for bar in new_bars:
             self.strategy.on_bar(bar)

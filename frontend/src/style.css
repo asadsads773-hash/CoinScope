@@ -209,7 +209,8 @@ input::placeholder { color: var(--faint); }
 .chart-history-note { margin: 10px 0 0; color: var(--muted); font-size: 12px; line-height: 1.7; }
 .chart-history-note.error { color: var(--red); }
 .chart-history-note button { min-height: 28px; margin-left: 8px; padding: 2px 8px; }
-.archive-notice { margin-bottom: 16px; }
+.chunk-recovery { position: fixed; inset: 16px 16px auto; z-index: 10000; margin: auto; max-width: 560px; padding: 16px; color: #172033; background: #fff; border: 1px solid #8290a5; border-radius: 8px; }
+.chunk-recovery button { margin-inline-start: 12px; padding: 6px 12px; }
 .mover-tabs { display: flex; gap: 4px; padding: 4px; margin-top: 18px; background: var(--paper); border-radius: 6px; }
 .mover-tab { flex: 1; min-height: 32px; padding: 5px 10px; color: var(--muted); background: transparent; border: 0; border-radius: 4px; font-size: 13px; cursor: pointer; }
 .mover-tab.active { color: var(--ink); background: var(--surface); box-shadow: 0 1px 4px #17212b0a; font-weight: 600; }

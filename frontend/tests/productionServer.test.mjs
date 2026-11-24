@@ -39,6 +39,13 @@ test('production assets use gzip, correct HEAD length, ETag and immutable cachin
   const head=await fetch(base+'/assets/app-abcdefgh.js',{method:'HEAD',headers:{'accept-encoding':'identity'}})
   assert.equal(await head.text(),'');assert.equal(Number(head.headers.get('content-length')),3800)
   assert.equal((await fetch(base+'/')).headers.get('cache-control'),'no-cache')
+  const login = await fetch(base+'/login')
+  assert.match(login.headers.get('strict-transport-security'), /max-age=31536000/)
+  assert.match(login.headers.get('content-security-policy'), /script-src 'self'/)
+  assert.equal(login.headers.get('x-content-type-options'), 'nosniff')
+  const staleChunk = await fetch(base+'/assets/old-chunk.js')
+  assert.equal(staleChunk.status, 404)
+  assert.equal(staleChunk.headers.get('cache-control'), 'no-store')
 })
 test('SPA routes work and source/private/missing asset requests cannot read files',async t=>{
   const {base}=await fixture(t)

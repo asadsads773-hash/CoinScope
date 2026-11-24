@@ -16,5 +16,9 @@ location @coinscope_login_limited {
     add_header Retry-After 8 always;
     add_header X-Login-Limit-Scope edge always;
     add_header Cache-Control no-store always;
+    add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
+    add_header X-Content-Type-Options nosniff always;
+    add_header X-Frame-Options DENY always;
+    add_header Content-Security-Policy "default-src 'none'; frame-ancestors 'none'" always;
     return 429 '{"status":429,"detail":"登录请求过于频繁，请稍后重试。"}';
 }

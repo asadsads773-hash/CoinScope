@@ -38,10 +38,10 @@ class QuantTradingServiceTest {
     }
 
     @Test void freshDatabaseHistoryDoesNotUsePublicApiAndSendsNumericConfirmedCandles() throws Exception {
-        when(market.getHistoryPage("BTC-USDT", "1M", "15m", null, 300, "database"))
+        when(market.getQuantHistoryPage("BTC-USDT", "15m", null, 300, "database"))
                 .thenReturn(page(candles(LAST, 300), "database", true));
         JsonNode response = service.backtest(request(300));
-        verify(market, times(1)).getHistoryPage(anyString(), anyString(), anyString(), any(), eq(300), anyString());
+        verify(market, times(1)).getQuantHistoryPage(anyString(), anyString(), any(), eq(300), anyString());
         ArgumentCaptor<JsonNode> payload = ArgumentCaptor.forClass(JsonNode.class);
         verify(client).backtest(payload.capture());
         assertEquals(300, payload.getValue().path("candles").size());
@@ -58,14 +58,14 @@ class QuantTradingServiceTest {
         first.add(candle(LAST + 900_000, false));
         first.add(candle(LAST + 1_800_000, true));
         Collections.reverse(first);
-        when(market.getHistoryPage("BTC-USDT", "1M", "15m", null, 300, "database"))
+        when(market.getQuantHistoryPage("BTC-USDT", "15m", null, 300, "database"))
                 .thenReturn(page(first, "database", true));
-        when(market.getHistoryPage("BTC-USDT", "1M", "15m", null, 300, "auto"))
+        when(market.getQuantHistoryPage("BTC-USDT", "15m", null, 300, "auto"))
                 .thenReturn(page(first, "api", true));
         long before = LAST - 298 * 900_000L;
         List<Candle> older = new ArrayList<>(candles(before - 900_000L, 300));
         older.add(candle(before, true)); // Defensive duplicate from an upstream adapter.
-        when(market.getHistoryPage("BTC-USDT", "1M", "15m", before, 300, "database"))
+        when(market.getQuantHistoryPage("BTC-USDT", "15m", before, 300, "database"))
                 .thenReturn(page(older, "database", true));
         JsonNode response = service.backtest(request(300));
         ArgumentCaptor<JsonNode> captured = ArgumentCaptor.forClass(JsonNode.class);
@@ -84,32 +84,32 @@ class QuantTradingServiceTest {
     @Test void fillsCachedGapFromPublicHistoryBeforeRunningEngine() throws Exception {
         List<Candle> broken = new ArrayList<>(candles(LAST, 301));
         broken.remove(100);
-        when(market.getHistoryPage("BTC-USDT", "1M", "15m", null, 300, "database"))
+        when(market.getQuantHistoryPage("BTC-USDT", "15m", null, 300, "database"))
                 .thenReturn(page(broken, "database", true));
-        when(market.getHistoryPage("BTC-USDT", "1M", "15m", null, 300, "auto"))
+        when(market.getQuantHistoryPage("BTC-USDT", "15m", null, 300, "auto"))
                 .thenReturn(page(candles(LAST, 300), "api", true));
         assertEquals("api", service.backtest(request(300)).path("dataSource").asText());
         verify(client).backtest(any());
     }
 
     @Test void repairsGapAtPageBoundaryUsingPublicHistory() throws Exception {
-        when(market.getHistoryPage("BTC-USDT", "1M", "15m", null, 300, "database"))
+        when(market.getQuantHistoryPage("BTC-USDT", "15m", null, 300, "database"))
                 .thenReturn(page(candles(LAST, 300), "database", true));
         long before = LAST - 299 * 900_000L;
-        when(market.getHistoryPage("BTC-USDT", "1M", "15m", before, 300, "database"))
+        when(market.getQuantHistoryPage("BTC-USDT", "15m", before, 300, "database"))
                 .thenReturn(page(candles(before - 2 * 900_000L, 300), "database", true));
-        when(market.getHistoryPage("BTC-USDT", "1M", "15m", before, 300, "auto"))
+        when(market.getQuantHistoryPage("BTC-USDT", "15m", before, 300, "auto"))
                 .thenReturn(page(candles(before - 900_000L, 300), "api", true));
         JsonNode result = service.backtest(request(301));
         assertEquals(301, result.path("actualBars").asInt());
         assertEquals("mixed", result.path("dataSource").asText());
-        verify(market).getHistoryPage("BTC-USDT", "1M", "15m", before, 300, "auto");
+        verify(market).getQuantHistoryPage("BTC-USDT", "15m", before, 300, "auto");
     }
 
     @Test void refusesUnrepairedTimeGapRatherThanFabricatingBars() throws Exception {
         List<Candle> broken = new ArrayList<>(candles(LAST, 301));
         broken.remove(150);
-        when(market.getHistoryPage(anyString(), anyString(), anyString(), any(), eq(300), anyString()))
+        when(market.getQuantHistoryPage(anyString(), anyString(), any(), eq(300), anyString()))
                 .thenReturn(page(broken, "api", false));
         var error = assertThrows(ResponseStatusException.class, () -> service.backtest(request(300)));
         assertEquals(422, error.getStatusCode().value());
@@ -118,7 +118,7 @@ class QuantTradingServiceTest {
     }
 
     @Test void insufficientHistoryDoesNotCallEngine() throws Exception {
-        when(market.getHistoryPage(anyString(), anyString(), anyString(), any(), eq(300), anyString()))
+        when(market.getQuantHistoryPage(anyString(), anyString(), any(), eq(300), anyString()))
                 .thenReturn(page(candles(LAST, 200), "api", false));
         var error = assertThrows(ResponseStatusException.class, () -> service.backtest(request(300)));
         assertEquals(422, error.getStatusCode().value());
@@ -127,10 +127,10 @@ class QuantTradingServiceTest {
     }
 
     @Test void oldDatabaseDataRefreshesFirstAndLabelsActualRangeWhenStillStale() throws Exception {
-        when(market.getHistoryPage(anyString(), anyString(), anyString(), any(), eq(300), anyString()))
+        when(market.getQuantHistoryPage(anyString(), anyString(), any(), eq(300), anyString()))
                 .thenReturn(page(candles(LAST - 900_000, 300), "database", true));
         JsonNode response = service.backtest(request(300));
-        verify(market).getHistoryPage("BTC-USDT", "1M", "15m", null, 300, "auto");
+        verify(market).getQuantHistoryPage("BTC-USDT", "15m", null, 300, "auto");
         assertTrue(response.path("dataWarning").asText().contains("回测范围截至"));
     }
 
@@ -158,7 +158,7 @@ class QuantTradingServiceTest {
     }
 
     @Test void translatesMarketFailureAndDoesNotRunBacktest() throws Exception {
-        when(market.getHistoryPage(anyString(), anyString(), anyString(), any(), eq(300), anyString()))
+        when(market.getQuantHistoryPage(anyString(), anyString(), any(), eq(300), anyString()))
                 .thenThrow(new ResponseStatusException(HttpStatus.BAD_GATEWAY, "network unavailable"));
         var error = assertThrows(ResponseStatusException.class, () -> service.backtest(request(300)));
         assertEquals(502, error.getStatusCode().value());

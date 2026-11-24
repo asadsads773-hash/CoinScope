@@ -25,10 +25,20 @@ final class QuantLiveModels {
                   JsonNode variables, JsonNode positionUnits, JsonNode logs, List<JsonNode> orders, JsonNode stops,
                   ReconciliationData reconciliation) { }
     public record ReconciliationData(String status, BigDecimal actualNetContracts, BigDecimal managedNetContracts,
-                  BigDecimal differenceContracts, String message, Instant checkedAt, boolean canConfirmFlat) {
+                  BigDecimal differenceContracts, String message, Instant checkedAt, boolean canConfirmFlat,
+                  String scope, BigDecimal sessionManagedNetContracts, Boolean exchangeFlat) {
+        ReconciliationData(String status, BigDecimal actualNetContracts, BigDecimal managedNetContracts,
+                           BigDecimal differenceContracts, String message, Instant checkedAt, boolean canConfirmFlat) {
+            this(status, actualNetContracts, managedNetContracts, differenceContracts, message, checkedAt,
+                    canConfirmFlat, "ACCOUNT_INSTRUMENT", null, null);
+        }
         ReconciliationData(String status, BigDecimal actualNetContracts, BigDecimal managedNetContracts,
                            BigDecimal differenceContracts, String message, Instant checkedAt) {
             this(status, actualNetContracts, managedNetContracts, differenceContracts, message, checkedAt, false);
+        }
+        ReconciliationData forSession(BigDecimal contracts) {
+            return new ReconciliationData(status, actualNetContracts, managedNetContracts, differenceContracts,
+                    message, checkedAt, canConfirmFlat, scope, contracts, exchangeFlat);
         }
     }
     public record State(List<SessionData> sessions, JsonNode broker, JsonNode exchange, JsonNode connection, List<JsonNode> instruments, int pollSeconds) { }

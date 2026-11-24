@@ -1,6 +1,5 @@
 package com.stockvision.crypto;
 
-import static com.stockvision.storage.LifecycleTestSupport.activeLifecycle;
 
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
@@ -34,7 +33,7 @@ class CryptoWeeklyCandlesTest {
     @BeforeEach void setUp() {
         client = mock(OkxPublicClient.class); reader = mock(CandleHistoryReader.class);
         writer = mock(CryptoCandleHistoryWriter.class); tickerWriter = mock(CryptoTickerSnapshotWriter.class);
-        service = new CryptoMarketDataService(client, reader, writer, tickerWriter, activeLifecycle(), Clock.fixed(NOW, ZoneOffset.UTC));
+        service = new CryptoMarketDataService(client, reader, writer, tickerWriter, Clock.fixed(NOW, ZoneOffset.UTC));
     }
 
     @Test void explicitWeeklyBarReadsAndPersistsRealWeeklyCandlesWithCountBasedWindow() {
@@ -93,20 +92,16 @@ class CryptoWeeklyCandlesTest {
         verifyNoInteractions(client, reader, writer);
     }
 
-    @Test void archiveAcceptsBeijingWeeklyOpenAndPreservesInternalMinuteCompatibility() {
+    @Test void archiveValidatesBeijingWeeklyAndFifteenMinuteOpensWithoutSaving() {
         var weekly = new CryptoMarketDataService.StreamCandle("BTC-USDT", "1W", rows(MONDAY, 1).get(0));
         var minute = new CryptoMarketDataService.StreamCandle("BTC-USDT", "15m", rows(Instant.parse("2026-10-09T04:30:00Z"), 1).get(0));
-        var result = service.saveStreamData(new CryptoMarketDataService.StreamBatch(List.of(), List.of(weekly, minute)));
-        assertThat(result).isEqualTo(Map.of("tickers", 0, "candles", 2));
-        verify(writer).upsertLive(eq("BTC-USDT"), eq("1W"), argThat(values -> values.size() == 1
-                && values.getFirst().datetime().equals(MONDAY.toString())));
-        verify(writer).upsertLive(eq("BTC-USDT"), eq("15m"), argThat(values -> values.size() == 1));
-        verifyNoInteractions(client, reader);
+        service.validateStreamBatch(new CryptoMarketDataService.StreamBatch(List.of(), List.of(weekly, minute)));
+        verifyNoInteractions(client, reader, writer, tickerWriter);
     }
 
     @Test void archiveRejectsUtcMondayWeeklyOpenWithoutPartialWrites() {
         var invalid = new CryptoMarketDataService.StreamCandle("BTC-USDT", "1W", rows(Instant.parse("2026-10-05T00:00:00Z"), 1).get(0));
-        assertBadRequest(() -> service.saveStreamData(new CryptoMarketDataService.StreamBatch(List.of(), List.of(invalid))));
+        assertBadRequest(() -> service.validateStreamBatch(new CryptoMarketDataService.StreamBatch(List.of(), List.of(invalid))));
         verifyNoInteractions(client, reader, writer, tickerWriter);
     }
 

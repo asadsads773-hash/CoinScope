@@ -61,35 +61,40 @@ public class QuantLiveService {
     public State state(String rawAccount) {
         String account = uuid(rawAccount, "X-Paper-Account");
         JsonNode snapshot;
-        try { snapshot = gateway.state(); }
-        catch (ResponseStatusException exception) {
-            ObjectNode unavailable = mapper.createObjectNode().put("gatewayName", "OKX_DEMO");
-            unavailable.putNull("account"); unavailable.putArray("positions"); unavailable.putArray("orders"); unavailable.putArray("trades");
-            ObjectNode connection = gateway.connection().deepCopy().put("connected", false).put("message", detail(exception));
-            unavailable.set("connection", connection); snapshot = unavailable;
-        }
-        List<Session> sessions;
+        List<SessionData> sessions;
         Map<String, ReconciliationData> reconciliations = new java.util.HashMap<>();
-        Instant checkedAt = clock.instant();
         execution.lock();
         try {
+            snapshot = accountSnapshot();
+            Instant checkedAt = clock.instant();
             for (Session session : repository.sessions(account)) {
                 if (!reconciliations.containsKey(session.instId())) {
                     reconciliations.put(session.instId(), reconciliation(account, session.instId(), snapshot, checkedAt));
                 }
             }
             // Refresh may update durable order fills; read the current session data afterwards.
-            sessions = repository.sessions(account);
+            sessions = repository.sessions(account).stream().map(s -> data(s, reconciliations.get(s.instId()))).toList();
         } finally { execution.unlock(); }
         List<JsonNode> instruments = new ArrayList<>();
         java.util.Set<String> symbols = new java.util.LinkedHashSet<>(List.of("BTC-USDT-SWAP", "ETH-USDT-SWAP"));
-        sessions.stream().map(Session::instId).filter(QuantInstruments::swap).forEach(symbols::add);
+        sessions.stream().map(SessionData::instId).filter(QuantInstruments::swap).forEach(symbols::add);
         for (String symbol : symbols) {
             JsonNode cached = gateway.cachedInstrument(symbol);
             if (cached != null) instruments.add(cached);
         }
         JsonNode connection = snapshot.has("connection") ? snapshot.path("connection") : gateway.connection();
-        return new State(sessions.stream().map(s -> data(s, reconciliations.get(s.instId()))).toList(), snapshot, snapshot, connection, instruments, 5);
+        return new State(sessions, snapshot, snapshot, connection, instruments, 5);
+    }
+
+    private JsonNode accountSnapshot() {
+        try { return gateway.state(); }
+        catch (ResponseStatusException exception) {
+            ObjectNode unavailable = mapper.createObjectNode().put("gatewayName", "OKX_DEMO");
+            unavailable.putNull("account"); unavailable.putArray("positions"); unavailable.putArray("orders"); unavailable.putArray("trades");
+            ObjectNode connection = gateway.connection().deepCopy().put("connected", false).put("message", detail(exception));
+            unavailable.set("connection", connection);
+            return unavailable;
+        }
     }
 
     private ReconciliationData reconciliation(String account, String symbol, JsonNode snapshot, Instant checkedAt) {
@@ -106,13 +111,21 @@ public class QuantLiveService {
         }
         try {
             QuantLivePortfolio.Book book = portfolio.refresh(symbol, snapshot);
-            String message = "交易所净仓与策略账本已核对。";
+            List<String> contributors = flatContributors(book, account);
+            String message = "该合约的交易所账户净仓与账户策略账本合计一致。";
             String status = "MATCHED";
-            if (book.difference().signum() != 0) {
+            if (book.incompatibleMargin()) {
                 status = "EXTERNAL_CHANGE";
-                message = actual.signum() == 0
+                message = "该合约存在全仓或保证金模式未知的持仓或挂单，逐仓策略已暂停发送新委托。";
+            } else if (book.difference().signum() != 0 || book.exchangeFlat()
+                    && book.sessions().stream().anyMatch(session -> book.own(session).signum() != 0)) {
+                status = "EXTERNAL_CHANGE";
+                message = book.exchangeFlat()
                         ? "交易所已空仓；策略历史成交账本尚未对齐手动调整，新交易暂停，避免重新开仓。"
                         : "交易所净仓与策略账本不一致，新交易暂停，等待核对外部调整。";
+            } else if (book.sessions().stream().filter(book::holdsOwnership).limit(2).count() > 1) {
+                status = "EXTERNAL_CHANGE";
+                message = "该合约有多个活跃策略或策略留仓，等待处理仓位归属。";
             } else if (book.uncertain()) {
                 status = "UNAVAILABLE";
                 message = "交易所仓位已更新，策略委托结果仍在核对。";
@@ -126,9 +139,10 @@ public class QuantLiveService {
             }
             JsonNode connection = snapshot.path("connection");
             boolean canConfirmFlat = status.equals("EXTERNAL_CHANGE") && snapshot.path("orders").isArray()
-                    && "net_mode".equals(connection.path("posMode").asText()) && !"1".equals(connection.path("acctLv").asText())
-                    && flatConfirmationSafe(book) && !flatContributors(book, account).isEmpty();
-            return new ReconciliationData(status, actual, book.managed(), book.difference(), message, checkedAt, canConfirmFlat);
+                    && "net_mode".equals(connection.path("posMode").asText()) && Set.of("2", "3").contains(connection.path("acctLv").asText())
+                    && flatConfirmationSafe(book) && !contributors.isEmpty();
+            return new ReconciliationData(status, actual, book.managed(), book.difference(), message, checkedAt,
+                    canConfirmFlat, "ACCOUNT_INSTRUMENT", null, book.exchangeFlat());
         } catch (ResponseStatusException exception) {
             // An order-history outage must not hide a successfully read live account or position.
             return new ReconciliationData("UNAVAILABLE", actual, null, null,
@@ -150,27 +164,32 @@ public class QuantLiveService {
             if (!flatConfirmationSafe(book)) throw failure(HttpStatus.CONFLICT,
                     "只有交易所空仓、此合约的所有实例已结束且没有挂单或待确认委托时，才能确认账本。");
             List<String> contributors = flatContributors(book, account);
-            if (contributors.isEmpty() && !(book.managed().signum() == 0 && book.sessions().stream()
-                    .anyMatch(session -> account.equals(session.accountId()) && session.flatReconciledAt() != null))) {
-                throw failure(HttpStatus.CONFLICT, "当前账户没有可确认的账本，或该合约仍有其他账户的策略仓位。");
+            if (contributors.isEmpty() && !book.sessions().stream()
+                    .anyMatch(session -> account.equals(session.accountId()) && session.flatReconciledAt() != null)) {
+                throw failure(HttpStatus.CONFLICT, "当前账户没有可确认的策略账本。");
             }
             Instant confirmedAt = clock.instant();
             repository.confirmFlat(account, symbol, contributors, confirmedAt);
+            var remaining = book.sessions().stream().filter(session -> !account.equals(session.accountId()))
+                    .map(book::own).filter(position -> position.signum() != 0).toList();
+            if (!remaining.isEmpty()) {
+                BigDecimal managed = remaining.stream().reduce(BigDecimal.ZERO, BigDecimal::add);
+                return new ReconciliationData("EXTERNAL_CHANGE", BigDecimal.ZERO, managed, managed.negate(),
+                        "当前账户的策略成交已归档，仍有其他账户的策略账本待确认。", confirmedAt);
+            }
             return new ReconciliationData("MATCHED", BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO,
                     "已确认交易所空仓，旧策略成交已归档，可以重新启动策略。", confirmedAt);
         } finally { execution.unlock(); }
     }
 
     private static boolean flatConfirmationSafe(QuantLivePortfolio.Book book) {
-        return book.actual().signum() == 0 && !book.uncertain() && !book.hasOpenOrders()
+        return book.exchangeFlat() && !book.uncertain() && !book.hasOpenOrders()
                 && book.sessions().stream().allMatch(session -> Set.of("STOPPED", "ERROR").contains(session.status()));
     }
 
     private static List<String> flatContributors(QuantLivePortfolio.Book book, String account) {
-        if (book.managed().signum() == 0) return List.of();
-        List<Session> contributors = book.sessions().stream().filter(session -> book.own(session).signum() != 0).toList();
-        if (contributors.stream().anyMatch(session -> !account.equals(session.accountId()))) return List.of();
-        return contributors.stream().map(Session::sessionId).toList();
+        return book.sessions().stream().filter(session -> account.equals(session.accountId()) && book.own(session).signum() != 0)
+                .map(Session::sessionId).toList();
     }
 
     /** Public metadata lookup. It never opens an account connection or starts an execution engine. */
@@ -185,7 +204,10 @@ public class QuantLiveService {
             String symbol = request.history().instId();
             JsonNode snapshot = gateway.state();
             requireConnection(snapshot);
-            portfolio.requireManaged(portfolio.refresh(symbol, snapshot), true);
+            QuantLivePortfolio.Book initialBook = portfolio.refresh(symbol, snapshot);
+            portfolio.requireManaged(initialBook, true);
+            portfolio.requireExclusive(initialBook, null);
+            if (initialBook.hasOpenOrders()) throw failure(HttpStatus.CONFLICT, "此合约仍有未完成委托，请等待核对。");
             JsonNode instrument = gateway.instrument(symbol);
             if (!symbol.equals(instrument.path("instId").asText())
                     || !"USDT".equals(instrument.path("settleCcy").asText())
@@ -253,10 +275,13 @@ public class QuantLiveService {
         execution.lock();
         try {
             Session session = required(account, sessionId);
-            if (Set.of("STOPPED", "ERROR").contains(session.status())) return data(session);
-            persist(session, "STOPPING", "STOPPED", "正在停止策略并撤销此策略挂单，已有持仓保留。", session.runtime(), session.lastBarTime(), session.lastTickTime());
-            cleanup(required(account, sessionId));
-            return data(required(account, sessionId));
+            if (!Set.of("STOPPED", "ERROR").contains(session.status())) {
+                persist(session, "STOPPING", "STOPPED", "正在停止策略并撤销此策略挂单，已有持仓保留。", session.runtime(), session.lastBarTime(), session.lastTickTime());
+                cleanup(required(account, sessionId));
+            }
+            JsonNode snapshot = accountSnapshot();
+            ReconciliationData reconciliation = reconciliation(account, session.instId(), snapshot, clock.instant());
+            return data(required(account, sessionId), reconciliation);
         } finally { execution.unlock(); }
     }
 
@@ -285,6 +310,7 @@ public class QuantLiveService {
                     requireConnection(snapshot);
                     QuantLivePortfolio.Book book = portfolio.refresh(session.instId(), snapshot);
                     portfolio.requireManaged(book, false);
+                    portfolio.requireExclusive(book, session);
                     if (pendingIntents.contains(session.sessionId()) && session.status().equals("RUNNING")) {
                         JsonNode pending = runtime.liveState(session.sessionId());
                         runtimeAdvanced = true;
@@ -377,16 +403,18 @@ public class QuantLiveService {
                                 }
                                 break;
                             }
+                            if (!"LIMIT".equals(intent.path("type").asText())) {
+                                throw failure(HttpStatus.BAD_REQUEST, "策略仅支持限价挂单。");
+                            }
                             QuantLivePortfolio.Book book;
-                            JsonNode executionIntent = intent;
+                            JsonNode executionIntent;
                             try {
                                 JsonNode fresh = gateway.state();
                                 requireConnection(fresh);
                                 book = portfolio.refresh(session.instId(), fresh);
                                 portfolio.requireManaged(book, false);
-                                if ("LIMIT".equals(intent.path("type").asText())) {
-                                    executionIntent = QuantMakerOrder.prepare(intent, gateway.ticker(session.instId()), session.priceTick(), clock.instant());
-                                }
+                                portfolio.requireExclusive(book, session);
+                                executionIntent = QuantMakerOrder.prepare(intent, gateway.ticker(session.instId()), session.priceTick(), clock.instant());
                             } catch (com.stockvision.common.TransientReadException exception) {
                                 // No ownership or POST for this command yet. Keep its runtime outbox intact.
                                 feedback.remove(feedback.size() - 1);
@@ -530,8 +558,8 @@ public class QuantLiveService {
     private void requireConnection(JsonNode snapshot) {
         JsonNode connection = snapshot.path("connection");
         if (!connection.path("connected").asBoolean(false)) throw failure(HttpStatus.SERVICE_UNAVAILABLE, connection.path("message").asText("OKX 模拟盘未连接。"));
-        if (connection.path("acctLv").asText().equals("1")) throw failure(HttpStatus.CONFLICT,
-                "请先在 OKX 官方模拟盘切换为支持永续合约的账户模式，再启动策略。");
+        if (!Set.of("2", "3").contains(connection.path("acctLv").asText())) throw failure(HttpStatus.CONFLICT,
+                "请先在 OKX 官方模拟盘切换为支持逐仓永续合约的账户模式，再启动策略。");
         if (!connection.path("posMode").asText().equals("net_mode")) throw failure(HttpStatus.CONFLICT, "请先在 OKX 模拟交易中切换为单向持仓模式，再启动策略。");
     }
     private void requireVolume(BigDecimal amount, BigDecimal lot, BigDecimal minimum) {
@@ -565,11 +593,15 @@ public class QuantLiveService {
     }
     private SessionData data(Session session, ReconciliationData reconciliation) {
         JsonNode runtimeState = session.runtime();
+        BigDecimal contracts = portfolio.position(session);
+        BigDecimal units = portfolio.positionUnits(session, contracts);
+        if (reconciliation == null) reconciliation = new ReconciliationData("UNAVAILABLE", null, null, null, "等待下一次交易所仓位核对。", null);
         return new SessionData(session.sessionId(), session.templateId(), session.strategyName(), session.instId(), session.bar(),
                 session.parameters(), session.unitVolume(), session.priceTick(), session.status(), session.createdAt(), session.updatedAt(),
-                session.lastBarTime(), session.lastTickTime(), session.message(), runtimeState.path("variables"), mapper.getNodeFactory().numberNode(portfolio.positionUnits(session)),
+                session.lastBarTime(), session.lastTickTime(), session.message(), runtimeState.path("variables"), mapper.getNodeFactory().numberNode(units),
                 runtimeState.has("logs") ? runtimeState.path("logs") : mapper.createArrayNode(), repository.orders(session),
-                runtimeState.has("stops") ? runtimeState.path("stops") : mapper.createArrayNode(), reconciliation);
+                runtimeState.has("stops") ? runtimeState.path("stops") : mapper.createArrayNode(),
+                reconciliation.forSession(session.flatReconciledAt() == null ? contracts : BigDecimal.ZERO));
     }
     private static boolean open(JsonNode order) { return Set.of("NOTTRADED", "PARTTRADED", "SUBMITTING").contains(order.path("status").asText()); }
     private static BigDecimal numeric(JsonNode node, String field) {

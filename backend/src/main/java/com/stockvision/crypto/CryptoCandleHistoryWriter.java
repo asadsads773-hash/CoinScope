@@ -18,8 +18,7 @@ public class CryptoCandleHistoryWriter {
     private final TieredCandleStore tiered;
     private final MarketHistoryLifecycle lifecycle;
 
-    // A reconnect or delayed browser must not replace a newer live candle with
-    // an earlier update of the same bucket. Trade volume accumulates per bucket.
+    // Protect the newest update of each candle bucket in the legacy table.
     private static final String LIVE_UPSERT_SQL = """
             INSERT INTO crypto_candle_history
                 (id, inst_id, bar, candle_time, `open`, high, low, `close`, volume, quote_volume, confirmed)
@@ -42,18 +41,9 @@ public class CryptoCandleHistoryWriter {
 
     @Transactional
     public void upsert(String instId, String bar, List<Candle> candles) {
-        persist(instId, bar, candles, 1);
-    }
-
-    @Transactional
-    public void upsertLive(String instId, String bar, List<Candle> candles) {
-        persist(instId, bar, candles, 2);
-    }
-
-    private void persist(String instId, String bar, List<Candle> candles, int source) {
         if (candles.isEmpty()) return;
         lifecycle.whenActive(instId, () -> {
-            if (tiered != null) tiered.write(instId, bar, candles, source);
+            if (tiered != null) tiered.write(instId, bar, candles, 1);
             else write(LIVE_UPSERT_SQL, instId, bar, candles);
         });
     }

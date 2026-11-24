@@ -78,9 +78,9 @@ class QuantRobustnessServiceTest {
                 new BigDecimal("60000"), new BigDecimal("61000"), new BigDecimal("59000"), new BigDecimal("60100"), "123", "100", true));
         var page = new CandleHistoryPage(rows.subList(100, 400), BTC, "15m", "api", 300, 0, null, true, "公开历史样本");
         var earlier = new CandleHistoryPage(rows.subList(0, 100), BTC, "15m", "api", 100, 0, null, false, "公开历史样本");
-        when(market.getHistoryPage(BTC, "1M", "15m", null, 300, "database")).thenReturn(page);
-        when(market.getHistoryPage(BTC, "1M", "15m", null, 300, "auto")).thenReturn(page);
-        when(market.getHistoryPage(BTC, "1M", "15m", Instant.parse(rows.get(100).datetime()).toEpochMilli(), 300, "database")).thenReturn(earlier);
+        when(market.getQuantHistoryPage(BTC, "15m", null, 300, "database")).thenReturn(page);
+        when(market.getQuantHistoryPage(BTC, "15m", null, 300, "auto")).thenReturn(page);
+        when(market.getQuantHistoryPage(BTC, "15m", Instant.parse(rows.get(100).datetime()).toEpochMilli(), 300, "database")).thenReturn(earlier);
         QuantTradingService actualHistory = new QuantTradingService(market, runtime, mapper, Clock.fixed(NOW, ZoneOffset.UTC));
         service = new QuantRobustnessService(actualHistory, gateway, runtime, mapper);
         JsonNode result = service.evaluate(request().put("bars", 400));
@@ -96,7 +96,7 @@ class QuantRobustnessServiceTest {
         assertTrue(result.path("dataWarning").asText().contains("尚未同步"));
         assertTrue(result.path("dataWarning").asText().contains("公开历史样本"));
         assertEquals(Instant.ofEpochMilli(last).toString(), result.path("dataRange").path("end").asText());
-        verify(market, never()).getHistoryPage(eq("BTC-USDT"), anyString(), anyString(), any(), anyInt(), anyString());
+        verify(market, never()).getQuantHistoryPage(eq("BTC-USDT"), anyString(), any(), anyInt(), anyString());
     }
 
     @Test void invalidInputFailsBeforeAnyHistoryPublicOrRuntimeAccess() {

@@ -32,10 +32,6 @@ class QuantMakerOrderTest {
         assertEquals(0, new BigDecimal("90").compareTo(prepare(intent("LONG", "90")).path("exchangePrice").decimalValue()));
         assertEquals(0, new BigDecimal("110").compareTo(prepare(intent("SHORT", "110")).path("exchangePrice").decimalValue()));
     }
-    @Test void triggeredMarketOrdersRetainTheirExitBehavior() {
-        ObjectNode original = mapper.createObjectNode().put("type", "MARKET").put("offset", "CLOSE");
-        assertEquals(original, QuantMakerOrder.prepare(original, null, BigDecimal.ONE, now));
-    }
     @Test void staleFutureMissingAndCrossedQuotesDeferWithoutProducingAnOrder() {
         for (ObjectNode bad : new ObjectNode[]{quote().put("datetime", now.minusSeconds(31).toString()),
                 quote().put("datetime", now.plusSeconds(6).toString()), quote().putNull("bidPrice"),

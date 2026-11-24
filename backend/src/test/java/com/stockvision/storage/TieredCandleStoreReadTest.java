@@ -42,6 +42,17 @@ class TieredCandleStoreReadTest {
     }
 
     @Test
+    void quantReadSkipsLegacyBrowserRowsAfterMergingBothLayers() {
+        StoredCandle browser = row(300_000, 7, "70", 2);
+        StoredCandle verified = row(240_000, 5, "50");
+        hot(List.of(browser, verified));
+        when(cold.read(1, 1, null, 3, null))
+                .thenReturn(List.of(row(300_000, 6, "60"), row(180_000, 4, "40", 2)));
+
+        assertThat(store.read(INSTRUMENT, "1m", null, 3, true)).containsExactly(verified.toCandle());
+    }
+
+    @Test
     void mergesBothLayersUsingLatestRevisionAndDescendingTime() {
         StoredCandle hotLatest = row(300_000, 7, "70");
         StoredCandle hotOlder = row(240_000, 4, "40");
@@ -98,8 +109,12 @@ class TieredCandleStoreReadTest {
     }
 
     private static StoredCandle row(long time, long version, String close) {
+        return row(time, version, close, 1);
+    }
+
+    private static StoredCandle row(long time, long version, String close, int source) {
         BigDecimal price = new BigDecimal(close);
         return new StoredCandle(1, 1, 0, time, price, price, price, price,
-                BigDecimal.ONE, BigDecimal.TEN, 2, 1, Instant.parse("2020-01-01T00:00:00Z").toEpochMilli(), version);
+                BigDecimal.ONE, BigDecimal.TEN, 2, source, Instant.parse("2020-01-01T00:00:00Z").toEpochMilli(), version);
     }
 }

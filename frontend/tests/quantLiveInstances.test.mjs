@@ -66,7 +66,7 @@ function fixture(sessions = [], observeOptions = false) {
 
 test('removing the selected favourite clears the form and does not stop a running instance', () => {
   const { view, requests, options } = fixture([running('instance-1')], true)
-  assert.equal(view.canStart.value, true)
+  assert.match(view.connectionHint.value, /已有运行中的策略/)
   options.value = [{ instId: 'SPY-USDT-SWAP' }]
   assert.equal(view.form.instId, '')
   assert.equal(view.canStart.value, false)
@@ -74,14 +74,12 @@ test('removing the selected favourite clears the form and does not stop a runnin
   assert.deepEqual(requests, [])
 })
 
-test('one hundred running instances of the selected contract stay visible and do not prevent another instance', () => {
+test('legacy parallel instances remain visible and block another start on the same contract', () => {
   const { view, requests } = fixture(Array.from({ length: 100 }, (_, index) => running(`instance-${index}`)))
-  // Account net positions are aggregated across instances; they cannot determine
-  // ownership or be used by the browser to reject another instance.
   view.liveState.value.exchange.positions = [{ instId, volume: 25 }]
   assert.equal(view.validation.value, '')
-  assert.equal(view.connectionHint.value, '')
-  assert.equal(view.canStart.value, true)
+  assert.match(view.connectionHint.value, /已有运行中的策略/)
+  assert.equal(view.canStart.value, false)
   assert.equal(view.sessions.value.length, 100)
   assert.equal(view.activeSessions.value.length, 100)
   view.selectedSessionId.value = 'instance-99'
@@ -108,7 +106,7 @@ test('instances of the same template and contract can be selected and stopped in
   assert.equal(view.sessions.value.find(item => item.sessionId === 'second').status, 'STOPPED')
   assert.equal(view.selectedSessionId.value, 'second')
   assert.equal(view.stoppingId.value, '')
-  assert.equal(view.canStart.value, true)
+  assert.equal(view.canStart.value, false)
 })
 
 test('same-template instances expose their IDs in distinct selection and stop labels', () => {
@@ -126,7 +124,7 @@ test('same-template instances expose their IDs in distinct selection and stop la
 })
 
 test('connection, net mode, parameter and USDT amount checks still prevent invalid starts', () => {
-  const { view, requests } = fixture([running('existing')])
+  const { view, requests } = fixture()
   assert.equal(view.canStart.value, true)
   view.liveState.value.connection.connected = false
   assert.equal(view.canStart.value, false)

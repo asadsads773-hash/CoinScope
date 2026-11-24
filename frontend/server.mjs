@@ -9,6 +9,7 @@ import { createOkxWebSocketProxy } from './config/okxWebSocketProxy.js'
 
 const mime = { '.html':'text/html; charset=utf-8', '.js':'text/javascript; charset=utf-8', '.css':'text/css; charset=utf-8', '.svg':'image/svg+xml', '.png':'image/png', '.ico':'image/x-icon', '.woff2':'font/woff2', '.json':'application/json' }
 const researchPath = path => /^\/api\/quant\/research(?:\?|$)|^\/api\/quant\/live\/instruments\/|^\/api\/crypto\/watchlist(?:\/|\?|$)|^\/api\/crypto\/[^/]+\/(?:candle-outlook|order-flow|advanced-metrics|history(?:\/page)?)(?:\?|$)/.test(path)
+const contentSecurityPolicy = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' wss:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'"
 
 /** Static production assets, streaming authenticated API proxy and public market WS. */
 export function createProductionServer({
@@ -34,6 +35,8 @@ export function createProductionServer({
     response.setHeader('X-Frame-Options', 'DENY')
     response.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin')
     response.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()')
+    response.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains')
+    response.setHeader('Content-Security-Policy', contentSecurityPolicy)
     const path = request.url || '/'
     if (path === '/api' || path.startsWith('/api/')) {
       const target = researchPath(path) ? research : api
@@ -71,7 +74,9 @@ export function createProductionServer({
       if (relative(root, filename).startsWith('..')) { response.writeHead(404); response.end(); return }
       try { if (!(await stat(filename)).isFile()) throw new Error('directory') }
       catch {
-        if (pathname.startsWith('/assets/') || extname(pathname)) { response.writeHead(404); response.end(); return }
+        if (pathname.startsWith('/assets/') || extname(pathname)) {
+          response.writeHead(404, { 'Cache-Control': 'no-store' }); response.end(); return
+        }
         filename = resolve(root, 'index.html')
       }
       let asset = assets.get(filename)

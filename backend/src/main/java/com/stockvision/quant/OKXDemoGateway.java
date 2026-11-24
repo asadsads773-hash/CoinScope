@@ -43,6 +43,7 @@ public class OKXDemoGateway {
         TransientReadException(String message) { super(message); }
     }
     private static final Set<String> HOSTS = Set.of("openapi.okx.com", "www.okx.com", "eea.okx.com", "us.okx.com", "tr.okx.com");
+    static final String MARGIN_MODE = "isolated";
     private static final DateTimeFormatter TIMESTAMP = new DateTimeFormatterBuilder().appendInstant(3).toFormatter();
     private final ObjectMapper mapper;
     private final HttpClient client;
@@ -132,7 +133,7 @@ public class OKXDemoGateway {
     public ObjectNode connection() {
         ObjectNode result = mapper.createObjectNode().put("configured", configured())
                 .put("connected", configured() && connected).put("environment", "DEMO")
-                .put("gatewayName", "OKX_DEMO");
+                .put("gatewayName", "OKX_DEMO").put("marginMode", MARGIN_MODE);
         if (positionMode == null) result.putNull("posMode"); else result.put("posMode", positionMode);
         if (accountLevel == null) result.putNull("acctLv"); else result.put("acctLv", accountLevel);
         result.put("message", !configured() ? "尚未配置 OKX 官方模拟盘 API 凭据。"
@@ -267,18 +268,20 @@ public class OKXDemoGateway {
         String type = intent.path("type").asText();
         String offset = intent.path("offset").asText();
         if (intent.has("exchangeReduceOnly") && !intent.path("exchangeReduceOnly").isBoolean()) throw bad("exchangeReduceOnly 必须是布尔值。");
-        boolean reduceOnly = intent.has("exchangeReduceOnly") ? intent.path("exchangeReduceOnly").asBoolean() : "CLOSE".equals(offset);
-        if (!Set.of("LONG", "SHORT").contains(direction) || !Set.of("MARKET", "LIMIT").contains(type)
-                || !Set.of("OPEN", "CLOSE").contains(offset)) throw bad("委托方向、类型或开平仓参数无效。");
+        boolean reduceOnly = "CLOSE".equals(offset);
+        if (!"LIMIT".equals(type)) throw bad("策略仅支持限价挂单。");
+        if (!Set.of("LONG", "SHORT").contains(direction)
+                || !Set.of("OPEN", "CLOSE").contains(offset)) throw bad("委托方向或开平仓参数无效。");
         BigDecimal volume = positive(intent.path("volume"), "委托合约张数");
-        BigDecimal price = "LIMIT".equals(type) ? positive(intent.has("exchangePrice") ? intent.path("exchangePrice") : intent.path("price"), "限价") : null;
+        BigDecimal price = positive(intent.has("exchangePrice") ? intent.path("exchangePrice") : intent.path("price"), "限价");
         try {
             JsonNode existing = order(instId, intent.path("clientOrderId").asText());
             if (!direction.equals(existing.path("direction").asText()) || !type.equals(existing.path("type").asText())
+                    || !MARGIN_MODE.equals(existing.path("marginMode").asText())
                     || existing.path("volume").isNull() || volume.compareTo(existing.path("volume").decimalValue()) != 0
-                    || (price != null && (existing.path("price").isNull() || price.compareTo(existing.path("price").decimalValue()) != 0))
+                    || existing.path("price").isNull() || price.compareTo(existing.path("price").decimalValue()) != 0
                     || (reduceOnly != existing.path("reduceOnly").asBoolean())
-                    || ("LIMIT".equals(type) && !existing.path("postOnly").asBoolean()))
+                    || !existing.path("postOnly").asBoolean())
                 throw new ResponseStatusException(HttpStatus.CONFLICT, "clientOrderId 已用于另一笔委托。");
             return existing;
         } catch (ResponseStatusException exception) {
@@ -289,21 +292,20 @@ public class OKXDemoGateway {
         if (volume.compareTo(specification.path("minSz").decimalValue()) < 0
                 || volume.remainder(specification.path("lotSz").decimalValue()).signum() != 0)
             throw bad("委托张数低于最小值或不符合 OKX 合约数量步长。");
-        if (price != null && price.remainder(specification.path("tickSz").decimalValue()).signum() != 0)
+        if (price.remainder(specification.path("tickSz").decimalValue()).signum() != 0)
             throw bad("限价不符合 OKX 合约价格步长。");
         JsonNode config = first(privateRequest("GET", "/api/v5/account/config", null), "账户配置");
         positionMode = config.path("posMode").asText("");
         accountLevel = config.path("acctLv").asText("");
-        if ("1".equals(accountLevel))
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "请先在 OKX 官方模拟盘网页将现货账户切换为支持永续合约的账户模式。");
+        if (!Set.of("2", "3").contains(accountLevel))
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "请先在 OKX 官方模拟盘切换为支持逐仓永续合约的账户模式。");
         if (!"net_mode".equals(positionMode))
             throw new ResponseStatusException(HttpStatus.CONFLICT, "请先在 OKX 官方模拟盘将持仓模式设置为单向持仓（net_mode）。");
-        ObjectNode body = mapper.createObjectNode().put("instId", instId).put("tdMode", "cross")
+        ObjectNode body = mapper.createObjectNode().put("instId", instId).put("tdMode", MARGIN_MODE)
                 .put("posSide", "net").put("side", "LONG".equals(direction) ? "buy" : "sell")
-                .put("ordType", "MARKET".equals(type) ? "market" : "post_only")
+                .put("ordType", "post_only").put("px", price.stripTrailingZeros().toPlainString())
                 .put("sz", volume.stripTrailingZeros().toPlainString()).put("clOrdId", clOrdId)
                 .put("reduceOnly", reduceOnly);
-        if (price != null) body.put("px", price.stripTrailingZeros().toPlainString());
         first(request("POST", "/api/v5/trade/order", body, true, true), "下单回执");
         // An accepted placement is not a fill. Return only the exchange's queried state.
         try { return order(instId, intent.path("clientOrderId").asText()); }
@@ -401,7 +403,8 @@ public class OKXDemoGateway {
 
     private ObjectNode position(JsonNode item) {
         ObjectNode result = mapper.createObjectNode().put("instId", item.path("instId").asText())
-                .put("posSide", item.path("posSide").asText()).put("gatewayName", "OKX_DEMO");
+                .put("posSide", item.path("posSide").asText()).put("gatewayName", "OKX_DEMO")
+                .put("marginMode", item.path("mgnMode").asText());
         numeric(result, "volume", item, "pos"); numeric(result, "available", item, "availPos");
         numeric(result, "averagePrice", item, "avgPx"); numeric(result, "lastPrice", item, "markPx");
         numeric(result, "unrealizedPnl", item, "upl"); timestamp(result, "quoteTime", item, "uTime");
@@ -422,7 +425,8 @@ public class OKXDemoGateway {
                 .put("type", "market".equals(item.path("ordType").asText()) ? "MARKET" : "LIMIT")
                 .put("postOnly", "post_only".equals(item.path("ordType").asText()))
                 .put("status", status).put("offset", "NONE").put("gatewayName", "OKX_DEMO")
-                .put("reduceOnly", item.path("reduceOnly").asBoolean());
+                .put("reduceOnly", item.path("reduceOnly").asBoolean())
+                .put("marginMode", item.path("tdMode").asText());
         numeric(result, "price", item, presentNumber(item, "px") ? "px" : "avgPx");
         numeric(result, "averageFillPrice", item, "avgPx");
         numeric(result, "volume", item, "sz"); numeric(result, "traded", item, "accFillSz");

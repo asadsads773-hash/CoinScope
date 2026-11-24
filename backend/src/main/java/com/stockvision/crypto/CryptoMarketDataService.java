@@ -20,10 +20,8 @@ import com.fasterxml.jackson.databind.JsonNode;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 import com.stockvision.storage.CandleHistoryReader;
-import com.stockvision.storage.MarketHistoryLifecycle;
 
 @Service
 public class CryptoMarketDataService {
@@ -42,24 +40,21 @@ public class CryptoMarketDataService {
     private final CandleHistoryReader candleHistoryRepository;
     private final CryptoCandleHistoryWriter candleHistoryWriter;
     private final CryptoTickerSnapshotWriter tickerSnapshotWriter;
-    private final MarketHistoryLifecycle lifecycle;
     private final Clock clock;
 
     @Autowired
     public CryptoMarketDataService(OkxPublicClient okxRestClient, CandleHistoryReader candleHistoryRepository,
-            CryptoCandleHistoryWriter candleHistoryWriter, CryptoTickerSnapshotWriter tickerSnapshotWriter,
-            MarketHistoryLifecycle lifecycle) {
-        this(okxRestClient, candleHistoryRepository, candleHistoryWriter, tickerSnapshotWriter, lifecycle, Clock.systemUTC());
+            CryptoCandleHistoryWriter candleHistoryWriter, CryptoTickerSnapshotWriter tickerSnapshotWriter) {
+        this(okxRestClient, candleHistoryRepository, candleHistoryWriter, tickerSnapshotWriter, Clock.systemUTC());
     }
 
     CryptoMarketDataService(OkxPublicClient okxRestClient, CandleHistoryReader candleHistoryRepository,
             CryptoCandleHistoryWriter candleHistoryWriter, CryptoTickerSnapshotWriter tickerSnapshotWriter,
-            MarketHistoryLifecycle lifecycle, Clock clock) {
+            Clock clock) {
         this.client = okxRestClient;
         this.candleHistoryRepository = candleHistoryRepository;
         this.candleHistoryWriter = candleHistoryWriter;
         this.tickerSnapshotWriter = tickerSnapshotWriter;
-        this.lifecycle = lifecycle;
         this.clock = clock;
     }
 
@@ -111,16 +106,16 @@ public class CryptoMarketDataService {
         return ticker;
     }
 
-    @Transactional
-    public Map<String, Integer> saveStreamData(StreamBatch batch) {
+    public void validateStreamBatch(StreamBatch batch) {
         if (batch == null) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Stream batch is required.");
         List<JsonNode> rawTickers = batch.tickers() == null ? List.of() : batch.tickers();
         List<StreamCandle> rawCandles = batch.candles() == null ? List.of() : batch.candles();
         if (rawTickers.size() > 32 || rawCandles.size() > 128) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Stream batch exceeds 32 tickers or 128 candles.");
         }
-        var tickers = new ArrayList<CryptoTicker>();
-        var groupedCandles = new LinkedHashMap<String, List<Candle>>();
+        if (rawTickers.isEmpty() && rawCandles.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Stream batch must contain at least one market record.");
+        }
         for (JsonNode raw : rawTickers) {
             if (raw == null || !raw.isObject()) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid ticker stream record.");
             String instId = validateInstId(text(raw, "instId", ""));
@@ -133,19 +128,18 @@ public class CryptoMarketDataService {
             validateMarketDecimal(raw.path("open24h"), false);
             validateMarketDecimal(raw.path("high24h"), false);
             validateMarketDecimal(raw.path("low24h"), false);
-            BigDecimal volume24h = validateMarketDecimal(raw.path("vol24h"), false);
-            BigDecimal volumeCcy24h = raw.hasNonNull("volCcy24h") ? validateMarketDecimal(raw.path("volCcy24h"), false) : null;
-            tickers.add(toTicker(raw, instId, volume24h.toPlainString(), volumeCcy24h == null ? null : volumeCcy24h.toPlainString()));
+            validateMarketDecimal(raw.path("vol24h"), false);
+            if (raw.hasNonNull("volCcy24h")) validateMarketDecimal(raw.path("volCcy24h"), false);
         }
         for (StreamCandle raw : rawCandles) {
             if (raw == null || raw.bar() == null || !Set.of("15m", "1H", "4H", "1W").contains(raw.bar())) {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid candle stream period.");
             }
-            String instId = validateInstId(raw.instId());
+            validateInstId(raw.instId());
             HistorySelection selection = historySelection(null, raw.bar());
             String bar = selection.bar();
             JsonNode row = raw.data();
-            if (!Set.of("15m", "1H", "4H", "1W").contains(raw.bar()) || row == null || !row.isArray() || row.size() < 9
+            if (row == null || !row.isArray() || row.size() < 9
                     || !Set.of("0", "1").contains(row.path(8).asText())) {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid candle stream record.");
             }
@@ -157,30 +151,12 @@ public class CryptoMarketDataService {
             BigDecimal high = validateMarketDecimal(row.path(2), true);
             BigDecimal low = validateMarketDecimal(row.path(3), true);
             BigDecimal close = validateMarketDecimal(row.path(4), true);
-            BigDecimal volume = validateMarketDecimal(row.path(5), false);
-            BigDecimal quoteVolume = validateMarketDecimal(row.path(7), false);
+            validateMarketDecimal(row.path(5), false);
+            validateMarketDecimal(row.path(7), false);
             if (high.compareTo(open.max(close)) < 0 || low.compareTo(open.min(close)) > 0) {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Candle OHLC values are inconsistent.");
             }
-            groupedCandles.computeIfAbsent(instId + "|" + bar, ignored -> new ArrayList<>())
-                    .add(new Candle(candleTime.toString(), open, high, low, close, volume.toPlainString(), quoteVolume.toPlainString(), "1".equals(row.path(8).asText())));
         }
-        var instIds = new ArrayList<>(tickers.stream().map(CryptoTicker::instId).toList());
-        groupedCandles.keySet().forEach(key -> instIds.add(key.substring(0, key.indexOf('|'))));
-        return lifecycle.withLocks(instIds, () -> {
-            var writable = instIds.stream().distinct().filter(id -> lifecycle.phase(id) == MarketHistoryLifecycle.Phase.ACTIVE)
-                    .collect(java.util.stream.Collectors.toSet());
-            var savedTickers = tickers.stream().filter(ticker -> writable.contains(ticker.instId())).toList();
-            tickerSnapshotWriter.upsert(savedTickers, "websocket");
-            int savedCandles = 0;
-            for (var entry : groupedCandles.entrySet()) {
-                String[] selection = entry.getKey().split("\\|");
-                if (!writable.contains(selection[0])) continue;
-                candleHistoryWriter.upsertLive(selection[0], selection[1], entry.getValue());
-                savedCandles += entry.getValue().size();
-            }
-            return Map.of("tickers", savedTickers.size(), "candles", savedCandles);
-        });
     }
 
     private static Instant validateStreamTimestamp(String raw) {
@@ -203,10 +179,8 @@ public class CryptoMarketDataService {
     }
 
     private static CryptoTicker toTicker(JsonNode ticker, String fallbackInstId) {
-        return toTicker(ticker, fallbackInstId, text(ticker, "vol24h", null), text(ticker, "volCcy24h", null));
-    }
-
-    private static CryptoTicker toTicker(JsonNode ticker, String fallbackInstId, String volume24h, String volumeCcy24h) {
+        String volume24h = text(ticker, "vol24h", null);
+        String volumeCcy24h = text(ticker, "volCcy24h", null);
         String instId = text(ticker, "instId", fallbackInstId).toUpperCase(Locale.ROOT);
         BigDecimal last = decimal(ticker, "last");
         BigDecimal open24h = decimal(ticker, "open24h");
@@ -246,6 +220,15 @@ public class CryptoMarketDataService {
 
     public CandleHistoryPage getHistoryPage(String rawInstId, String rawRange, String rawBar,
             Long before, Integer rawLimit, String source) {
+        return getHistoryPage(rawInstId, rawRange, rawBar, before, rawLimit, source, false);
+    }
+
+    public CandleHistoryPage getQuantHistoryPage(String instId, String bar, Long before, int limit, String source) {
+        return getHistoryPage(instId, "1M", bar, before, limit, source, true);
+    }
+
+    private CandleHistoryPage getHistoryPage(String rawInstId, String rawRange, String rawBar,
+            Long before, Integer rawLimit, String source, boolean serverOnly) {
         String instId = validateInstId(rawInstId);
         HistorySelection selection = historySelection(rawRange, rawBar);
         if (before != null && before <= 0 || rawLimit != null && (rawLimit < 1 || rawLimit > 300)) {
@@ -263,7 +246,8 @@ public class CryptoMarketDataService {
         Instant recentBoundary = now.minusMillis(RECENT_CANDLE_CAPACITY * selection.intervalMillis());
         boolean databaseOnly = "database".equals(source);
         var byTime = new TreeMap<String, Candle>();
-        readCachedCandles(instId, selection.bar(), before, limit).forEach(candle -> byTime.put(candle.datetime(), candle));
+        readCachedCandles(instId, selection.bar(), before, limit, serverOnly)
+                .forEach(candle -> byTime.put(candle.datetime(), candle));
         var apiByTime = new TreeMap<String, Candle>();
         String warning = null;
         boolean upstreamHasMore = false;
@@ -338,9 +322,9 @@ public class CryptoMarketDataService {
         int databaseCount = candles.size() - apiCount;
         String actualSource = apiCount == 0 ? "database" : databaseCount == 0 ? "api" : "mixed";
         Long nextBefore = candles.isEmpty() ? null : Instant.parse(candles.get(0).datetime()).toEpochMilli();
-        boolean hasMore = nextBefore != null && (
-                candleHistoryRepository.existsBefore(instId, selection.bar(), nextBefore)
-                || !databaseOnly && upstreamHasMore);
+        boolean hasMore = nextBefore != null && (!databaseOnly && upstreamHasMore
+                || (serverOnly ? !candleHistoryRepository.readServerDescending(instId, selection.bar(), nextBefore, 1).isEmpty()
+                        : candleHistoryRepository.existsBefore(instId, selection.bar(), nextBefore)));
         return new CandleHistoryPage(candles, instId, selection.bar(), actualSource, apiCount, databaseCount,
                 nextBefore, hasMore, warning);
     }
@@ -404,8 +388,10 @@ public class CryptoMarketDataService {
         return new HistoryImportPage(candles, nextAfter, values.isArray() && values.size() >= limit);
     }
 
-    private List<Candle> readCachedCandles(String instId, String bar, Long before, int limit) {
-        List<Candle> candles = candleHistoryRepository.readDescending(instId, bar, before, limit).stream()
+    private List<Candle> readCachedCandles(String instId, String bar, Long before, int limit, boolean serverOnly) {
+        List<Candle> cached = serverOnly ? candleHistoryRepository.readServerDescending(instId, bar, before, limit)
+                : candleHistoryRepository.readDescending(instId, bar, before, limit);
+        List<Candle> candles = cached.stream()
                 .sorted(java.util.Comparator.comparing(Candle::datetime))
                 .toList();
         validateWeeklyCandles(bar, candles);

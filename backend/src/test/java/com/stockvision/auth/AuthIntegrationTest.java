@@ -167,6 +167,21 @@ class AuthIntegrationTest {
         mvc.perform(post("/api/test/account").cookie(authenticated.cookie()).header("X-CSRF-TOKEN", anonymous.csrf()))
                 .andExpect(status().isForbidden());
     }
+    @Test void longUsernameHasAFieldSpecificProblem() throws Exception {
+        var anonymous = session();
+        mvc.perform(post("/api/auth/login").cookie(anonymous.cookie()).header("X-CSRF-TOKEN", anonymous.csrf())
+                        .contentType("application/json").content("{\"username\":\"" + "a".repeat(200) + "\",\"password\":\"fixture\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(content().contentTypeCompatibleWith("application/problem+json"))
+                .andExpect(jsonPath("$.detail").value("账号长度不得超过 64 个字符。"));
+    }
+    @Test void authenticatedUnknownApiReturnsProblemJson() throws Exception {
+        var authenticated = login(session());
+        mvc.perform(get("/api/markets").cookie(authenticated.cookie()))
+                .andExpect(status().isNotFound())
+                .andExpect(content().contentTypeCompatibleWith("application/problem+json"))
+                .andExpect(jsonPath("$.detail").value("请求的接口或资源不存在。"));
+    }
     @Test void wrongPasswordIsRejectedAndFailuresAreBounded() throws Exception {
         var anonymous = session();
         for (int i = 0; i < 5; i++) {

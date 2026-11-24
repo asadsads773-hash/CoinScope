@@ -3,7 +3,6 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import AppIcon from './components/AppIcon.vue'
 import { isBareInstrument, isRemovedInstrument, isValidInstrument, normalizeInstId } from './utils/instruments'
-import { archiveError } from './utils/streamArchive'
 import { authSession, logout } from './utils/authSession.js'
 import './views/LoginView.css'
 
@@ -122,7 +121,7 @@ onBeforeUnmount(() => document.removeEventListener('keydown', focusSearch))
           <span v-if="searchError" id="global-search-error" class="search-error" role="alert">{{ searchError }}</span>
         </form>
       </header>
-      <main id="main-content" class="page-content" tabindex="-1"><div v-if="archiveError" class="notice error-notice archive-notice" role="alert">{{ archiveError }}</div><RouterView /></main>
+      <main id="main-content" class="page-content" tabindex="-1"><RouterView /></main>
     </div>
   </div>
 </template>

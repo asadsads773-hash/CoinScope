@@ -1,6 +1,5 @@
 package com.stockvision.crypto;
 
-import static com.stockvision.storage.LifecycleTestSupport.activeLifecycle;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -49,7 +48,7 @@ class CryptoMarketDataValidationTest {
         client = mock(OkxPublicClient.class);
         candleWriter = mock(CryptoCandleHistoryWriter.class);
         tickerWriter = mock(CryptoTickerSnapshotWriter.class);
-        service = new CryptoMarketDataService(client, mock(CandleHistoryReader.class), candleWriter, tickerWriter, activeLifecycle());
+        service = new CryptoMarketDataService(client, mock(CandleHistoryReader.class), candleWriter, tickerWriter);
     }
 
     @ParameterizedTest(name = "{0}")
@@ -167,7 +166,7 @@ class CryptoMarketDataValidationTest {
         assertThatThrownBy(() -> service.importHistoryPage(INSTRUMENT, "1m", null, 100))
                 .isInstanceOfSatisfying(ResponseStatusException.class,
                         exception -> assertThat(exception.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST));
-        assertThatThrownBy(() -> service.saveStreamData(new CryptoMarketDataService.StreamBatch(List.of(),
+        assertThatThrownBy(() -> service.validateStreamBatch(new CryptoMarketDataService.StreamBatch(List.of(),
                 List.of(new CryptoMarketDataService.StreamCandle(INSTRUMENT, "1m", validRow())))))
                 .isInstanceOfSatisfying(ResponseStatusException.class,
                         exception -> assertThat(exception.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST));
@@ -176,7 +175,7 @@ class CryptoMarketDataValidationTest {
 
     @Test
     void nullArchiveBatchIsBadRequest() {
-        assertThatThrownBy(() -> service.saveStreamData(null))
+        assertThatThrownBy(() -> service.validateStreamBatch(null))
                 .isInstanceOfSatisfying(ResponseStatusException.class,
                         exception -> assertThat(exception.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST));
         verifyNoInteractions(candleWriter, tickerWriter);
@@ -194,24 +193,26 @@ class CryptoMarketDataValidationTest {
     }
 
     @Test
-    void emptyArchiveBatchRemainsAValidNoOp() {
-        assertThat(service.saveStreamData(new CryptoMarketDataService.StreamBatch(null, null)))
-                .isEqualTo(Map.of("tickers", 0, "candles", 0));
-        verifyNoInteractions(candleWriter);
+    void emptyArchiveBatchIsBadRequest() throws Exception {
+        MockMvc mvc = MockMvcBuilders.standaloneSetup(new CryptoMarketController(service,
+                mock(CryptoHistoryImportService.class), mock(CryptoFundingService.class), mock(CryptoTurnoverService.class))).build();
+        mvc.perform(post("/api/crypto/stream/archive").contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(status().isBadRequest());
+        verifyNoInteractions(client, candleWriter, tickerWriter);
     }
 
     @Test
-    void archiveNormalizesLeadingZerosBeforeWritingLengthLimitedVolumeFields() {
+    void validBrowserTickerBatchReturnsNoContentWithoutWritingPrices() throws Exception {
         ObjectNode ticker = validTicker();
         ticker.put("vol24h", "0".repeat(80) + "1");
         ticker.put("volCcy24h", "0".repeat(80) + "2");
 
-        service.saveStreamData(new CryptoMarketDataService.StreamBatch(List.of(ticker), null));
-
-        verify(tickerWriter).upsert(argThat(tickers -> tickers.size() == 1
-                && "1".equals(tickers.getFirst().volume24h())
-                && "2".equals(tickers.getFirst().volumeCcy24h())
-                && "2".equals(tickers.getFirst().turnover24h())), eq("websocket"));
+        MockMvc mvc = MockMvcBuilders.standaloneSetup(new CryptoMarketController(service,
+                mock(CryptoHistoryImportService.class), mock(CryptoFundingService.class), mock(CryptoTurnoverService.class))).build();
+        String body = JSON.createObjectNode().set("tickers", JSON.createArrayNode().add(ticker)).toString();
+        mvc.perform(post("/api/crypto/stream/archive").contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isNoContent());
+        verifyNoInteractions(client, candleWriter, tickerWriter);
     }
 
     @Test
@@ -219,7 +220,7 @@ class CryptoMarketDataValidationTest {
         ObjectNode ticker = validTicker();
         ticker.put("last", "1E+2147483647");
 
-        assertThatThrownBy(() -> service.saveStreamData(new CryptoMarketDataService.StreamBatch(List.of(ticker), null)))
+        assertThatThrownBy(() -> service.validateStreamBatch(new CryptoMarketDataService.StreamBatch(List.of(ticker), null)))
                 .isInstanceOfSatisfying(ResponseStatusException.class,
                         exception -> assertThat(exception.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST));
         verifyNoInteractions(tickerWriter);
@@ -230,7 +231,7 @@ class CryptoMarketDataValidationTest {
         ObjectNode ticker = validTicker();
         ticker.put("baseCcy", "A".repeat(17));
 
-        assertThatThrownBy(() -> service.saveStreamData(new CryptoMarketDataService.StreamBatch(List.of(ticker), null)))
+        assertThatThrownBy(() -> service.validateStreamBatch(new CryptoMarketDataService.StreamBatch(List.of(ticker), null)))
                 .isInstanceOfSatisfying(ResponseStatusException.class,
                         exception -> assertThat(exception.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST));
         verifyNoInteractions(tickerWriter);

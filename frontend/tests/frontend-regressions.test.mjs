@@ -205,7 +205,6 @@ function browserRuntime() {
 
 function tickerFeed(acceptTicker = true) {
   const runtime = browserRuntime()
-  const archived = []
   let refreshes = 0
   let committed = 0
   const market = {
@@ -216,11 +215,11 @@ function tickerFeed(acceptTicker = true) {
   }
   const { useTickerPolling } = loadSource('composables/useTickerPolling.js', {
     ...runtime.globals, useMarketStore: () => market,
-    queueStreamTickers: values => archived.push(...values), useCandleArchive() {}, useMarketMetrics() {},
+    useCandleArchive() {}, useMarketMetrics() {},
   }, ['useTickerPolling'])
   useTickerPolling(() => ['BTC-USDT'])
   runtime.mount()
-  return { runtime, market, archived, refreshes: () => refreshes, committed: () => committed }
+  return { runtime, market, refreshes: () => refreshes, committed: () => committed }
 }
 
 test('REST ticker fallback starts while WebSocket is connecting and times out stalled handshakes', () => {
@@ -237,7 +236,7 @@ test('REST ticker fallback starts while WebSocket is connecting and times out st
 })
 
 test('opening a socket keeps REST active until an accepted quote reaches the UI', () => {
-  const { runtime, market, archived, committed } = tickerFeed()
+  const { runtime, market, committed } = tickerFeed()
   const socket = runtime.Socket.instances[0]
   socket.emit('open')
   assert.equal(runtime.has('timeout', 10_000), false)
@@ -246,19 +245,17 @@ test('opening a socket keeps REST active until an accepted quote reaches the UI'
   runtime.run('timeout', 200)
   assert.equal(runtime.has('interval', 5000), false)
   assert.equal(market.feedMode, 'websocket')
-  assert.equal(archived.length, 1)
   assert.equal(committed(), 1)
   runtime.unmount()
 })
 
 test('rejected WebSocket quotes do not disable REST fallback', () => {
-  const { runtime, archived, committed } = tickerFeed(false)
+  const { runtime, committed } = tickerFeed(false)
   const socket = runtime.Socket.instances[0]
   socket.emit('open')
   socket.emit('message', { data: JSON.stringify({ data: [rawTicker(timestamp)] }) })
   runtime.run('timeout', 200)
   assert.equal(runtime.has('interval', 5000), true)
-  assert.equal(archived.length, 0)
   assert.equal(committed(), 0)
   runtime.unmount()
 })
@@ -275,16 +272,14 @@ function candleFeed(get, initialIds = ['BTC-USDT']) {
   const runtime = browserRuntime()
   const committed = []
   const streamed = []
-  const archived = []
-  const { streamCandleBars } = loadSource('utils/streamArchive.js', { ref }, ['streamCandleBars'])
   let ids = initialIds
   const { useCandleArchive } = loadSource('composables/useCandleArchive.js', {
-    ...runtime.globals, api: { get }, streamCandleBars, queueStreamCandles: (_instId, bar) => archived.push(bar),
+    ...runtime.globals, api: { get },
     useMarketStore: () => ({ applyRestCandles: (instId, bar, values) => committed.push({ instId, bar, values }), applyStreamCandle: (_instId, bar) => streamed.push(bar) }),
   }, ['useCandleArchive'])
   useCandleArchive(() => ids)
   runtime.mount()
-  return { runtime, committed, streamed, archived, changeIds(value) { ids = value; runtime.watchers[0].handler() } }
+  return { runtime, committed, streamed, changeIds(value) { ids = value; runtime.watchers[0].handler() } }
 }
 
 async function settle() {
@@ -312,7 +307,7 @@ test('chart streaming subscribes to weekly candles instead of the removed one-mi
   feed.runtime.unmount()
 })
 
-test('unsolicited one-minute candles neither update the chart nor reach the archive', () => {
+test('unsolicited one-minute candles do not update the chart', () => {
   const feed = candleFeed(async () => ({ data: { candles: [] } }))
   const socket = feed.runtime.Socket.instances[0]
   socket.emit('open')
@@ -321,7 +316,6 @@ test('unsolicited one-minute candles neither update the chart nor reach the arch
     socket.emit('message', { data: JSON.stringify({ arg: { instId: 'BTC-USDT', channel }, data }) })
   }
   assert.deepEqual(feed.streamed, ['15m'])
-  assert.deepEqual(feed.archived, ['15m'])
   feed.runtime.unmount()
 })
 

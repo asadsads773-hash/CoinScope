@@ -171,15 +171,15 @@ class LiveTests(unittest.TestCase):
         self.assertEqual(engine.response()["runtime"]["positionUnits"], .5)
         self.assertEqual(intents(engine), [])
 
-    def test_stop_trigger_requests_market_order_and_waits_for_real_fill(self):
+    def test_stop_trigger_requests_limit_order_and_waits_for_real_fill(self):
         engine, clock = make_engine()
         stop_id = place(engine, price=105, stop=True)[0]
         self.assertEqual(intents(engine), [])
         clock.advance()
         engine.step(step_payload(clock, 106))
         command = intents(engine, "PLACE")[0]
-        self.assertEqual(command["type"], "MARKET")
-        self.assertIsNone(command["price"])
+        self.assertEqual(command["type"], "LIMIT")
+        self.assertEqual(command["price"], 106)
         self.assertEqual(engine.response()["runtime"]["positionUnits"], 0)
         self.assertEqual(engine.response()["runtime"]["stops"][0]["status"], "WAITING")
         clock.advance()
@@ -229,7 +229,8 @@ class LiveTests(unittest.TestCase):
         clock.advance()
         engine.step(step_payload(clock, 94, account=snapshot(.4)))
         command = intents(engine, "PLACE")[0]
-        self.assertEqual(command["type"], "MARKET")
+        self.assertEqual(command["type"], "LIMIT")
+        self.assertEqual(command["price"], 94)
         self.assertEqual(command["offset"], "CLOSE")
         self.assertEqual(command["volume"], .4)
         self.assertEqual(engine.response()["runtime"]["positionUnits"], .4)

@@ -13,7 +13,6 @@ final class QuantMakerOrder {
 
     static ObjectNode prepare(JsonNode intent, JsonNode quote, BigDecimal tick, Instant now) {
         ObjectNode routed = intent.deepCopy();
-        if (!"LIMIT".equals(intent.path("type").asText())) return routed;
         try {
             Instant time = Instant.parse(quote.path("datetime").asText());
             BigDecimal bid = new BigDecimal(quote.path("bidPrice").asText());

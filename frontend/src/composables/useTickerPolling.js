@@ -1,10 +1,10 @@
 import { onBeforeUnmount, onMounted, unref, watch } from 'vue'
 import { useMarketStore } from '../stores/market'
-import { queueStreamTickers } from '../utils/streamArchive'
 import { useCandleArchive } from './useCandleArchive'
 import { useMarketMetrics } from './useMarketMetrics'
 
 const FALLBACK_REFRESH_MS = 5000
+const SNAPSHOT_REFRESH_MS = 30_000
 const UI_UPDATE_MS = 200
 const CONNECT_TIMEOUT_MS = 10_000
 const WS_PATH = import.meta.env.VITE_OKX_WS_URL || '/okx-ws/ws/v5/public'
@@ -16,6 +16,7 @@ export function useTickerPolling(resolveInstIds) {
   const market = useMarketStore()
   let socket
   let restTimer
+  let snapshotTimer
   let retryTimer
   let flushTimer
   let idleTimer
@@ -58,11 +59,10 @@ export function useTickerPolling(resolveInstIds) {
     if (flushTimer || !pendingTickers.size) return
     flushTimer = window.setTimeout(() => {
       flushTimer = undefined
-      const accepted = []
-      for (const ticker of pendingTickers.values()) if (market.applyStreamTicker(ticker)) accepted.push(ticker)
+      let accepted = false
+      for (const ticker of pendingTickers.values()) if (market.applyStreamTicker(ticker)) accepted = true
       pendingTickers.clear()
-      if (accepted.length) {
-        queueStreamTickers(accepted)
+      if (accepted) {
         market.commitStreamUpdate()
         if (socket?.readyState === WebSocket.OPEN) {
           stopFallback()
@@ -210,6 +210,9 @@ export function useTickerPolling(resolveInstIds) {
     active = true
     refresh()
     connect()
+    snapshotTimer = window.setInterval(() => {
+      if (socket?.readyState === WebSocket.OPEN && !restTimer) refresh()
+    }, SNAPSHOT_REFRESH_MS)
     document.addEventListener('visibilitychange', onVisibilityChange)
   })
 
@@ -218,6 +221,7 @@ export function useTickerPolling(resolveInstIds) {
     active = false
     stopWatchingPairs()
     window.clearInterval(restTimer)
+    window.clearInterval(snapshotTimer)
     window.clearTimeout(retryTimer)
     window.clearTimeout(flushTimer)
     window.clearTimeout(idleTimer)

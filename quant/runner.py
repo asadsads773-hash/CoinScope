@@ -101,7 +101,7 @@ SPECS = {
     },
     "test-strategy": {
         "class": TestStrategy, "name": "委托测试策略", "category": "委托测试",
-        "description": "依次演示市价、限价、全部撤单和停止单测试流程。",
+        "description": "演示限价委托、全部撤单和条件触发流程。",
         "file": "test_strategy.py", "allowedBars": list(INTERVALS),
         "minimumBars": {bar: 300 for bar in INTERVALS},
         "warmupBars": {bar: 0 for bar in INTERVALS},

@@ -61,7 +61,7 @@ flowchart LR
     A <-->|固定模拟认证 / 实际委托与成交| DEMO
 ```
 
-WebSocket 数据目前先到浏览器，由浏览器通过 `/api/crypto/stream/archive` 转发到后端入库。后端目前没有独立的全天候 WebSocket 采集任务。
+WebSocket 数据在浏览器内更新实时图表。服务端通过 OKX REST 保存报价及 K 线，自选历史任务在后台补齐历史和跟进新收盘数据。
 
 ## 2. 品种与功能边界
 
@@ -100,9 +100,8 @@ flowchart TD
     C[useCandleArchive: 四种周期正式 K线]
     M[useMarketMetrics: 成交额与资金费率]
     S[Pinia market store]
-    Q[streamArchive: 合并 / 批量保存 / 重试]
     CT[CryptoMarketController]
-    MD[CryptoMarketDataService: 报价 / 历史分页 / 推送校验]
+    MD[CryptoMarketDataService: 报价 / 历史分页 / 兼容请求校验]
     T[CryptoTurnoverService: 分钟成交额汇总]
     F[CryptoFundingService: 资金费率与缓存]
     I[CryptoHistoryImportService: 手动断点导入]
@@ -117,9 +116,8 @@ flowchart TD
     P --> S
     C --> S
     M --> S
-    P --> Q
-    C --> Q
-    Q --> CT
+    P -->|REST 报价快照| CT
+    C -->|REST 行情兜底| CT
     UI -->|K线 HTTP 分页| CT
     M --> CT
     CT --> MD
@@ -144,14 +142,14 @@ flowchart TD
 ### 实时报价
 
 1. 公共 WebSocket 订阅当前页面品种的 `tickers`，200 ms 合并一次，页面最多更新 5 次/秒。
-2. 接收到的原始报价交给共享保存队列。后端按行情时间更新 `crypto_ticker_latest`，旧报价不能覆盖新报价。
-3. WebSocket 断开后按 200 ms 调度 REST；前一报价请求未完成时跳过，实际请求速率还取决于网络响应。
+2. 行情接通后每 30 秒经后端补读 OKX REST 报价，服务端按行情时间更新 `crypto_ticker_latest`。
+3. WebSocket 未收到有效报价时每 5 秒读取 REST，已有请求未完成时跳过。
 4. 最新报价表每个品种只留一行，不保存每个 tick 或逐笔成交。
 
 ### K 线读取和积累
 
 1. 当前页面品种订阅 business WebSocket 的 `15m / 1H / 4H / 1W`。图表本身可切换这四种周期及历史观察范围；不再订阅或接收入库 1 分钟 K 线。
-2. 保存队列每批最多 32 个报价、128 根 K 线，500 ms 起调度，失败逐步退避到 30 秒；收到后端成功响应才移除对应版本。
+2. 后端从 OKX REST 归档 K 线，旧版浏览器上传只做兼容校验。量化研究只从服务端来源的归档记录或 OKX REST 读取 K 线。
 3. K 线使用数值品种与周期编号，主键为 `(instrument_id, interval_id, price_basis, open_time)`。MySQL 保存近期，持久 outbox 将已收盘 K 线归档到 ClickHouse；旧数据未知确认状态保持未知。未收盘推送不能覆盖已收盘数据，REST 最终数据可以修正量额。
 4. 图表用最新价格更新当前蜡烛的临时预览；这些预览只在内存中，不能作为正式 K 线入库。
 5. 初始／近期分页读取近期 K 线 API，并保存到分层数据库。超出近期约 1,440 根的范围后可读取远程历史接口；显式使用 `source=database` 时不访问上游。
@@ -203,11 +201,11 @@ flowchart TD
 
 `OKXDemoGateway` 的私有请求按 ISO 毫秒 UTC 时间、方法、包含查询的路径和原始 JSON body 做 HMAC-SHA256 / Base64 签名。所有请求的 `x-simulated-trading` 固定为 `1`，域名限定官方 HTTPS，认证不跟随重定向。后端读取三项 `OKX_DEMO_*` 凭据；浏览器及 Python 不接收密钥。
 
-启动要求支持合约的账户模式及 `net_mode`，实例不设固定数量上限，同合约和模板可同时运行多个实例；活动键按实例 ID 唯一。委托按实例持久归属，策略持仓来自自身累计成交，账户净仓与全部受管策略合并持仓对账。合约数量以张计，实际委托单位为 `策略单位 × unitVolume`；`lotSz`、`minSz`、`tickSz` 来自官方模拟合约规格，`ctVal` 单独解释合约面值。下单使用 cross / net；共享合约的虚拟平仓按组合净仓路由并持久化最终 `reduceOnly` 参数，不修改用户账户模式和杠杆。
+启动要求支持逐仓永续的账户模式及 `net_mode`。同一合约限定一个活跃策略并核对历史留仓、外部仓位和挂单。账户合约净仓与该合约策略账本合计对账，实例受管仓位单独计算。所有订单以 `isolated` 提交，平仓单固定 `reduceOnly=true`。
 
 客户端 UUID 委托归属在 HTTP 下单之前写入 `quant_live_order`。查询不确定时不换 ID 重发；委托接受后查询真实状态，按实际累计成交和均价计算官方回调的增量成交。策略外挂单或持续的持仓不一致会停止实例。
 
-停止只撤自身订单与本地停止单，保留已成交持仓及其原实例账本；撤单未确认保持 `STOPPING` 并重试。Java 或 Python 重启后旧策略进入停止清理，不自动继续执行；可以另开实例，原成交仓位继续计入受管合并净仓。详细流程和已验证范围见 [实时量化说明](QUANT_LIVE_TRADING.md)。
+停止撤销本实例挂单和本地停止单，保留已成交持仓和历史账本。撤单未确认时保持 `STOPPING` 并重试。停止响应会尝试重新核对交易所仓位。详细流程见 [实时量化说明](QUANT_LIVE_TRADING.md)。
 
 ## 4. 数据库
 
@@ -253,7 +251,7 @@ K 线已采用 MySQL + ClickHouse 分层结构：
 | GET | `/{instId}/history/page?bar=15m&before=毫秒&limit=300&source=auto` | 分页数组、实际来源、游标、是否还有历史；`source=database` 不读上游 |
 | GET | `/{instId}/turnover` | 连续 96 根已收盘 15 分钟 K 线的成交额与窗口／完整性元数据 |
 | GET | `/{instId}/funding-rate` | 永续预估费率、结算时间、数据时间、缓存状态；现货返回400 |
-| POST | `/stream/archive` | `{tickers: 原始报价[], candles: [{instId,bar,data: 原始数组}]}` |
+| POST | `/stream/archive` | 旧客户端兼容入口。有效批次返回 204，空批次返回 400 |
 | GET | `/history/import` | 手动导入任务状态 |
 | POST | `/history/import` | 手动开始／继续导入，请谨慎与暂停状态区分 |
 | GET | `/storage/status` | 分层存储模式、归档状态；`exactCounts=true` 为人工精确计数 |

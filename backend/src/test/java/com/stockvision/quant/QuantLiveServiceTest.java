@@ -59,7 +59,7 @@ class QuantLiveServiceTest {
         };
         service = new QuantLiveService(repository, history, runtime, gateway, mapper, liveClock);
         snapshot = mapper.createObjectNode();
-        snapshot.putObject("connection").put("configured", true).put("connected", true).put("posMode", "net_mode");
+        snapshot.putObject("connection").put("configured", true).put("connected", true).put("posMode", "net_mode").put("acctLv", "2");
         snapshot.putObject("account").put("equity", 50000);
         snapshot.putArray("positions"); snapshot.putArray("orders"); snapshot.putArray("trades");
         startResponse = response(); stepResponse = response();
@@ -108,7 +108,7 @@ class QuantLiveServiceTest {
         when(repository.orders(any())).thenAnswer(call -> { Session session = call.getArgument(0); return own.getOrDefault(session.sessionId(), Map.of()).values().stream().filter(java.util.Objects::nonNull).toList(); });
         when(gateway.place(any())).thenAnswer(call -> {
             JsonNode intent = call.getArgument(0); ObjectNode order = intent.deepCopy();
-            order.put("orderId", UUID.randomUUID().toString()).put("status", "NOTTRADED").put("traded", 0);
+            order.put("orderId", UUID.randomUUID().toString()).put("marginMode", "isolated").put("status", "NOTTRADED").put("traded", 0);
             snapshot.withArray("orders").add(order); return order;
         });
         when(gateway.order(anyString(), anyString())).thenAnswer(call -> {
@@ -219,67 +219,62 @@ class QuantLiveServiceTest {
         verifyNoInteractions(history, runtime); verify(repository, never()).insert(any());
         verify(gateway, never()).place(any());
     }
-    @Test void sameInstrumentAllowsAnotherOwnerAndOwnerCannotStopOtherSession() {
+    @Test void sameContractCannotStartAgainAcrossOwnersAndAnotherOwnerCannotStopIt() {
         SessionData first = service.start(OWNER, input());
         String other = UUID.randomUUID().toString();
-        SessionData second = service.start(other, input()); assertEquals("RUNNING", second.status());
+        assertEquals(409, assertThrows(ResponseStatusException.class, () -> service.start(OWNER, input())).getStatusCode().value());
+        assertEquals(409, assertThrows(ResponseStatusException.class, () -> service.start(other, input())).getStatusCode().value());
         assertEquals(404, assertThrows(ResponseStatusException.class, () -> service.stop(other, first.sessionId())).getStatusCode().value());
         assertEquals("RUNNING", stored.get(first.sessionId()).status());
     }
-    @Test void fiftyOneSameInstrumentStrategiesCanStartAndRemainVisibleWithoutMixingOwners() {
-        for (int index = 0; index < 51; index++) assertEquals("RUNNING", service.start(OWNER, input()).status());
+
+    @Test void fiftyOneCompletedStrategiesRemainVisibleWithoutMixingOwners() {
+        for (int index = 0; index < 51; index++) {
+            SessionData session = service.start(OWNER, input());
+            assertEquals("STOPPED", service.stop(OWNER, session.sessionId()).status());
+        }
         String other = UUID.randomUUID().toString(); service.start(other, input());
         assertEquals(51, service.state(OWNER).sessions().size());
         assertEquals(1, service.state(other).sessions().size());
-        assertEquals(52, stored.size()); assertEquals(52, repository.active().size());
+        assertEquals(52, stored.size()); assertEquals(1, repository.active().size());
         verify(gateway, never()).place(any());
     }
 
-    @Test void oppositeSameContractStrategiesKeepSeparateDurablePositionsAndOrdersAcrossOwners() {
-        ObjectNode firstIntent = placeIntent(); startResponse.withArray("intents").add(firstIntent);
-        SessionData first = service.start(OWNER, input());
-        ObjectNode firstOrder = (ObjectNode) snapshot.path("orders").get(0);
-        firstOrder.put("status", "ALLTRADED").put("traded", 1);
-        snapshot.withArray("positions").addObject().put("instId", "BTC-USDT-SWAP").put("volume", 1);
-        startResponse.withArray("intents").removeAll();
-        ObjectNode secondIntent = placeIntent().put("direction", "SHORT"); startResponse.withArray("intents").add(secondIntent);
-        String other = UUID.randomUUID().toString(); SessionData second = service.start(other, input());
-        ((ObjectNode) snapshot.path("orders").get(1)).put("status", "ALLTRADED").put("traded", 1);
-        snapshot.withArray("positions").removeAll();
-        service.poll();
-        ArgumentCaptor<JsonNode> steps = ArgumentCaptor.forClass(JsonNode.class); verify(runtime, times(2)).live(eq("step"), steps.capture());
-        for (JsonNode request : steps.getAllValues()) {
-            boolean isFirst = first.sessionId().equals(request.path("sessionId").asText());
-            assertEquals(isFirst ? 1 : -1, request.path("snapshot").path("positions").get(0).path("volume").asInt());
-            assertEquals(1, request.path("snapshot").path("orders").size());
-            assertEquals((isFirst ? firstIntent : secondIntent).path("clientOrderId").asText(),
-                    request.path("snapshot").path("orders").get(0).path("clientOrderId").asText());
-        }
-        assertEquals(1, service.state(OWNER).sessions().getFirst().positionUnits().asInt());
-        assertEquals(-1, service.state(other).sessions().getFirst().positionUnits().asInt());
-        assertEquals("RUNNING", stored.get(first.sessionId()).status()); assertEquals("RUNNING", stored.get(second.sessionId()).status());
-        verify(gateway, never()).cancel(anyString(), anyString());
-    }
-
-    @Test void stoppedResidualPositionStaysInGlobalBookAndDoesNotBecomeTheNextStrategiesPosition() {
+    @Test void stoppedResidualBlocksSameContractAndReconciliationKeepsPerSessionAttribution() {
+        SessionData earlierFlat = service.start(OWNER, input());
+        assertEquals("STOPPED", service.stop(OWNER, earlierFlat.sessionId()).status());
         ObjectNode intent = placeIntent(); startResponse.withArray("intents").add(intent);
         SessionData first = service.start(OWNER, input());
         ((ObjectNode) snapshot.path("orders").get(0)).put("status", "ALLTRADED").put("traded", 1);
-        snapshot.withArray("positions").addObject().put("instId", "BTC-USDT-SWAP").put("volume", 1);
-        assertEquals("STOPPED", service.stop(OWNER, first.sessionId()).status());
-        startResponse.withArray("intents").removeAll();
-        SessionData next = service.start(OWNER, input()); assertEquals(0, next.positionUnits().asInt());
-        ArgumentCaptor<JsonNode> starts = ArgumentCaptor.forClass(JsonNode.class); verify(runtime, times(2)).live(eq("start"), starts.capture());
-        assertEquals(0, starts.getAllValues().getLast().path("snapshot").path("positions").get(0).path("volume").asInt());
-        assertTrue(starts.getAllValues().getLast().path("snapshot").path("orders").isEmpty());
-        assertEquals(1, service.state(OWNER).sessions().getFirst().positionUnits().asInt());
+        snapshot.withArray("positions").addObject().put("instId", "BTC-USDT-SWAP").put("marginMode", "isolated").put("volume", 1);
+        SessionData stopped = service.stop(OWNER, first.sessionId());
+        assertEquals("STOPPED", stopped.status());
+        assertEquals("MATCHED", stopped.reconciliation().status());
+        assertEquals(BigDecimal.ONE, stopped.reconciliation().sessionManagedNetContracts());
+        assertEquals(409, assertThrows(ResponseStatusException.class, () -> service.start(OWNER, input())).getStatusCode().value());
+
+        SessionData historical = service.state(OWNER).sessions().stream()
+                .filter(session -> session.sessionId().equals(earlierFlat.sessionId())).findFirst().orElseThrow();
+        assertEquals("ACCOUNT_INSTRUMENT", historical.reconciliation().scope());
+        assertEquals(BigDecimal.ONE, historical.reconciliation().managedNetContracts());
+        assertEquals(BigDecimal.ZERO, historical.reconciliation().sessionManagedNetContracts());
+        assertEquals("0", historical.positionUnits().toString());
+    }
+
+    @Test void crossPositionBlocksIsolatedStartEvenWhenAggregateExchangeNetIsZero() {
+        snapshot.withArray("positions").addObject().put("instId", "BTC-USDT-SWAP").put("marginMode", "cross").put("volume", 1);
+        snapshot.withArray("positions").addObject().put("instId", "BTC-USDT-SWAP").put("marginMode", "isolated").put("volume", -1);
+        ResponseStatusException failure = assertThrows(ResponseStatusException.class, () -> service.start(OWNER, input()));
+        assertEquals(409, failure.getStatusCode().value());
+        assertTrue(failure.getReason().contains("全仓"));
+        verifyNoInteractions(runtime, history);
     }
 
     @Test void genuineExternalPositionDifferencePausesBeforeRuntimeAndBlocksNewStarts() {
         ObjectNode intent = placeIntent(); startResponse.withArray("intents").add(intent);
         service.start(OWNER, input());
         ((ObjectNode) snapshot.path("orders").get(0)).put("status", "ALLTRADED").put("traded", 1);
-        snapshot.withArray("positions").addObject().put("instId", "BTC-USDT-SWAP").put("volume", new BigDecimal("1.5"));
+        snapshot.withArray("positions").addObject().put("instId", "BTC-USDT-SWAP").put("marginMode", "isolated").put("volume", new BigDecimal("1.5"));
         service.poll();
         verify(runtime, never()).live(eq("step"), any());
         assertTrue(stored.values().iterator().next().message().contains("净仓"));
@@ -294,7 +289,7 @@ class QuantLiveServiceTest {
         SessionData started = service.start(OWNER, input());
         ObjectNode originalOrder = (ObjectNode) snapshot.path("orders").get(0);
         originalOrder.put("status", "ALLTRADED").put("traded", 1);
-        snapshot.withArray("positions").addObject().put("instId", "BTC-USDT-SWAP").put("volume", 1);
+        snapshot.withArray("positions").addObject().put("instId", "BTC-USDT-SWAP").put("marginMode", "isolated").put("volume", 1);
         service.poll();
         clearInvocations(gateway, runtime, repository);
 
@@ -358,6 +353,31 @@ class QuantLiveServiceTest {
         assertEquals("RUNNING", service.start(OWNER, input()).status());
     }
 
+    @Test void offsettingLegacyStrategiesCanEachArchiveOnlyTheirOwnLedger() {
+        String other = UUID.randomUUID().toString();
+        SessionData first = service.start(OWNER, input());
+        service.stop(OWNER, first.sessionId());
+        SessionData second = service.start(other, input());
+        service.stop(other, second.sessionId());
+
+        List<SessionData> historical = List.of(first, second);
+        for (SessionData previous : historical) {
+            ObjectNode fill = placeIntent().put("orderId", UUID.randomUUID().toString())
+                    .put("direction", previous == first ? "LONG" : "SHORT")
+                    .put("marginMode", "cross").put("status", "ALLTRADED").put("traded", 1);
+            own.get(previous.sessionId()).put(fill.path("clientOrderId").asText(), fill);
+            snapshot.withArray("orders").add(fill);
+        }
+
+        assertTrue(service.state(OWNER).sessions().getFirst().reconciliation().canConfirmFlat());
+        assertEquals("EXTERNAL_CHANGE", service.confirmFlat(OWNER, "BTC-USDT-SWAP").status());
+        assertNotNull(stored.get(first.sessionId()).flatReconciledAt());
+        assertNull(stored.get(second.sessionId()).flatReconciledAt());
+        assertEquals(409, assertThrows(ResponseStatusException.class, () -> service.start(OWNER, input())).getStatusCode().value());
+        assertEquals("MATCHED", service.confirmFlat(other, "BTC-USDT-SWAP").status());
+        assertEquals("RUNNING", service.start(OWNER, input()).status());
+    }
+
     @Test void confirmingFlatRechecksOwnershipActualPositionAndPendingOrders() {
         startResponse.withArray("intents").add(placeIntent());
         SessionData started = service.start(OWNER, input());
@@ -367,7 +387,7 @@ class QuantLiveServiceTest {
         assertEquals(409, assertThrows(ResponseStatusException.class,
                 () -> service.confirmFlat(UUID.randomUUID().toString(), "BTC-USDT-SWAP")).getStatusCode().value());
 
-        snapshot.withArray("positions").addObject().put("instId", "BTC-USDT-SWAP").put("volume", -1);
+        snapshot.withArray("positions").addObject().put("instId", "BTC-USDT-SWAP").put("marginMode", "isolated").put("volume", -1);
         assertFalse(service.state(OWNER).sessions().getFirst().reconciliation().canConfirmFlat());
         assertEquals(409, assertThrows(ResponseStatusException.class,
                 () -> service.confirmFlat(OWNER, "BTC-USDT-SWAP")).getStatusCode().value());
@@ -384,7 +404,7 @@ class QuantLiveServiceTest {
 
     @Test void accountPositionSurvivesAnUnavailableOrderReconciliationRead() {
         service.start(OWNER, input());
-        snapshot.withArray("positions").addObject().put("instId", "BTC-USDT-SWAP").put("volume", 2);
+        snapshot.withArray("positions").addObject().put("instId", "BTC-USDT-SWAP").put("marginMode", "isolated").put("volume", 2);
         when(gateway.pendingOrders("BTC-USDT-SWAP")).thenThrow(new OKXDemoGateway.TransientReadException("挂单读取暂不可用。"));
         State current = assertDoesNotThrow(() -> service.state(OWNER));
         assertTrue(current.connection().path("connected").asBoolean());
@@ -410,7 +430,7 @@ class QuantLiveServiceTest {
         service.start(OWNER, input());
         ObjectNode newer = snapshot.deepCopy();
         ((ObjectNode) newer.path("orders").get(0)).put("status", "ALLTRADED").put("traded", 1);
-        newer.withArray("positions").addObject().put("instId", "BTC-USDT-SWAP").put("volume", 1);
+        newer.withArray("positions").addObject().put("instId", "BTC-USDT-SWAP").put("marginMode", "isolated").put("volume", 1);
         when(gateway.state()).thenReturn(newer);
 
         SessionData shown = service.state(OWNER).sessions().getFirst();
@@ -450,7 +470,7 @@ class QuantLiveServiceTest {
         assertEquals(NOW, shown.lastTickTime());
     }
     @Test void existingManualPositionAndPendingOrderPreventStrategyTakeover() {
-        snapshot.withArray("positions").addObject().put("instId", "BTC-USDT-SWAP").put("volume", -1);
+        snapshot.withArray("positions").addObject().put("instId", "BTC-USDT-SWAP").put("marginMode", "isolated").put("volume", -1);
         assertEquals(409, assertThrows(ResponseStatusException.class, () -> service.start(OWNER, input())).getStatusCode().value());
         snapshot.withArray("positions").removeAll();
         var pending = mapper.createArrayNode(); pending.addObject().put("orderId", "manual-pending").put("instId", "BTC-USDT-SWAP")
@@ -462,7 +482,7 @@ class QuantLiveServiceTest {
     @Test void unsupportedAccountModeAndIncorrectLotOrTickFailBeforeWarmup() {
         ((ObjectNode) snapshot.path("connection")).put("posMode", "long_short_mode");
         assertEquals(409, assertThrows(ResponseStatusException.class, () -> service.start(OWNER, input())).getStatusCode().value());
-        ((ObjectNode) snapshot.path("connection")).put("posMode", "net_mode");
+        ((ObjectNode) snapshot.path("connection")).put("posMode", "net_mode").put("acctLv", "2");
         ObjectNode unit = input().put("unitVolume", new BigDecimal("0.015"));
         assertEquals(400, assertThrows(ResponseStatusException.class, () -> service.start(OWNER, unit)).getStatusCode().value());
         ObjectNode tick = input().put("priceTick", new BigDecimal("0.01"));
@@ -474,7 +494,7 @@ class QuantLiveServiceTest {
         SessionData started = service.start(OWNER, input());
         String manual = UUID.randomUUID().toString(); snapshot.withArray("orders").addObject().put("orderId", "manual-" + manual)
                 .put("instId", "BTC-USDT-SWAP").put("clientOrderId", manual).put("status", "NOTTRADED").put("traded", 0);
-        snapshot.withArray("positions").addObject().put("instId", "BTC-USDT-SWAP").put("volume", 2);
+        snapshot.withArray("positions").addObject().put("instId", "BTC-USDT-SWAP").put("marginMode", "isolated").put("volume", 2);
         SessionData stopped = service.stop(OWNER, started.sessionId()); assertEquals("STOPPED", stopped.status());
         verify(gateway, times(1)).cancel("BTC-USDT-SWAP", intent.path("clientOrderId").asText());
         verify(gateway, never()).cancel("BTC-USDT-SWAP", manual);
@@ -486,7 +506,7 @@ class QuantLiveServiceTest {
     }
     @Test void positionMismatchWaitsWithoutCancellingThenResumesOnlyAfterLedgerMatches() {
         SessionData session = service.start(OWNER, input());
-        snapshot.withArray("positions").addObject().put("instId", "BTC-USDT-SWAP").put("volume", 1);
+        snapshot.withArray("positions").addObject().put("instId", "BTC-USDT-SWAP").put("marginMode", "isolated").put("volume", 1);
         service.poll();
         assertEquals("RUNNING", stored.get(session.sessionId()).status());
         verify(runtime, never()).live(eq("step"), any());
@@ -591,12 +611,23 @@ class QuantLiveServiceTest {
         ArgumentCaptor<JsonNode> submitted = ArgumentCaptor.forClass(JsonNode.class); verify(gateway).place(submitted.capture());
         assertEquals(2, submitted.getValue().path("volume").asInt());
     }
-    @Test void failedCancellationStaysStoppingWhileOtherManagedInstancesMayStart() {
+    @Test void staleRuntimeMarketIntentDoesNotReserveOwnershipOrReachGatewayPlacement() {
+        ObjectNode intent = placeIntent().put("type", "MARKET");
+        startResponse.withArray("intents").add(intent);
+        service.start(OWNER, input());
+
+        ArgumentCaptor<JsonNode> ack = ArgumentCaptor.forClass(JsonNode.class);
+        verify(runtime).live(eq("ack"), ack.capture());
+        assertEquals("策略仅支持限价挂单。", ack.getValue().path("feedback").get(0).path("error").asText());
+        verify(repository, never()).own(any(), anyString(), any());
+        verify(gateway, never()).place(any());
+    }
+    @Test void failedCancellationStaysStoppingAndBlocksSameContractStart() {
         ObjectNode intent = placeIntent(); startResponse.withArray("intents").add(intent); SessionData started = service.start(OWNER, input());
         doThrow(new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "网络中断。")).when(gateway).cancel(anyString(), anyString());
         assertEquals("STOPPING", service.stop(OWNER, started.sessionId()).status());
         startResponse.withArray("intents").removeAll();
-        assertEquals("RUNNING", service.start(OWNER, input()).status());
+        assertEquals(409, assertThrows(ResponseStatusException.class, () -> service.start(OWNER, input())).getStatusCode().value());
         JsonNode cancelled = ((ObjectNode) snapshot.path("orders").get(0)).put("status", "CANCELLED");
         doReturn(cancelled).when(gateway).cancel(anyString(), anyString()); service.poll();
         assertEquals("STOPPED", stored.get(started.sessionId()).status());
@@ -677,7 +708,7 @@ class QuantLiveServiceTest {
         service.poll();verify(gateway,times(1)).place(any());
         service.poll();assertEquals("RUNNING",stored.get(session.sessionId()).status());
         verify(gateway,times(1)).place(any());verify(gateway,never()).cancel(anyString(),anyString());
-        snapshot.withArray("positions").addObject().put("instId","BTC-USDT-SWAP").put("volume",1);
+        snapshot.withArray("positions").addObject().put("instId","BTC-USDT-SWAP").put("marginMode", "isolated").put("volume",1);
         clockTime=NOW.plusSeconds(15);service.poll();
         verify(gateway,times(2)).place(any());verify(runtime,times(1)).live(eq("step"),any());
         assertEquals("RUNNING",stored.get(session.sessionId()).status());
@@ -688,7 +719,7 @@ class QuantLiveServiceTest {
         assertTrue(state.exchange().path("account").isNull()); assertEquals("模拟盘凭据无效。", state.connection().path("message").asText());
     }
     @Test void positionCreatedDuringHistoryWarmupIsDetectedBeforeTheRuntimeCanStart() {
-        ObjectNode changed = snapshot.deepCopy(); changed.withArray("positions").addObject().put("instId", "BTC-USDT-SWAP").put("volume", 1);
+        ObjectNode changed = snapshot.deepCopy(); changed.withArray("positions").addObject().put("instId", "BTC-USDT-SWAP").put("marginMode", "isolated").put("volume", 1);
         doReturn(snapshot, changed, changed).when(gateway).state();
         assertEquals(409, assertThrows(ResponseStatusException.class, () -> service.start(OWNER, input())).getStatusCode().value());
         verify(runtime, never()).live(eq("start"), any()); verify(gateway, never()).place(any());
