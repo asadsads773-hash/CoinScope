@@ -36,7 +36,7 @@ test('gold variants are added through aliases but remain independent exact saved
   const both = ['XAUT-USDT', 'XAU-USDT-SWAP']
   assert.deepEqual(watchlistMarketRows(both, 'spot').rows, [{ instId: 'XAUT-USDT', sourceIds: ['XAUT-USDT'] }])
   assert.deepEqual(watchlistMarketRows(both, 'swap').rows, [{ instId: 'XAU-USDT-SWAP', sourceIds: ['XAU-USDT-SWAP'] }])
-  assert.equal(watchlistMarketInstId('QQQ', 'spot'), null)
+  assert.equal(watchlistMarketInstId('QQQ', 'spot'), 'QQQ-USDT') // Candidate; the provider must confirm availability.
   assert.equal(watchlistMarketInstId('QQQ', 'swap'), 'QQQ-USDT-SWAP')
   assert.deepEqual(watchlistMarketRows(['QQQ-USDT-SWAP'], 'spot'), { rows: [], unavailable: [] })
 })

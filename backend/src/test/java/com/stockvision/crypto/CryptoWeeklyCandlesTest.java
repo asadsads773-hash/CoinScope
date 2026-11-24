@@ -95,12 +95,12 @@ class CryptoWeeklyCandlesTest {
 
     @Test void archiveAcceptsBeijingWeeklyOpenAndPreservesInternalMinuteCompatibility() {
         var weekly = new CryptoMarketDataService.StreamCandle("BTC-USDT", "1W", rows(MONDAY, 1).get(0));
-        var minute = new CryptoMarketDataService.StreamCandle("BTC-USDT", "1m", rows(Instant.parse("2026-10-09T04:34:00Z"), 1).get(0));
+        var minute = new CryptoMarketDataService.StreamCandle("BTC-USDT", "15m", rows(Instant.parse("2026-10-09T04:30:00Z"), 1).get(0));
         var result = service.saveStreamData(new CryptoMarketDataService.StreamBatch(List.of(), List.of(weekly, minute)));
         assertThat(result).isEqualTo(Map.of("tickers", 0, "candles", 2));
         verify(writer).upsertLive(eq("BTC-USDT"), eq("1W"), argThat(values -> values.size() == 1
                 && values.getFirst().datetime().equals(MONDAY.toString())));
-        verify(writer).upsertLive(eq("BTC-USDT"), eq("1m"), argThat(values -> values.size() == 1));
+        verify(writer).upsertLive(eq("BTC-USDT"), eq("15m"), argThat(values -> values.size() == 1));
         verifyNoInteractions(client, reader);
     }
 

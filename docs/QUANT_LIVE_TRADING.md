@@ -58,19 +58,18 @@ HTTPS 通过 HTTP CONNECT 隧道传输，仍校验 OKX 的 TLS 证书，认证�
 
 ## 策略与合约单位
 
-实时交易品种为 `BTC-USDT-SWAP`、`ETH-USDT-SWAP`，接入全部九个固定版本的官方模板：
+实时交易品种为 `BTC-USDT-SWAP`、`ETH-USDT-SWAP`，当前提供六个固定版本的官方模板：
 
 | 模板 | 官方类 | 输入 K 线周期 |
 | --- | --- | --- |
-| 双均线 | `DoubleMaStrategy` | 1m / 15m / 1H / 4H |
-| 布林通道 | `BollChannelStrategy` | 1m / 15m |
-| ATR / RSI | `AtrRsiStrategy` | 1m / 15m / 1H / 4H |
-| Dual Thrust | `DualThrustStrategy` | 1m / 15m / 1H / 4H |
-| 肯特纳通道 | `KingKeltnerStrategy` | 1m |
-| 多信号组合 | `MultiSignalStrategy` | 1m |
-| 多周期 | `MultiTimeframeStrategy` | 1m |
-| 委托测试 | `TestStrategy` | 1m / 15m / 1H / 4H |
-| 海龟信号 | `TurtleSignalStrategy` | 1m / 15m / 1H / 4H |
+| 双均线 | `DoubleMaStrategy` | 15m / 1H / 4H |
+| 布林通道 | `BollChannelStrategy` | 15m |
+| ATR / RSI | `AtrRsiStrategy` | 15m / 1H / 4H |
+| Dual Thrust | `DualThrustStrategy` | 15m / 1H / 4H |
+| 委托测试 | `TestStrategy` | 15m / 1H / 4H |
+| 海龟信号 | `TurtleSignalStrategy` | 15m / 1H / 4H |
+
+依赖 1m K 线的肯特纳通道、多信号组合与多周期模板不再开放新实例。历史实例继续可查阅；服务遇到尚未结束的旧周期实例时停止策略并尝试撤销该实例的挂单，不自动平仓。
 
 核心固定提交为 `c6e231caf32b7fc97e6459817fff66458cf7e7c4`（vn.py 4.5.0），CTA 固定提交为 `7a8768de9784dda35a7b261a7ade1dbfbff50919`（1.5.0）。原始类、指标和信号保存在 `integrations/vnpy-cta/runtime/`，未修改上游代码。实时适配器使用 `EngineType.LIVE` 和官方回调，不使用回测撮合器替代交易所成交。
 
@@ -78,7 +77,7 @@ HTTPS 通过 HTTP CONNECT 隧道传输，仍校验 OKX 的 TLS 证书，认证�
 
 `unitVolume` 表示一个策略持仓单位对应多少合约张。实际下单数量为 `策略委托单位 × unitVolume`，不是 BTC/ETH 币数，也不乘 `ctVal`；`ctVal` 和 `ctValCcy` 是交易所返回的合约面值与面值币种，用于解释名义敞口。
 
-每次启动从官方合约规格读取 `lotSz`、`minSz`、`tickSz`，数量必须达到最小值并符合步长，限价按实际价格步长取整。单笔最多 100 张。模板存在 `fixed_size` 时，还校验 `fixed_size × unitVolume`。多信号组合的目标持仓可达三个策略单位；海龟模板可逐步累积四个 `fixed_size` 单位，页面参数只表示每个单位，不能理解为总仓位上限。
+每次启动从官方合约规格读取 `lotSz`、`minSz`、`tickSz`，数量必须达到最小值并符合步长，限价按实际价格步长取整。单笔最多 100 张。模板存在 `fixed_size` 时，还校验 `fixed_size × unitVolume`。海龟模板可逐步累积四个 `fixed_size` 单位，页面参数只表示每个单位，不能理解为总仓位上限。
 
 开多、开空使用 `tdMode=cross`、`posSide=net`；平多和平空额外使用 `reduceOnly=true`，由交易所保证仅减仓。保证金、杠杆、手续费、资金费及成交价格均采用 OKX 模拟账户实际规则与回执，没有本地固定费率或滑点输入。
 
@@ -159,7 +158,7 @@ Python 每个实例仅保留最近 1,000 个终态订单和停止单，同时保
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| GET | `/api/quant/templates` | 九个模板、官方参数默认值和周期约束 |
+| GET | `/api/quant/templates` | 六个官方与五个自定义模板的参数默认值和周期约束 |
 | GET | `/api/quant/live/state` | 策略实例、OKX 模拟账户快照、连接状态和合约规格 |
 | GET | `/api/crypto/{instId}/open-interest` | BTC / ETH 永续公共 OI，独立于私人模拟账户 |
 | POST | `/api/quant/live/sessions` | 启动并完成历史预热 |

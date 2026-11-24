@@ -45,7 +45,7 @@ flowchart LR
         RD[(专用 MySQL market_research)]
         RH[(ClickHouse coinscope_watchlist)]
         V -->|自选 / 研究 / 历史读取| RA
-        RA -->|账号收藏 / 六周期断点 / 热层| RD
+        RA -->|账号收藏 / 四周期断点 / 热层| RD
         RA -->|已收盘归档 / 历史读取| RH
         RA -->|只读研究计算| RC
     end
@@ -68,10 +68,10 @@ WebSocket 数据目前先到浏览器，由浏览器通过 `/api/crypto/stream/a
 | 概览品种 | 现货 | 永续 |
 | --- | --- | --- |
 | BTC | `BTC-USDT` | `BTC-USDT-SWAP` |
-| QQQ | 不提供，切换按钮禁用 | `QQQ-USDT-SWAP`，纳指 ETF 合约 |
+| QQQ | `QQQ-USDT`，仅在目录确认开放时显示入口 | `QQQ-USDT-SWAP`，纳指 ETF 合约 |
 | 黄金 | `XAUT-USDT`，黄金代币 | `XAU-USDT-SWAP`，黄金永续 |
 
-现货与永续以实际 `instId` 分开查询、保存和绘图。QQQ 合约并非纳斯达克指数现货；XAUT 现货与 XAU 永续也不能拼接成一条训练价格序列。SOL、XRP 已停用。
+现货与永续以实际 `instId` 分开查询、保存和绘图。详情、切换按钮和自选添加通过 `GET /api/crypto/instrument-availability?instIds=...`（已登录，最多 32 个精确代码），按 OKX 公共目录判断 `available`、`missing`、`inactive` 或 `unavailable`；目录短暂失败不会被解释成品种未上架。QQQ 合约并非纳斯达克指数现货；XAUT 现货与 XAU 永续也不能拼接成一条训练价格序列。SOL、XRP 已停用。
 
 已实现：行情概览、自选／详情、现货永续切换、实时价格、K 线分页与数据库回读、自动入库、成交量／成交额、资金费率、断点历史导入，以及现货模拟账户、虚拟委托／撤单、成交、持仓与盈亏。
 
@@ -81,9 +81,9 @@ WebSocket 数据目前先到浏览器，由浏览器通过 `/api/crypto/stream/a
 
 收藏归属由服务端登录账号确定，同一浏览器访问 localhost 的 5173／5174 共用 HttpOnly、SameSite=Lax 登录 Cookie。主后端和独立研究后端通过共享认证数据库读取相同用户与 Spring Session JDBC 会话。按精确 `instId` 添加／删除，现货与永续互不联删；服务端删除标记避免旧标签页复活删除项。失败时按账号保留本地收藏与逐品种待提交操作，恢复后重试；迟到读取不能覆盖刚完成的修改。配置和接口见 [登录模块](LOGIN.md)。
 
-市场研究与量化策略选项加入自选品种。现货自选可显式映射对应永续作为候选，不自动建立合约收藏。合法 USDT 永续的 P0/P1 使用该合约真实 K 线；BTC／ETH 配对模型和高级公开指标按实际覆盖范围显示 `unsupported`，不拿其他品种的数据替代。模拟启动仍需所选合约自己的规格与交易后台校验，实际运行服务的支持范围以该服务为准。
+市场研究与量化策略的选项随当前账号自选更新，只显示经目录确认开放的 USDT 永续。现货自选可提供经核验的永续候选，不自动建立合约收藏；URL、默认品种和已有实例不向新建列表补入非自选品种，移出自选也不会停止已有实例。P0/P1 使用实际合约 K 线；BTC／ETH 配对模型和高级指标按实际覆盖范围展示。模拟启动仍需核对所选合约规格与模拟盘条件。
 
-量化策略页面 `/quant-strategies` 已接入全部九个原版 Python CTA 模板，主流程为 OKX 官方模拟盘实时执行。支持 BTC / ETH 永续，历史仅用于预热，新收盘 K 线生成委托；页面显示交易所账户、持仓、订单、成交及运行日志。Java 负责私有认证、实际下单和撤单，Python 使用 `EngineType.LIVE` 处理官方策略回调，不本地撮合成交。未配置密钥时账户金额为空，尚未验证用户私人模拟账户的下单。配置与生命周期见 [QUANT_LIVE_TRADING.md](QUANT_LIVE_TRADING.md)。
+量化策略页面 `/quant-strategies` 提供六个官方 Python CTA 模板和五个自定义模板，主流程为 OKX 官方模拟盘实时执行。运行周期为模板支持的 `15m / 1H / 4H`。历史用于预热，新收盘 K 线生成交易信号；页面显示交易所账户、持仓、订单、成交及运行日志。Java 负责私有认证、实际下单和撤单，Python 使用 `EngineType.LIVE` 处理策略回调，不本地撮合成交。未配置密钥时账户金额为空。配置与生命周期见 [QUANT_LIVE_TRADING.md](QUANT_LIVE_TRADING.md)。
 
 原 `BacktestingEngine` 与 `/api/quant/backtests` 历史回测接口继续保留，资金模型和结果独立于 OKX 模拟账户；规则见 [QUANT_STRATEGIES.md](QUANT_STRATEGIES.md)。
 
@@ -109,7 +109,7 @@ flowchart TD
     O[OkxPublicClient: 公共 REST 与统一错误处理]
     DB[(MySQL 热层和元数据 / ClickHouse 历史)]
     WC[WatchlistController / Registry: 精确品种收藏]
-    WH[WatchlistHistorySyncService: 六周期后台回补与追更]
+    WH[WatchlistHistorySyncService: 四周期后台回补与追更]
     WD[(独立研究 MySQL / ClickHouse)]
     UI --> P
     P --> C
@@ -150,15 +150,15 @@ flowchart TD
 
 ### K 线读取和积累
 
-1. 当前页面品种订阅 business WebSocket 的 `1m / 15m / 1H / 4H`。图表本身可切换四种周期及历史观察范围。
+1. 当前页面品种订阅 business WebSocket 的 `15m / 1H / 4H / 1W`。图表本身可切换这四种周期及历史观察范围；不再订阅或接收入库 1 分钟 K 线。
 2. 保存队列每批最多 32 个报价、128 根 K 线，500 ms 起调度，失败逐步退避到 30 秒；收到后端成功响应才移除对应版本。
 3. K 线使用数值品种与周期编号，主键为 `(instrument_id, interval_id, price_basis, open_time)`。MySQL 保存近期，持久 outbox 将已收盘 K 线归档到 ClickHouse；旧数据未知确认状态保持未知。未收盘推送不能覆盖已收盘数据，REST 最终数据可以修正量额。
 4. 图表用最新价格更新当前蜡烛的临时预览；这些预览只在内存中，不能作为正式 K 线入库。
-5. 初始／近期分页读取最近 K 线 API，并保存到分层数据库。超出最近 1,440 根窗口后只查数据库，或者显式使用 `source=database`。
+5. 初始／近期分页读取近期 K 线 API，并保存到分层数据库。超出近期约 1,440 根的范围后可读取远程历史接口；显式使用 `source=database` 时不访问上游。
 6. 最近 API 与数据库可混合返回；结果带来源数量、游标和 `hasMore`。数据库未保存的历史不会自动生成。
 7. K 线 WebSocket 断开时，每 15 秒依次读取各品种各周期最近两根，由后端自动保存。
 
-关闭页面或切到后台会暂停页面的实时读取。保存队列只有页面内存，数据库故障时关闭页面可能丢失未确认推送。已收藏品种另有独立后台历史任务，回补六周期已收盘数据并追赶服务停机期间新增行情，其游标保存在数据库中，不依赖页面保持打开。
+关闭页面或切到后台会暂停页面的实时读取。保存队列只有页面内存，数据库故障时关闭页面可能丢失未确认推送。已收藏品种另有独立后台历史任务，回补 `15m / 1H / 4H / 1D` 已收盘数据并补齐服务停机期间新增行情，其游标保存在数据库中，不依赖页面保持打开。
 
 ### 成交量与成交额
 
@@ -171,9 +171,9 @@ flowchart TD
 | Candle `quoteVolume` ← 第 7 项 `volCcyQuote` | 计价币真实成交额 | 计价币真实成交额 |
 | Candle `confirmed` ← 第 8 项 | `true` 已收盘，`false` 未收盘 | 相同 |
 
-永续“近24h成交额”取最近连续 1,440 根分钟 K 线的 `quoteVolume` 之和，包含当前尚未收盘的一分钟。它是按分钟桶定义的近24小时窗口，与 Ticker 任意时刻精确滚动24小时的窗口可能相差不到一分钟。接口同时返回 `windowStart / windowEnd / candleCount / complete / stale / warning`，完整性不足时金额为 `null`。
+永续“近24h成交额”取最近连续 96 根已收盘的 15 分钟 K 线的 `quoteVolume` 之和，不计当前未收盘 K 线。正常窗口从最近一个 15 分钟收盘边界往前 24 小时，和 Ticker 的精确滚动窗口有不到 15 分钟的时间差。接口返回 `windowStart / windowEnd / candleCount / complete / stale / warning`；窗口缺失时金额为 `null`，有上次完整结果则保留其窗口并标记缓存。
 
-首次需要补齐近期分钟数据，最多读取五页、每页300根，并逐页入库；完整缓存存在时只更新最新几分钟。后端每品种缓存60秒，前端60秒刷新，与5次/秒的价格刷新分开。
+优先读取数据库中窗口内已确认收盘的 15 分钟行情；不足时从近期 K 线接口单次补查至多 97 根，过滤窗口外和未收盘记录后再入库。后端每品种、每个窗口最多缓存 60 秒，前端每 60 秒刷新，与报价刷新分开。
 
 旧历史记录的新增 `quote_volume`、`confirmed` 为空；重新读到对应正式 K 线才补齐，不把未知成交额写成0，不把未知收盘状态改成已收盘。
 
@@ -187,19 +187,19 @@ flowchart TD
 
 ### 全量历史导入
 
-`CryptoHistoryImportService` 仅手动启动，范围仍为 BTC/ETH 现货 × 24 个非1秒周期，100根/页，单工作线程，游标持久化。本次修改不恢复用户已暂停的导入。导入状态的累计条数是导入任务统计，不是全库去重后的总行数。
+`CryptoHistoryImportService` 仅手动启动，当前范围为 BTC/ETH 现货 × 22 个周期，不含 1 分钟和 5 分钟 K 线，100 根/页，单工作线程，游标持久化。本次修改不恢复已暂停的导入，也不清除旧周期的数据或断点。导入状态的累计条数是导入任务统计，不是全库去重后的总行数。
 
 ### 自选历史自动入库
 
-`WatchlistHistorySyncService` 使用独立线程，按每个精确品种与 `1m / 15m / 1H / 4H / 1D` 五个周期逐页读取 OKX 免费历史接口。用户选择全部可用历史，返回范围受品种上市时间和上游实际可获取数据限制，不宣称存在更早的缺失数据。已确认收盘、时间对齐及游标有效的数据先通过共享写入门面保存到研究库；写入成功后才推进 `market_watchlist_history_job` 的回补或增量游标。
+`WatchlistHistorySyncService` 使用独立线程，按每个精确品种与 `15m / 1H / 4H / 1D` 四个周期逐页读取 OKX 免费历史接口。返回范围受品种上市时间和上游实际可获取数据限制。已确认收盘、时间对齐及游标有效的数据先通过共享写入门面保存到研究库；写入成功后才推进 `market_watchlist_history_job` 的回补或增量游标。
 
 完成回补后持续追更；重启、网络中断或数据库暂不可用后从持久断点重试，增量任务可分页追赶停机期间新增已收盘 K 线。任务只针对仍至少被一位访客收藏的品种调度。最后一个账号移除该精确交易对时，保留自选删除墓碑和持久清理状态，撤销回补任务，后台清理 MySQL 和 ClickHouse 中的对应行情、快照及断点。清理流程与写入、归档互斥；后台清理成功后方可重新添加并从头回补。部署时不批量扫除旧记录。页面每 15 秒读取状态，`importedPages / importedCandles` 表示成功处理页数和写入或更新数量，允许同一根 K 线被更新，不等于全库唯一记录数。
 
-该任务与旧 `crypto_history_import_progress` 完全分离；原 BTC／ETH × 24 周期共 48 个任务继续保持 `PAUSED`。自选的现货与永续、XAUT 与 XAU 使用独立行情键，历史不能混用。
+该任务与旧 `crypto_history_import_progress` 完全分离，不恢复 BTC／ETH 已暂停的批量导入。自选的现货与永续、XAUT 与 XAU 使用独立行情键，历史不能混用。
 
 ### 官方模拟盘实时策略
 
-`QuantLiveWorker` 每轮结束后等待 5 秒，读取官方模拟账户、实时 bid / ask 和新增已收盘 K 线，并把数据传给 Python 官方策略。执行不依赖浏览器打开；页面轮询只展示结果。多周期模板仅使用 1m 输入并由上游 `BarGenerator` 聚合，Boll 的 15m 输入直接调用原版 15m 回调，避免重复聚合。普通策略不同时用同一组报价生成额外 K 线。
+`QuantLiveWorker` 每轮结束后等待 5 秒，读取官方模拟账户、实时 bid / ask 和新增已收盘 K 线，并把数据传给 Python 策略。执行不依赖浏览器打开；页面轮询只展示结果。仅接受 1 分钟 K 线的旧模板不再运行；Boll 的 15m 输入直接调用原版 15m 回调，避免重复聚合。普通策略不同时用同一组报价生成额外 K 线。
 
 `OKXDemoGateway` 的私有请求按 ISO 毫秒 UTC 时间、方法、包含查询的路径和原始 JSON body 做 HMAC-SHA256 / Base64 签名。所有请求的 `x-simulated-trading` 固定为 `1`，域名限定官方 HTTPS，认证不跟随重定向。后端读取三项 `OKX_DEMO_*` 凭据；浏览器及 Python 不接收密钥。
 
@@ -223,8 +223,8 @@ K 线已采用 MySQL + ClickHouse 分层结构：
 | 最新报价 | MySQL `crypto_ticker_latest` | 每品种最新快照 |
 | 预估费率观察 | MySQL `crypto_funding_observation` | 已观察的预估值与结算时间 |
 | 外部历史导入进度 | MySQL `crypto_history_import_progress` | 断点保持，外部导入仍暂停 |
-| 自选身份与收藏 | 专用 MySQL `market_research` 中的 `market_watchlist_owner / market_watchlist_item` | 匿名访客版本、精确品种收藏及永久删除标记；旧浏览器列表迁移不复活删除项 |
-| 自选历史断点 | 专用 MySQL `market_research.market_watchlist_history_job` | 六周期回补与增量游标、重试时间、实际写入或更新计数 |
+| 自选身份与收藏 | 专用 MySQL `market_research` 中的 `market_watchlist_owner / market_watchlist_item` | 登录账户收藏版本、精确品种及删除标记；旧浏览器列表迁移不复活删除项 |
+| 自选历史断点 | 专用 MySQL `market_research.market_watchlist_history_job` | 四周期回补与增量游标、重试时间、实际写入或更新计数 |
 | 自选历史冷热层 | 研究 MySQL `market_candle_hot / market_candle_outbox`；ClickHouse `coinscope_watchlist.market_candle_history` | 独立行情与归档范围；复用冷热读写、版本去重和回读核对 |
 | 实时策略实例 | MySQL `quant_live_session` | 参数、生命周期、行情游标、运行变量、日志和实例唯一运行键 |
 | 实时委托归属 | MySQL `quant_live_order` | 客户端 UUID、交易所订单 ID、实际状态和停止／重启撤单依据 |
@@ -233,7 +233,7 @@ K 线已采用 MySQL + ClickHouse 分层结构：
 
 新表由 `storage/mysql.sql`、`storage/clickhouse.sql` 和版本迁移组件管理；原有 JPA 表仍使用 Hibernate update。最终归档回读核对字段与版本后，才删除超龄热层行。两层重叠按版本合并，旧表保持完整。详细建表、容量与生产分片边界见 [数据库设计](DATABASE_DESIGN.md)。
 
-当前是本机单节点方案，不代表已经实测数万个品种的生产吞吐。后台已为自选品种持续采集六周期已收盘行情；完整逐笔／盘口采集、多分片和 ClickHouse 副本尚待实现。
+当前是本机单节点方案，不代表已经实测数万个品种的生产吞吐。后台为自选品种持续采集四周期已收盘行情；完整逐笔／盘口采集、多分片和 ClickHouse 副本尚待实现。
 
 本次本地迁移已核对400,972根旧记录；ClickHouse归档400,944根，28根未收盘记录留在热层，归档队列为0，旧表及PAUSED导入断点保留。冷热两层近期记录会重叠。具体构建、运行与数据记录见 [迁移记录](STORAGE_MIGRATION_2026-10-08.md)。
 
@@ -245,13 +245,13 @@ K 线已采用 MySQL + ClickHouse 分层结构：
 | --- | --- | --- |
 | GET | `/tickers?instIds=...` | 1–32 个品种报价，按 SPOT / SWAP 分组读取 |
 | GET | `/{instId}/ticker` | 单品种报价 |
-| GET | `/watchlist` | 当前匿名访客的 `{instIds,revision,history}`；history 包含六周期任务状态 |
+| GET | `/watchlist` | 当前登录账户的 `{instIds,revision,history}`；history 包含四周期任务状态 |
 | POST | `/watchlist/migrate` | `{instIds:[...]}` 合并旧收藏，保留删除墓碑 |
 | POST | `/watchlist/{instId}` | 验证实际行情后添加该精确品种；建立或继续历史任务 |
-| DELETE | `/watchlist/{instId}` | 删除该精确收藏，保留行情和任务断点 |
-| GET | `/{instId}/history?bar=1m` 或 `range=1M` | 升序 K 线数组，兼容接口 |
-| GET | `/{instId}/history/page?bar=1m&before=毫秒&limit=300&source=auto` | 分页数组、实际来源、游标、是否还有历史；`source=database` 不读上游 |
-| GET | `/{instId}/turnover` | 连续1440分钟的成交额与窗口／完整性元数据 |
+| DELETE | `/watchlist/{instId}` | 删除该精确收藏，最后一个账号移除时排队清理该品种行情与断点 |
+| GET | `/{instId}/history?bar=15m` 或 `range=1M` | 升序 K 线数组；图表周期支持 `15m / 1H / 4H / 1W` |
+| GET | `/{instId}/history/page?bar=15m&before=毫秒&limit=300&source=auto` | 分页数组、实际来源、游标、是否还有历史；`source=database` 不读上游 |
+| GET | `/{instId}/turnover` | 连续 96 根已收盘 15 分钟 K 线的成交额与窗口／完整性元数据 |
 | GET | `/{instId}/funding-rate` | 永续预估费率、结算时间、数据时间、缓存状态；现货返回400 |
 | POST | `/stream/archive` | `{tickers: 原始报价[], candles: [{instId,bar,data: 原始数组}]}` |
 | GET | `/history/import` | 手动导入任务状态 |
@@ -259,13 +259,13 @@ K 线已采用 MySQL + ClickHouse 分层结构：
 | GET | `/storage/status` | 分层存储模式、归档状态；`exactCounts=true` 为人工精确计数 |
 | GET | `/actuator/health` | 健康状态，路径不带 `/api/crypto` 前缀 |
 
-目前为本地访客应用，无身份认证；推送保存接口做数量、品种、时间和价格校验，但不能证明浏览器转发的数据一定来自交易所。预测正式数据采集宜由后端直接接收上游，避免依赖浏览器作为可信输入。
+业务接口使用登录会话。推送保存接口校验数量、品种、周期、时间和价格，但不能证明浏览器转发的数据一定来自交易所。预测正式数据采集宜由后端直接接收上游，避免依赖浏览器作为可信输入。
 
 量化接口为 `GET /api/quant/templates`、`GET /api/quant/live/state`、`POST /api/quant/live/sessions`、`POST /api/quant/live/sessions/{sessionId}/stop`；实时请求携带浏览器实例标识 `X-Paper-Account`。只读 `GET /api/quant/live/instruments/{instId}` 返回所选真实 USDT 永续规格，不读取账户或携带私有凭据。所有实例实际共用后端配置的 OKX 模拟账户，浏览器标识不是交易所认证。历史回测 API `POST /api/quant/backtests` 保留。账户 `equity` 取 USDT 明细，美元口径 `totalEq` 单列为 `totalEquityUsd`；未提供数值保持空值。
 
 ## 6. 自选技术面与保留的研究模块
 
-`/api/crypto/{instId}/candle-outlook` 由 Java 有界读取 OKX 免费历史 K 线，返回最多 200 根在截止日期前已收盘的数据。价格采用最后一根历史收盘价；周期支持 1m、5m、15m、1H、4H、1D，日线按北京时间切分。按品种、周期、截止时点隔离缓存，前端取消旧选择请求；历史选择不轮询，最新选择每分钟更新。历史不足、缺口或应有的最新收盘缺失时明确提示。旧 `/technical-outlook` 兼容接口保留。计算口径见 [TECHNICAL_OUTLOOK.md](TECHNICAL_OUTLOOK.md)。
+`/api/crypto/{instId}/candle-outlook` 由 Java 有界读取 OKX 免费历史 K 线，返回最多 200 根在截止日期前已收盘的数据。价格采用最后一根历史收盘价；周期支持 `15m / 1H / 4H / 1D / 1W`，日线和周线按北京时间切分。按品种、周期、截止时点隔离缓存，前端取消旧选择请求；历史选择不轮询，最新选择每分钟更新。历史不足、缺口或应有的最新收盘缺失时明确提示。旧 `/technical-outlook` 兼容接口保留。计算口径见 [TECHNICAL_OUTLOOK.md](TECHNICAL_OUTLOOK.md)。
 
 以下为保留的原 BTC 研究模块，固定 `BTC-USDT-SWAP + 1H`。`PredictionWorkbenchView.vue` 当前没有路由入口，`ml-service` 为可选 `research` profile；已有结果及模型卷保留。原流程、字段和成本口径见 [PREDICTION_WORKBENCH.md](PREDICTION_WORKBENCH.md)。
 

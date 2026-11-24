@@ -17,16 +17,16 @@ from test_live import make_engine, intents, place, acknowledge
 class ExtendedStrategyTests(unittest.TestCase):
     def test_custom_catalog_metadata_bounds_and_original_examples_are_separate(self):
         catalog = templates()["templates"]
-        self.assertEqual(len(catalog), 14)
+        self.assertEqual(len(catalog), 11)
         originals = [row for row in catalog if row["origin"] == "vnpy"]
         custom = [row for row in catalog if row["origin"] == "coinscope"]
-        self.assertEqual(len(originals), 9); self.assertEqual(len(custom), 5)
+        self.assertEqual(len(originals), 6); self.assertEqual(len(custom), 5)
         self.assertTrue(all("github.com/vnpy/" in row["sourceUrl"] for row in originals))
         self.assertEqual({row["id"] for row in custom}, set(CUSTOM_CLASSES))
         for row in custom:
             self.assertEqual(row["sourceUrl"], "")
             self.assertIn(row["priority"], ("P0", "P1"))
-            self.assertEqual(set(row["allowedBars"]), {"1m", "15m", "1H", "4H"})
+            self.assertEqual(set(row["allowedBars"]), {"15m", "1H", "4H"})
             self.assertTrue(all(value == 120 for value in row["warmupBars"].values()))
             self.assertTrue(all(value == 300 for value in row["minimumBars"].values()))
             self.assertEqual({field["key"] for field in row["parameters"]}, set(SPECS[row["id"]]["class"].parameters))
@@ -73,11 +73,13 @@ class ExtendedStrategyTests(unittest.TestCase):
         expected = float(np.std(np.diff(np.log(closing)), ddof=1) * math.sqrt(365 * 86400 / 900))
         self.assertAlmostEqual(state["annualizedVol"], expected)
         self.assertAlmostEqual(state["riskFactor"], .2 / expected)
-        minute = copy.deepcopy(payload["candles"])
+        hourly = copy.deepcopy(payload["candles"])
         start = datetime(2025, 1, 1, tzinfo=timezone.utc)
-        for i, row in enumerate(minute): row["datetime"] = (start + timedelta(minutes=i)).isoformat()
-        faster = evaluate_indicators(minute, "1m")
-        self.assertAlmostEqual(faster["annualizedVol"] / expected, math.sqrt(15))
+        for i, row in enumerate(hourly): row["datetime"] = (start + timedelta(hours=i)).isoformat()
+        slower = evaluate_indicators(hourly, "1H")
+        self.assertAlmostEqual(slower["annualizedVol"] / expected, math.sqrt(.25))
+        with self.assertRaises(ValueError):
+            evaluate_indicators([], "1m")
         disabled = evaluate_indicators(payload["candles"], "15m", {"target_volatility": 0})
         self.assertEqual(disabled["riskFactor"], 1)
 

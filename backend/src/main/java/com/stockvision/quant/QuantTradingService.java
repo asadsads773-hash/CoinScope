@@ -88,8 +88,8 @@ public class QuantTradingService {
     }
 
     com.fasterxml.jackson.databind.node.ArrayNode liveCandles(String instId, String bar, Instant after) {
-        long interval = switch (bar) { case "1m" -> 60_000L; case "15m" -> 900_000L;
-            case "1H" -> 3_600_000L; case "4H" -> 14_400_000L; default -> throw dataError("策略周期无效。"); };
+        Long interval = QuantBacktestRequest.intervalMillis(bar);
+        if (interval == null) throw dataError("策略周期无效。");
         long boundary = Math.floorDiv(clock.millis(), interval) * interval;
         var result = mapper.createArrayNode();
         if (after.toEpochMilli() >= boundary - interval) return result;

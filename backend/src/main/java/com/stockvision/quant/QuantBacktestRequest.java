@@ -14,7 +14,7 @@ import org.springframework.web.server.ResponseStatusException;
 record QuantBacktestRequest(String templateId, String instId, String bar, int bars, ObjectNode payload) {
     private static final Set<String> FIELDS = Set.of("templateId", "instId", "bar", "bars", "capital", "rate",
             "slippage", "size", "priceTick", "parameters");
-    private static final Map<String, Long> INTERVALS = Map.of("1m", 60_000L, "15m", 900_000L,
+    private static final Map<String, Long> INTERVALS = Map.of("15m", 900_000L,
             "1H", 3_600_000L, "4H", 14_400_000L);
     // Keep aligned with quant/runner.py SPECS and the pinned upstream strategy defaults.
     private static final Map<String, Parameter> DOUBLE_MA = Map.of(
@@ -38,22 +38,6 @@ record QuantBacktestRequest(String templateId, String instId, String bar, int ba
     private static final Map<String, Parameter> DUAL_THRUST = Map.of(
             "k1", new Parameter("0.4", "0.01", "5", false),
             "k2", new Parameter("0.6", "0.01", "5", false), "fixed_size", FIXED_SIZE);
-    private static final Map<String, Parameter> KING_KELTNER = Map.of(
-            "kk_length", new Parameter("11", "2", "99", true),
-            "kk_dev", new Parameter("1.6", "0.1", "10", false),
-            "trailing_percent", TRAILING_PERCENT, "fixed_size", FIXED_SIZE);
-    private static final Map<String, Parameter> MULTI_SIGNAL = Map.of(
-            "rsi_window", new Parameter("14", "2", "99", true),
-            "rsi_level", new Parameter("20", "0", "49", true),
-            "cci_window", new Parameter("30", "2", "99", true),
-            "cci_level", new Parameter("10", "1", "1000", true),
-            "fast_window", new Parameter("5", "2", "98", true),
-            "slow_window", new Parameter("20", "3", "99", true));
-    private static final Map<String, Parameter> MULTI_TIMEFRAME = Map.of(
-            "rsi_signal", new Parameter("20", "0", "49", true),
-            "rsi_window", new Parameter("14", "2", "99", true),
-            "fast_window", new Parameter("5", "2", "98", true),
-            "slow_window", new Parameter("20", "3", "99", true), "fixed_size", FIXED_SIZE);
     private static final Map<String, Parameter> TEST_STRATEGY = Map.of(
             "test_trigger", new Parameter("10", "1", "50", true));
     private static final Map<String, Parameter> TURTLE_SIGNAL = Map.of(
@@ -90,15 +74,12 @@ record QuantBacktestRequest(String templateId, String instId, String bar, int ba
             "atr_window", new Parameter("20", "2", "100", true),
             "boll_dev", new Parameter("2", "0.1", "10", false),
             "kc_multiplier", new Parameter("1.5", "0.1", "10", false)));
-    private static final Map<String, Integer> ALL_BARS = Map.of("1m", 300, "15m", 300, "1H", 300, "4H", 300);
+    private static final Map<String, Integer> ALL_BARS = Map.of("15m", 300, "1H", 300, "4H", 300);
     private static final Map<String, TemplateSpec> TEMPLATES = Map.ofEntries(
             Map.entry("double-ma", new TemplateSpec(DOUBLE_MA, ALL_BARS)),
-            Map.entry("boll-channel", new TemplateSpec(BOLL_CHANNEL, Map.of("1m", 1800, "15m", 300))),
+            Map.entry("boll-channel", new TemplateSpec(BOLL_CHANNEL, Map.of("15m", 300))),
             Map.entry("atr-rsi", new TemplateSpec(ATR_RSI, ALL_BARS)),
-            Map.entry("dual-thrust", new TemplateSpec(DUAL_THRUST, Map.of("1m", 3000, "15m", 400, "1H", 300, "4H", 300))),
-            Map.entry("king-keltner", new TemplateSpec(KING_KELTNER, Map.of("1m", 800))),
-            Map.entry("multi-signal", new TemplateSpec(MULTI_SIGNAL, Map.of("1m", 800))),
-            Map.entry("multi-timeframe", new TemplateSpec(MULTI_TIMEFRAME, Map.of("1m", 1800))),
+            Map.entry("dual-thrust", new TemplateSpec(DUAL_THRUST, Map.of("15m", 400, "1H", 300, "4H", 300))),
             Map.entry("test-strategy", new TemplateSpec(TEST_STRATEGY, ALL_BARS)),
             Map.entry("turtle-signal", new TemplateSpec(TURTLE_SIGNAL, ALL_BARS)),
             Map.entry("adx-regime", new TemplateSpec(ADX_REGIME, ALL_BARS)),
@@ -107,7 +88,13 @@ record QuantBacktestRequest(String templateId, String instId, String bar, int ba
             Map.entry("supertrend", new TemplateSpec(SUPERTREND, ALL_BARS)),
             Map.entry("squeeze", new TemplateSpec(SQUEEZE, ALL_BARS)));
 
-    long intervalMillis() { return INTERVALS.get(bar); }
+    long intervalMillis() { return intervalMillis(bar); }
+    static Long intervalMillis(String bar) { return bar == null ? null : INTERVALS.get(bar); }
+
+    static boolean supports(String templateId, String bar) {
+        TemplateSpec template = templateId == null ? null : TEMPLATES.get(templateId);
+        return template != null && bar != null && template.minimumBars().containsKey(bar);
+    }
     static boolean customTemplate(String templateId) { return CUSTOM_TEMPLATES.contains(templateId); }
 
     private static Map<String, Parameter> custom(Map<String, Parameter> strategy) {
@@ -125,10 +112,7 @@ record QuantBacktestRequest(String templateId, String instId, String bar, int ba
         if (customTemplate(templateId)) return 120;
         return switch (templateId) {
             case "test-strategy" -> 0;
-            case "dual-thrust" -> "1m".equals(bar) ? 2880 : "15m".equals(bar) ? 192 : 100;
-            case "king-keltner", "multi-signal" -> 505;
-            case "multi-timeframe" -> 1515;
-            case "boll-channel" -> "1m".equals(bar) ? 1515 : 100;
+            case "dual-thrust" -> "15m".equals(bar) ? 192 : 100;
             default -> 100;
         };
     }
@@ -145,8 +129,8 @@ record QuantBacktestRequest(String templateId, String instId, String bar, int ba
         if (!QuantInstruments.spot(symbol)) {
             throw invalid("回测需要有效的 OKX USDT 现货品种，且有连续已收盘行情。");
         }
-        String bar = text(input, "bar", spec.minimumBars().containsKey("15m") ? "15m" : "1m");
-        if (!INTERVALS.containsKey(bar)) throw invalid("周期仅支持 1m、15m、1H、4H。");
+        String bar = text(input, "bar", "15m");
+        if (!INTERVALS.containsKey(bar)) throw invalid("周期仅支持 15m、1H、4H。");
         Integer minimumBars = spec.minimumBars().get(bar);
         if (minimumBars == null) throw invalid("所选模板不支持 " + bar + " 行情周期，请选择模板提供的周期。");
         JsonNode count = input.get("bars");
@@ -183,7 +167,7 @@ record QuantBacktestRequest(String templateId, String instId, String bar, int ba
                 throw invalid(key + " 必须是整数。");
             }
         });
-        if (Set.of("double-ma", "multi-signal", "multi-timeframe").contains(template)
+        if (template.equals("double-ma")
                 && result.path("fast_window").decimalValue()
                 .compareTo(result.path("slow_window").decimalValue()) >= 0) {
             throw invalid("快均线周期必须小于慢均线周期。");

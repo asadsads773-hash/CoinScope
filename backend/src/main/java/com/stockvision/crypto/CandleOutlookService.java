@@ -21,9 +21,9 @@ import org.springframework.web.server.ResponseStatusException;
 @Service
 public class CandleOutlookService {
     private static final int WINDOW = 200, PAGE_SIZE = 100, MAX_PAGES = 3, CAPACITY = 128;
-    private static final Map<String, Long> INTERVALS = Map.of("1m", 60_000L, "15m", 900_000L,
+    private static final Map<String, Long> INTERVALS = Map.of("15m", 900_000L,
             "1H", 3_600_000L, "4H", 14_400_000L, "1D", 86_400_000L, "1W", 604_800_000L);
-    private static final Map<String, String> LABELS = Map.of("1m", "1 分钟 K 线", "15m", "15 分钟 K 线",
+    private static final Map<String, String> LABELS = Map.of("15m", "15 分钟 K 线",
             "1H", "1 小时 K 线", "4H", "4 小时 K 线", "1D", "日 K 线", "1W", "周 K 线");
     private static final DateTimeFormatter DISPLAY_TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
             .withZone(ZoneId.of("Asia/Shanghai"));
@@ -43,7 +43,7 @@ public class CandleOutlookService {
         String instId = CryptoMarketDataService.validateInstId(rawInstId);
         String bar = rawBar == null ? "1D" : rawBar.trim();
         Long interval = INTERVALS.get(bar);
-        if (interval == null) throw badRequest("分析周期仅支持 1m、15m、1H、4H、1D、1W。");
+        if (interval == null) throw badRequest("分析周期仅支持 15m、1H、4H、1D、1W。");
         Instant now = clock.instant(), asOf = cutoff(rawAsOf, now);
         boolean latest = rawAsOf == null;
         long boundary = CandleTimeframes.boundary(asOf, bar, interval);

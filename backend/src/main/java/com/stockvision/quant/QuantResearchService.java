@@ -21,8 +21,6 @@ import org.springframework.web.server.ResponseStatusException;
 /** Read-only research adapter. No account, execution gateway, live runtime, or importer is used. */
 @Service
 public class QuantResearchService {
-    private static final Map<String, Long> INTERVALS = Map.of("1m", 60_000L, "15m", 900_000L,
-            "1H", 3_600_000L, "4H", 14_400_000L);
     private static final int BARS = 300;
     private final QuantTradingService history;
     private final CryptoOrderFlowService orderFlow;
@@ -48,8 +46,8 @@ public class QuantResearchService {
         String instId = rawInstId == null ? "" : rawInstId.trim().toUpperCase(Locale.ROOT);
         if (!QuantInstruments.swap(instId)) throw invalid("策略研究需要有效的 OKX USDT 永续合约。");
         String bar = rawBar == null ? "" : rawBar.trim();
-        Long interval = INTERVALS.get(bar);
-        if (interval == null) throw invalid("策略研究周期仅支持 1m、15m、1H、4H。");
+        Long interval = QuantBacktestRequest.intervalMillis(bar);
+        if (interval == null) throw invalid("策略研究周期仅支持 15m、1H、4H。");
         if (cache.size() >= 128) {
             cache.entrySet().removeIf(entry -> !clock.instant().isBefore(entry.getValue().expiresAt()));
             if (cache.size() >= 128) cache.keySet().stream().findFirst().ifPresent(cache::remove);

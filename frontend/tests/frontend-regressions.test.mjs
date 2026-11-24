@@ -138,19 +138,19 @@ test('a rejected batch does not end loading while another batch is pending', asy
 
 test('REST candles preserve newer data and confirmed candles', () => {
   const market = createMarket({ get: async () => ({ data: [] }) })
-  market.applyRestCandles('BTC-USDT', '1m', [candle(timestamp, '1'), candle(timestamp + 60_000, '2', true)])
-  market.applyRestCandles('BTC-USDT', '1m', [candle(timestamp, '9', true), candle(timestamp + 60_000, '3', false)])
-  assert.equal(market.streamCandles['BTC-USDT|1m'].volume, 2)
-  assert.equal(market.streamCandles['BTC-USDT|1m'].confirmed, true)
-  assert.equal(market.streamCandles['BTC-USDT|1m'].datetime, new Date(timestamp + 60_000).toISOString())
+  market.applyRestCandles('BTC-USDT', '15m', [candle(timestamp, '1'), candle(timestamp + 900_000, '2', true)])
+  market.applyRestCandles('BTC-USDT', '15m', [candle(timestamp, '9', true), candle(timestamp + 900_000, '3', false)])
+  assert.equal(market.streamCandles['BTC-USDT|15m'].volume, 2)
+  assert.equal(market.streamCandles['BTC-USDT|15m'].confirmed, true)
+  assert.equal(market.streamCandles['BTC-USDT|15m'].datetime, new Date(timestamp + 900_000).toISOString())
 })
 
 test('REST and WebSocket candles use the same volume and OHLC safeguards', () => {
   const market = createMarket({ get: async () => ({ data: [] }) })
-  market.applyStreamCandle('BTC-USDT', '1m', [String(timestamp), '10', '12', '9', '11', '5', '0', '55', '0'])
-  market.applyRestCandles('BTC-USDT', '1m', [candle(timestamp, '4'), { ...candle(timestamp + 60_000), high: 8 }, candle(timestamp + 60_000, '-1')])
-  assert.equal(market.streamCandles['BTC-USDT|1m'].volume, 5)
-  assert.equal(market.streamCandles['BTC-USDT|1m'].datetime, new Date(timestamp).toISOString())
+  market.applyStreamCandle('BTC-USDT', '15m', [String(timestamp), '10', '12', '9', '11', '5', '0', '55', '0'])
+  market.applyRestCandles('BTC-USDT', '15m', [candle(timestamp, '4'), { ...candle(timestamp + 900_000), high: 8 }, candle(timestamp + 900_000, '-1')])
+  assert.equal(market.streamCandles['BTC-USDT|15m'].volume, 5)
+  assert.equal(market.streamCandles['BTC-USDT|15m'].datetime, new Date(timestamp).toISOString())
 })
 
 function browserRuntime() {
@@ -274,14 +274,17 @@ test('ticker feed unmount clears connections, timers and visibility listeners', 
 function candleFeed(get, initialIds = ['BTC-USDT']) {
   const runtime = browserRuntime()
   const committed = []
+  const streamed = []
+  const archived = []
+  const { streamCandleBars } = loadSource('utils/streamArchive.js', { ref }, ['streamCandleBars'])
   let ids = initialIds
   const { useCandleArchive } = loadSource('composables/useCandleArchive.js', {
-    ...runtime.globals, api: { get }, queueStreamCandles() {},
-    useMarketStore: () => ({ applyRestCandles: (instId, bar, values) => committed.push({ instId, bar, values }), applyStreamCandle() {} }),
+    ...runtime.globals, api: { get }, streamCandleBars, queueStreamCandles: (_instId, bar) => archived.push(bar),
+    useMarketStore: () => ({ applyRestCandles: (instId, bar, values) => committed.push({ instId, bar, values }), applyStreamCandle: (_instId, bar) => streamed.push(bar) }),
   }, ['useCandleArchive'])
   useCandleArchive(() => ids)
   runtime.mount()
-  return { runtime, committed, changeIds(value) { ids = value; runtime.watchers[0].handler() } }
+  return { runtime, committed, streamed, archived, changeIds(value) { ids = value; runtime.watchers[0].handler() } }
 }
 
 async function settle() {
@@ -306,6 +309,19 @@ test('chart streaming subscribes to weekly candles instead of the removed one-mi
   const subscription = socket.sent.map(value => JSON.parse(value)).find(value => value.op === 'subscribe')
   assert.deepEqual(subscription.args.map(value => value.channel), ['candle15m', 'candle1H', 'candle4H', 'candle1W'])
   assert.ok(subscription.args.every(value => value.instId === 'BTC-USDT'))
+  feed.runtime.unmount()
+})
+
+test('unsolicited one-minute candles neither update the chart nor reach the archive', () => {
+  const feed = candleFeed(async () => ({ data: { candles: [] } }))
+  const socket = feed.runtime.Socket.instances[0]
+  socket.emit('open')
+  const data = [[String(timestamp), '10', '12', '9', '11', '5', '0', '55', '1']]
+  for (const channel of ['candle1m', 'candle15m']) {
+    socket.emit('message', { data: JSON.stringify({ arg: { instId: 'BTC-USDT', channel }, data }) })
+  }
+  assert.deepEqual(feed.streamed, ['15m'])
+  assert.deepEqual(feed.archived, ['15m'])
   feed.runtime.unmount()
 })
 

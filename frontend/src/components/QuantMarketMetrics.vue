@@ -84,7 +84,7 @@ const tone = value => typeof value !== 'number' ? '' : value > 0 ? 'positive' : 
         <strong class="qmm-value qmm-volume-value">{{ metricNumber(metrics.volume.data?.turnoverComplete ? metrics.volume.data?.turnover24h : null) }}<small>USDT</small></strong>
         <p class="qmm-secondary">{{ metricQuantity(metrics.volume.data?.contracts24h) }} <span>张</span></p>
         <p class="qmm-scope">折合 {{ metricQuantity(metrics.volume.data?.coinVolume24h) }} {{ coin }} · 近 24 小时</p>
-        <p class="qmm-scope">成交额：连续 1440 分钟桶，含当前分钟</p>
+        <p class="qmm-scope">成交额：最近连续 96 根已收盘的 15 分钟 K 线汇总</p>
         <p v-if="metrics.volume.data?.turnoverWindowStart && metrics.volume.data?.turnoverWindowEnd" class="qmm-window">{{ metricTime(metrics.volume.data.turnoverWindowStart) }} — {{ metricTime(metrics.volume.data.turnoverWindowEnd) }}</p>
         <p v-if="metrics.volume.data && !metrics.volume.data.turnoverComplete" class="qmm-warning">成交额窗口尚未完整，等待行情补齐。</p>
         <p v-if="metrics.volume.data?.turnoverStale" class="qmm-warning">成交额数据有延迟。</p>

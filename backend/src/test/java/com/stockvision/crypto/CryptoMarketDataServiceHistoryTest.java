@@ -135,9 +135,9 @@ class CryptoMarketDataServiceHistoryTest {
     @Test
     void ordinaryPeriodQueriesKeepTheirCountBasedHistory() {
         Candle older = candle(Instant.parse("2026-09-01T00:00:00Z"));
-        when(reader.readDescending(INSTRUMENT, "1m", null, 300)).thenReturn(List.of(older));
+        when(reader.readDescending(INSTRUMENT, "15m", null, 300)).thenReturn(List.of(older));
 
-        var page = service.getHistoryPage(INSTRUMENT, "1M", "1m", null, null, "database");
+        var page = service.getHistoryPage(INSTRUMENT, "1M", "15m", null, null, "database");
 
         assertThat(page.candles()).containsExactly(older);
         verifyNoInteractions(client);

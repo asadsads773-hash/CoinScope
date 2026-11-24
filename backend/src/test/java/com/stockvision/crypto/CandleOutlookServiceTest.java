@@ -101,7 +101,7 @@ class CandleOutlookServiceTest {
         assertEquals("2026-10-07T16:00:00Z", beforeMidnight.candleCloseTime());
     }
 
-    @ParameterizedTest @ValueSource(strings = {"1m", "15m", "1H", "4H", "1D", "1W"})
+    @ParameterizedTest @ValueSource(strings = {"15m", "1H", "4H", "1D", "1W"})
     void everySupportedPeriodReportsItsActualClosedWindow(String bar) {
         seed(NOW, bar, 200);
         var value = service.getOutlook("BTC-USDT", bar, NOW.toString());
@@ -270,15 +270,15 @@ class CandleOutlookServiceTest {
         verify(client, times(8)).get(anyString(), anyMap());
     }
 
-    @Test void defaultCurrentWindowSharesCacheAndExpiresAtNextMinuteBoundary() {
-        now = Instant.parse("2026-10-10T06:37:50Z"); seed(now, "1m", 200);
-        var first = service.getOutlook("BTC-USDT", "1m", null);
-        now = now.plusSeconds(5); var cached = service.getOutlook("BTC-USDT", "1m", null);
+    @Test void defaultCurrentWindowSharesCacheAndExpiresAtNextQuarterHourBoundary() {
+        now = Instant.parse("2026-10-10T06:44:50Z"); seed(now, "15m", 200);
+        var first = service.getOutlook("BTC-USDT", "15m", null);
+        now = now.plusSeconds(5); var cached = service.getOutlook("BTC-USDT", "15m", null);
         assertEquals(first.indicators(), cached.indicators()); assertEquals(now.toString(), cached.asOf());
-        assertEquals(first.updatedAt(), cached.updatedAt()); assertTrue(cached.summary().contains("14:37:55"));
+        assertEquals(first.updatedAt(), cached.updatedAt()); assertTrue(cached.summary().contains("14:44:55"));
         verify(client, times(2)).get(anyString(), anyMap());
-        now = Instant.parse("2026-10-10T06:38:00Z"); seed(now, "1m", 200);
-        assertEquals(now.toString(), service.getOutlook("BTC-USDT", "1m", null).candleCloseTime());
+        now = Instant.parse("2026-10-10T06:45:00Z"); seed(now, "15m", 200);
+        assertEquals(now.toString(), service.getOutlook("BTC-USDT", "15m", null).candleCloseTime());
         verify(client, times(4)).get(anyString(), anyMap());
     }
 
@@ -316,7 +316,7 @@ class CandleOutlookServiceTest {
                 .add(Long.toString(price)).add(Long.toString(price)).add("10").add("10").add("100").add(confirmed ? "1" : "0");
     }
     private static long interval(String bar) {
-        return switch (bar) { case "1m" -> 60_000; case "5m" -> 300_000; case "15m" -> 900_000;
+        return switch (bar) { case "5m" -> 300_000; case "15m" -> 900_000;
             case "1H" -> 3_600_000; case "4H" -> 14_400_000; case "1D" -> 86_400_000;
             case "1W" -> 604_800_000; default -> throw new IllegalArgumentException(); };
     }

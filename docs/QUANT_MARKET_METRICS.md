@@ -14,7 +14,7 @@
 | 现货与永续基差 | `/api/v5/market/ticker` | 同币种 USDT 永续最新成交价减现货最新成交价；百分比为价差 / 现货价 × 100，不年化 |
 | 订单簿不平衡 OBI | `/api/v5/market/books?sz=20` | 买卖各前 20 档数量按张求和，`(bidSize-askSize)/(bidSize+askSize)`，范围 -1 到 +1，不是订单人数比 |
 | 成交量 | `/api/v5/market/ticker` | 永续 `vol24h` 为张，`volCcy24h` 为 BTC / ETH 数量 |
-| 成交额 | `/api/v5/market/candles` | 复用现有服务的连续 1,440 个分钟桶 `volCcyQuote`，USDT，包含仍在累积成交的当前分钟；窗口与精确滚动 24 小时可能相差不到一分钟 |
+| 成交额 | `/api/v5/market/candles` | 最近连续 96 根已收盘的 15 分钟 K 线 `volCcyQuote` 之和，单位为 USDT；不含当前未收盘 K 线 |
 | 期权 IV | `/api/v5/public/opt-summary`、`/api/v5/public/instruments`、`/api/v5/market/index-tickers` | 同币种 `BTC-USD` / `ETH-USD` 期权，选最近未到期日，再选最接近指数价格的行权价；分别展示 Call / Put 的 `markVol`，原始小数 × 100 显示百分比，保留期权合约代码 |
 | 期权 OI | `/api/v5/public/open-interest?instType=OPTION`、期权品种元数据 | 同一家族当前 `live` 且未到期合约的 `oi`、`oiCcy`、`oiUsd` 汇总；显示覆盖合约数；任一对应字段或合约缺失时，其汇总保持空值，不把部分覆盖当完整总量 |
 | 强平推送样本 | 公共 `/ws/v5/public` 的 `liquidation-orders`，`instType=SWAP` | 只展示所选永续的本页接收样本，数量为张，`bkPx` 为强平标记价；不计算完整强平量或金额 |
@@ -37,7 +37,7 @@
 | `long-short-ratio` | 60 秒 | 60 秒 |
 | `basis` | 10 秒 | 10 秒 |
 | `order-book-imbalance` | 10 秒 | 10 秒 |
-| `volume` | 60 秒 | 报价组合 10 秒；现有分钟成交额 60 秒 |
+| `volume` | 60 秒 | 报价组合 10 秒；15 分钟 K 线成交额按窗口缓存最多 60 秒 |
 | `options-metrics` | 60 秒 | 30 秒；品种元数据 60 秒，到期时提前失效 |
 | `advanced-metrics` | 60 秒 | 跨交易所强平 60 秒；BTC 杠杆参考 600 秒；失败分项处理 |
 
@@ -77,7 +77,7 @@ docker compose -f compose.yaml -f compose.market-research.yaml --profile researc
 
 自选同步使用 HttpOnly、SameSite=Lax 的登录 Cookie，在同一主机的 5173 / 5174 端口共享；两个后端须按 [登录模块](LOGIN.md) 连接同一认证库。请通过同一主机名访问；`localhost` 与 `127.0.0.1` 属于不同 Cookie 域。每个精确 `instId` 独立添加或移除，现货移除不会移除永续。浏览器缓存和待同步操作按登录账户分区，已删除记录不会被迟到迁移复活。没有网络时保留当前账号本地清单和待同步操作，恢复后按单品种重试。
 
-`WATCHLIST_HISTORY_ENABLED=true` 时，每个自选品种自动创建 `1m / 15m / 1H / 4H / 1D` 五个任务，分页回补 OKX 实际可返回的全部历史，只写已确认收盘 K 线。任务断点、写入或更新计数及重试时间持久保存，写入成功后才推进游标；中断后补齐新增区间，随后按收盘边界追更。删除最后一个关注该精确品种的自选时，停止任务并后台删除对应 K 线（热层、归档队列和冷库）、最新行情、资金费率快照及导入断点；清理完成后重新添加会从头回补。其他账号仍关注时保留共享行情；公开行情仍可向 OKX 查询，但已移除品种不会重新入库，直至明确重新添加。页面的写入计数包含更新，数据库唯一 K 线数应按存储表另行核对。该任务不恢复原已暂停的 48 周期批量导入。
+`WATCHLIST_HISTORY_ENABLED=true` 时，每个自选品种自动创建 `15m / 1H / 4H / 1D` 四个任务，分页回补 OKX 实际可返回的全部历史，只写已确认收盘 K 线。任务断点、写入或更新计数及重试时间持久保存，写入成功后才推进游标；中断后补齐新增区间，随后按收盘边界追更。最后一个账号移除该精确品种时，停止任务并后台删除对应 K 线（热层、归档队列和冷库）、最新行情、资金费率快照及导入断点；清理完成后重新添加会从头回补。其他账号仍关注时保留共享行情；公开行情仍可向 OKX 查询，但已移除品种不会重新入库，直至明确重新添加。页面的写入计数包含更新，数据库唯一 K 线数应按存储表另行核对。该任务不恢复原已暂停的批量导入。
 
 ## 官方依据
 

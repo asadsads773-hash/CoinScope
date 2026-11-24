@@ -36,6 +36,7 @@ public class MarketStorageSchema {
         migrateLegacy();
     }
     private void seedIntervals() {
+        // Keep legacy IDs (including retired 1m/5m) stable for existing SQL/ClickHouse rows.
         String[] codes = {"1m", "3m", "5m", "15m", "30m", "1H", "2H", "4H", "6H", "12H", "1D", "2D", "3D", "1W", "1M", "3M",
                 "6Hutc", "12Hutc", "1Dutc", "2Dutc", "3Dutc", "1Wutc", "1Mutc", "3Mutc"};
         Integer[] seconds = {60, 180, 300, 900, 1800, 3600, 7200, 14400, 21600, 43200, 86400, 172800, 259200, 604800, null, null,

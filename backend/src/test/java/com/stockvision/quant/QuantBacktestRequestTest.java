@@ -26,13 +26,10 @@ class QuantBacktestRequestTest {
             "boll-channel,15m,1000,boll_dev,3.4",
             "atr-rsi,15m,1000,atr_length,22",
             "dual-thrust,15m,1000,k1,0.4",
-            "king-keltner,1m,1000,kk_length,11",
-            "multi-signal,1m,1000,rsi_window,14",
-            "multi-timeframe,1m,1800,rsi_signal,20",
             "test-strategy,15m,1000,test_trigger,10",
             "turtle-signal,15m,1000,entry_window,20"
     })
-    void acceptsEveryOfficialTemplateWithItsOriginalDefaultAndUsablePeriod(String template,
+    void acceptsEveryAvailableOfficialTemplateWithItsOriginalDefaultAndUsablePeriod(String template,
             String expectedBar, int expectedBars, String parameter, String value) {
         QuantBacktestRequest request = QuantBacktestRequest.parse(base(template), mapper);
         assertEquals(expectedBar, request.bar());
@@ -42,9 +39,7 @@ class QuantBacktestRequestTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"boll-channel,1m,1800", "dual-thrust,1m,3000", "dual-thrust,15m,400",
-            "dual-thrust,1H,300", "dual-thrust,4H,300", "king-keltner,1m,800",
-            "multi-signal,1m,800", "multi-timeframe,1m,1800"})
+    @CsvSource({"boll-channel,15m,300", "dual-thrust,15m,400", "dual-thrust,1H,300", "dual-thrust,4H,300"})
     void rejectsOneBarLessThanRequiredWarmupAndAcceptsExactMinimum(String template, String bar, int minimum) {
         ObjectNode input = base(template).put("bar", bar).put("bars", minimum - 1);
         assertEquals(400, assertThrows(ResponseStatusException.class,
@@ -53,9 +48,19 @@ class QuantBacktestRequestTest {
         assertEquals(minimum, QuantBacktestRequest.parse(input, mapper).bars());
     }
 
-    @Test void dualThrustMinuteDefaultIncludesEnoughHistoryForPreviousDayRange() {
-        QuantBacktestRequest request = QuantBacktestRequest.parse(base("dual-thrust").put("bar", "1m"), mapper);
-        assertEquals(3000, request.bars());
+    @ParameterizedTest
+    @ValueSource(strings = {"double-ma", "boll-channel", "dual-thrust", "adx-regime"})
+    void rejectsRemovedMinutePeriodWithoutFallback(String template) {
+        ObjectNode input = base(template).put("bar", "1m").put("bars", 3000);
+        assertEquals(400, assertThrows(ResponseStatusException.class,
+                () -> QuantBacktestRequest.parse(input, mapper)).getStatusCode().value());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"king-keltner", "multi-signal", "multi-timeframe"})
+    void rejectsRetiredTemplatesEvenWithAnAvailablePeriod(String template) {
+        assertEquals(400, assertThrows(ResponseStatusException.class,
+                () -> QuantBacktestRequest.parse(base(template).put("bar", "15m"), mapper)).getStatusCode().value());
     }
 
     @Test void atrRsiCombinedLookbackCannotExceedUpstreamArrayCapacity() {
@@ -67,10 +72,8 @@ class QuantBacktestRequestTest {
         assertEquals(98, QuantBacktestRequest.parse(input, mapper).payload().path("parameters").path("atr_length").asInt());
     }
 
-    @ParameterizedTest
-    @CsvSource({"multi-signal", "multi-timeframe"})
-    void validatesFastAndSlowWindowsIncludingOmittedOriginalDefaults(String template) {
-        ObjectNode input = base(template);
+    @Test void validatesFastAndSlowWindowsIncludingOmittedOriginalDefaults() {
+        ObjectNode input = base("double-ma");
         input.putObject("parameters").put("fast_window", 20);
         assertEquals(400, assertThrows(ResponseStatusException.class,
                 () -> QuantBacktestRequest.parse(input, mapper)).getStatusCode().value());
@@ -101,8 +104,8 @@ class QuantBacktestRequestTest {
 
     @ParameterizedTest
     @ValueSource(strings = {"adx-regime", "tsmom", "zscore-reversion", "supertrend", "squeeze"})
-    void customStrategiesHaveAlignedDefaultsAndAllFourPeriodsWithoutChangingOriginalTemplates(String template) {
-        for (String bar : new String[] {"1m", "15m", "1H", "4H"}) {
+    void customStrategiesHaveAlignedDefaultsForAllAvailablePeriods(String template) {
+        for (String bar : new String[] {"15m", "1H", "4H"}) {
             var request = QuantBacktestRequest.parse(base(template).put("bar", bar).put("bars", 300), mapper);
             var parameters = request.payload().path("parameters");
             assertEquals(300, QuantBacktestRequest.minimumBars(template, bar));

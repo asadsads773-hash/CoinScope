@@ -5,7 +5,6 @@ import test from 'node:test'
 import { computed, reactive, ref } from 'vue'
 import * as quantLive from '../src/utils/quantLive.js'
 import * as quantBacktest from '../src/utils/quantBacktest.js'
-import { researchInstrumentOptions } from '../src/utils/researchInstruments.js'
 
 const script = readFileSync(new URL('../src/views/QuantStrategiesView.vue', import.meta.url), 'utf8')
   .match(/<script setup>([\s\S]*?)<\/script>/)[1].replace(/^import .*$/gm, '')
@@ -15,7 +14,8 @@ function fixture(canTrade = true) {
   const user = reactive({ canTrade })
   const document = { visibilityState: 'visible' }
   const context = vm.createContext({
-    ref, reactive, computed, AbortController, ...quantLive, ...quantBacktest, researchInstrumentOptions,
+    ref, reactive, computed, AbortController, ...quantLive, ...quantBacktest,
+    useWatchlistPerpetuals: () => ({ options: ref([]), status: ref(''), unavailable: ref(false), retry() {} }),
     useMarketStore: () => ({ watchlist: [] }), paperAccountHeaders: () => ({ 'X-Test-Account': 'test-only' }),
     getCurrentUser: () => user,
     watch() {}, onMounted() {}, onBeforeUnmount() {}, document,

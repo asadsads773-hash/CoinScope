@@ -27,6 +27,20 @@ function fixture() {
 
 const ticker = (timestamp, last = '100') => ({ instId: 'BTC-USDT', ts: String(timestamp), last })
 
+test('the archive never queues one-minute candles but still persists supported intervals', async () => {
+  const archive = fixture()
+  const closed = ['1000', '100', '102', '99', '101', '4', '0', '404', '1']
+  archive.queueStreamCandles('BTC-USDT', '1m', [closed])
+  assert.equal(archive.timers.size, 0)
+  for (const bar of ['15m', '1H', '4H', '1W']) archive.queueStreamCandles('BTC-USDT', bar, [closed])
+  archive.queueStreamCandles('BTC-USDT', '1m', [closed])
+  archive.runNext()
+  assert.deepEqual(Array.from(archive.requests[0].body.candles, row => row.bar), ['15m', '1H', '4H', '1W'])
+  archive.requests[0].resolve({ data: { candles: 4 } })
+  await settle()
+  assert.equal(archive.timers.size, 0)
+})
+
 test('session end cancels queued writes and prevents late failures from retrying', async () => {
   const archive = fixture()
   archive.queueStreamTickers([ticker(1000)])

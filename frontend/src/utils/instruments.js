@@ -9,18 +9,25 @@ export const overviewInstruments = [
 export function normalizeInstId(value) {
   let instId = String(value || '').trim().toUpperCase().replace(/\s+/g, '').replace(/[/_]/g, '-')
   if (/^[A-Z0-9]{2,16}$/.test(instId)) instId += '-USDT'
-  return instId === 'QQQ-USDT' ? 'QQQ-USDT-SWAP' : instId
+  return instId
+}
+
+export function isBareInstrument(value) {
+  return /^[A-Z0-9]{2,16}$/.test(String(value || '').trim().toUpperCase())
 }
 
 export function isValidInstrument(instId) {
   return /^[A-Z0-9]{2,16}-[A-Z0-9]{2,16}(-SWAP)?$/.test(instId) && !isRemovedInstrument(instId)
 }
 
+// These are candidates, not proof that either market has been listed.
 export function instrumentVariants(instId) {
   const id = normalizeInstId(instId)
+  if (!isValidInstrument(id)) return { spot: null, swap: null }
   const [base, quote] = id.split('-')
-  if (base === 'QQQ') return { spot: null, swap: 'QQQ-USDT-SWAP' }
-  if (quote === 'USDT' && (base === 'XAUT' || base === 'XAU')) {
+  // The overview intentionally pairs the two separately labelled gold series.
+  // Verify both exact IDs before offering the switch; do not alias their data.
+  if (id === 'XAUT-USDT' || id === 'XAU-USDT-SWAP') {
     return { spot: 'XAUT-USDT', swap: 'XAU-USDT-SWAP' }
   }
   return { spot: `${base}-${quote}`, swap: `${base}-${quote}-SWAP` }

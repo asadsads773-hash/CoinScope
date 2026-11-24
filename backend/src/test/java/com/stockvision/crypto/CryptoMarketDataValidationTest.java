@@ -124,7 +124,7 @@ class CryptoMarketDataValidationTest {
         when(client.get(eq("/api/v5/market/history-candles"), anyMap()))
                 .thenReturn(JSON.createArrayNode().add(JSON.createObjectNode()));
 
-        assertThatThrownBy(() -> service.importHistoryPage(INSTRUMENT, "1m", null, 100))
+        assertThatThrownBy(() -> service.importHistoryPage(INSTRUMENT, "15m", null, 100))
                 .isInstanceOfSatisfying(ResponseStatusException.class,
                         exception -> assertThat(exception.getStatusCode()).isEqualTo(HttpStatus.BAD_GATEWAY));
         verifyNoInteractions(candleWriter);
@@ -134,29 +134,44 @@ class CryptoMarketDataValidationTest {
     void validImportKeepsAscendingOutputAndTheOlderCursor() {
         ArrayNode latest = validRow();
         ArrayNode earlier = validRow();
-        String olderTimestamp = Long.toString(Long.parseLong(latest.get(0).asText()) - 60_000);
+        String olderTimestamp = Long.toString(Long.parseLong(latest.get(0).asText()) - 900_000);
         earlier.set(0, JSON.getNodeFactory().textNode(olderTimestamp));
         when(client.get(eq("/api/v5/market/history-candles"), anyMap()))
                 .thenReturn(JSON.createArrayNode().add(latest).add(earlier));
 
-        var page = service.importHistoryPage(INSTRUMENT, "1m", "previous-cursor", 2);
+        var page = service.importHistoryPage(INSTRUMENT, "15m", "previous-cursor", 2);
 
         assertThat(page.candles()).hasSize(2);
         assertThat(page.candles().getFirst().datetime()).isEqualTo(Instant.ofEpochMilli(Long.parseLong(olderTimestamp)).toString());
         assertThat(page.nextAfter()).isEqualTo(olderTimestamp);
         assertThat(page.hasMore()).isTrue();
-        verify(candleWriter).upsert(eq(INSTRUMENT), eq("1m"), anyList());
+        verify(candleWriter).upsert(eq(INSTRUMENT), eq("15m"), anyList());
     }
 
     @Test
     void trueEmptyImportPageKeepsItsNormalEndSemantics() {
         when(client.get(eq("/api/v5/market/history-candles"), anyMap())).thenReturn(JSON.createArrayNode());
 
-        var page = service.importHistoryPage(INSTRUMENT, "1m", "previous-cursor", 100);
+        var page = service.importHistoryPage(INSTRUMENT, "15m", "previous-cursor", 100);
 
         assertThat(page.candles()).isEmpty();
         assertThat(page.nextAfter()).isNull();
         assertThat(page.hasMore()).isFalse();
+    }
+
+    @Test
+    void retiredMinutePeriodCannotQueryHistoryOrWriteStreamCandles() {
+        assertThatThrownBy(() -> service.getHistoryPage(INSTRUMENT, "1M", "1m", null, null, "database"))
+                .isInstanceOfSatisfying(ResponseStatusException.class,
+                        exception -> assertThat(exception.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST));
+        assertThatThrownBy(() -> service.importHistoryPage(INSTRUMENT, "1m", null, 100))
+                .isInstanceOfSatisfying(ResponseStatusException.class,
+                        exception -> assertThat(exception.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST));
+        assertThatThrownBy(() -> service.saveStreamData(new CryptoMarketDataService.StreamBatch(List.of(),
+                List.of(new CryptoMarketDataService.StreamCandle(INSTRUMENT, "1m", validRow())))))
+                .isInstanceOfSatisfying(ResponseStatusException.class,
+                        exception -> assertThat(exception.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST));
+        verifyNoInteractions(client, candleWriter, tickerWriter);
     }
 
     @Test
@@ -271,7 +286,7 @@ class CryptoMarketDataValidationTest {
     }
 
     private static ArrayNode validRow() {
-        return JSON.createArrayNode().add(Long.toString(Instant.now().toEpochMilli() - 60_000))
+        return JSON.createArrayNode().add(Long.toString(Instant.now().toEpochMilli() - 900_000))
                 .add("10").add("11").add("9").add("10").add("2").add("2").add("20").add("1");
     }
 

@@ -2,10 +2,9 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import vm from 'node:vm'
 import test from 'node:test'
-import { computed, reactive, ref } from 'vue'
+import { computed, reactive, ref, watch } from 'vue'
 import * as quantLive from '../src/utils/quantLive.js'
 import * as quantBacktest from '../src/utils/quantBacktest.js'
-import { researchInstrumentOptions } from '../src/utils/researchInstruments.js'
 
 const source = readFileSync(new URL('../src/views/QuantStrategiesView.vue', import.meta.url), 'utf8')
   .match(/<script setup>([\s\S]*?)<\/script>/)[1]
@@ -19,17 +18,20 @@ const instrument = { instId, minSz: 0.01, lotSz: 0.01, tickSz: 0.1, state: 'live
 const running = sessionId => ({ sessionId, templateId: template.id, strategyName: template.name,
   instId, bar: '15m', status: 'RUNNING', orders: [{ orderId: `order-${sessionId}`, createdAt: '2026-10-18T04:00:00Z' }] })
 
-function fixture(sessions = []) {
+function fixture(sessions = [], observeOptions = false) {
   let serverState = { sessions, connection: { configured: true, connected: true, posMode: 'net_mode' },
     instruments: [instrument], exchange: { positions: [], trades: [] }, pollSeconds: 5 }
   const requests = []
+  const options = ref([{ instId }])
   const context = vm.createContext({
-    ref, reactive, computed, AbortController, ...quantLive, ...quantBacktest, researchInstrumentOptions,
+    ref, reactive, computed, AbortController, ...quantLive, ...quantBacktest,
+    useWatchlistPerpetuals: () => ({ options, status: ref(''), unavailable: ref(false), retry() {} }),
     useMarketStore: () => ({ watchlist: [] }), paperAccountHeaders: () => ({ 'X-Test-Account': 'test-only' }),
     getCurrentUser: () => ({ canTrade: true }),
     // The tests exercise the real computed state and actions. Browser polling and
     // lifecycle scheduling are disabled, and every API boundary stays in memory.
-    watch() {}, onMounted() {}, onBeforeUnmount() {},
+    watch: (source, callback, config) => { if (observeOptions && source === options) watch(source, callback, config) },
+    onMounted() {}, onBeforeUnmount() {},
     window: { clearTimeout() {}, setTimeout() { return 1 } },
     document: { visibilityState: 'visible' },
     api: {
@@ -55,11 +57,22 @@ function fixture(sessions = []) {
   }`, context, { filename: 'QuantStrategiesView.vue' })
   const view = context.view
   view.templates.value = [template]
+  view.form.instId = instId
   view.templateLoading.value = false
   Object.assign(view.parameters, { fast_window: 10, slow_window: 20 })
   view.liveState.value = serverState
-  return { view, requests }
+  return { view, requests, options }
 }
+
+test('removing the selected favourite clears the form and does not stop a running instance', () => {
+  const { view, requests, options } = fixture([running('instance-1')], true)
+  assert.equal(view.canStart.value, true)
+  options.value = [{ instId: 'SPY-USDT-SWAP' }]
+  assert.equal(view.form.instId, '')
+  assert.equal(view.canStart.value, false)
+  assert.equal(view.activeSessions.value.length, 1)
+  assert.deepEqual(requests, [])
+})
 
 test('one hundred running instances of the selected contract stay visible and do not prevent another instance', () => {
   const { view, requests } = fixture(Array.from({ length: 100 }, (_, index) => running(`instance-${index}`)))

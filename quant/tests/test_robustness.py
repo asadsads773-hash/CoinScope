@@ -23,6 +23,11 @@ def payload(count=900, bar="4H", flat=False):
 
 
 class RobustnessTests(unittest.TestCase):
+    def test_robustness_rejects_retired_minute_period(self):
+        with self.assertRaises(InputError) as failure:
+            run_robustness(payload(bar="1m"))
+        self.assertEqual(failure.exception.status, 400)
+
     def test_first_day_loss_counts_from_initial_capital_in_existing_backtest(self):
         value = request("test-strategy", "15m", 300, flat=True)
         value["parameters"] = {"test_trigger": 1}

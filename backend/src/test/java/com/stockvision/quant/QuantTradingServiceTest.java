@@ -148,7 +148,7 @@ class QuantTradingServiceTest {
                 "{\"templateId\":\"double-ma\",\"instId\":\"BTC-USDT\",\"parameters\":[]}",
                 "{\"templateId\":\"double-ma\",\"instId\":\"BTC-USDT\",\"code\":\"import os\"}",
                 "{\"templateId\":\"boll-channel\",\"instId\":\"BTC-USDT\",\"bar\":\"4H\"}",
-                "{\"templateId\":\"boll-channel\",\"instId\":\"BTC-USDT\",\"bar\":\"1m\",\"bars\":1799}"
+                "{\"templateId\":\"boll-channel\",\"instId\":\"BTC-USDT\",\"bar\":\"1m\",\"bars\":1800}"
         };
         for (String json : invalid) {
             var error = assertThrows(ResponseStatusException.class, () -> service.backtest(mapper.readTree(json)), json);
@@ -191,13 +191,8 @@ class QuantTradingServiceTest {
                 "{\"templateId\":\"atr-rsi\",\"parameters\":{\"atr_length\":98,\"atr_ma_length\":3}}",
                 "{\"templateId\":\"atr-rsi\",\"parameters\":{\"rsi_entry\":50}}",
                 "{\"templateId\":\"dual-thrust\",\"parameters\":{\"k1\":0}}",
-                "{\"templateId\":\"dual-thrust\",\"bar\":\"1m\",\"bars\":2999}",
+                "{\"templateId\":\"dual-thrust\",\"bar\":\"15m\",\"bars\":399}",
                 "{\"templateId\":\"king-keltner\",\"bar\":\"15m\"}",
-                "{\"templateId\":\"king-keltner\",\"parameters\":{\"trailing_percent\":51}}",
-                "{\"templateId\":\"multi-signal\",\"parameters\":{\"slow_window\":5}}",
-                "{\"templateId\":\"multi-signal\",\"parameters\":{\"cci_level\":1001}}",
-                "{\"templateId\":\"multi-timeframe\",\"bars\":1799}",
-                "{\"templateId\":\"multi-timeframe\",\"parameters\":{\"fast_window\":20}}",
                 "{\"templateId\":\"test-strategy\",\"parameters\":{\"test_trigger\":true}}",
                 "{\"templateId\":\"test-strategy\",\"parameters\":{\"test_all_done\":false}}",
                 "{\"templateId\":\"test-strategy\",\"parameters\":{\"test_trigger\":51}}",

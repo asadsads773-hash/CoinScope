@@ -166,7 +166,7 @@ public class WatchlistHistorySyncService {
     private record PageProgress(Long backfill, boolean complete, Long follow, long target, long head, long latest,
                                 Long earliest, long next) { }
     static long interval(String bar) {
-        return switch (bar) { case "1m" -> 60_000; case "15m" -> 900_000;
+        return switch (bar) { case "15m" -> 900_000;
             case "1H" -> 3_600_000; case "4H" -> 14_400_000; case "1D" -> 86_400_000;
             default -> throw new IllegalArgumentException("Unsupported watchlist period"); };
     }

@@ -37,8 +37,8 @@ class RunnerTests(unittest.TestCase):
     def test_catalog_uses_original_parameter_defaults(self):
         catalog = templates()
         originals = [item for item in catalog["templates"] if item.get("origin", "vnpy") == "vnpy"]
-        self.assertEqual(len(originals), 9)
-        self.assertEqual(len(catalog["templates"]), 14)
+        self.assertEqual(len(originals), 6)
+        self.assertEqual(len(catalog["templates"]), 11)
         ma = catalog["templates"][0]
         self.assertEqual(ma["className"], "DoubleMaStrategy")
         self.assertEqual(ma["parameters"][0]["default"], DoubleMaStrategy.fast_window)
@@ -52,14 +52,13 @@ class RunnerTests(unittest.TestCase):
             for bar in template["allowedBars"]:
                 self.assertLess(template["warmupBars"][bar], template["minimumBars"][bar])
 
-    def test_all_nine_templates_execute_original_classes(self):
+    def test_all_supported_official_templates_execute_original_classes(self):
         for key, spec in SPECS.items():
             if spec.get("origin", "vnpy") != "vnpy":
                 continue
             with self.subTest(template=key):
-                bar = "15m" if "15m" in spec["allowedBars"] else "1m"
-                payload = request(key, bar, max(1000, spec["minimumBars"][bar]),
-                                  wave_period=50 if key == "multi-timeframe" else 8)
+                bar = "15m"
+                payload = request(key, bar, max(1000, spec["minimumBars"][bar]))
                 if key == "boll-channel":
                     payload["parameters"] = {"boll_dev": .5}
                 result = run_backtest(payload)
@@ -74,33 +73,26 @@ class RunnerTests(unittest.TestCase):
                 expected_fees = sum(trade["price"] * trade["volume"] * payload["rate"] * payload["size"] for trade in result["trades"])
                 self.assertAlmostEqual(result["statistics"]["totalCommission"], expected_fees)
 
-    def test_aggregators_finish_warmup_without_orders(self):
-        for key, managers in (("king-keltner", ["am"]), ("multi-signal", []),
-                              ("multi-timeframe", ["am5", "am15"])):
-            with self.subTest(template=key):
-                payload = request(key, "1m", 1800)
-                spec, bars, settings = validate(payload)
-                count = warmup_count(spec, "1m")
-                engine = DatasetEngine(bars[:count])
-                engine.set_parameters("BTC-USDT.LOCAL", bars[0].interval, bars[count].datetime,
-                                      settings["rate"], 0, 1, .01, 100000, bars[-1].datetime)
-                engine.add_strategy(spec["class"], settings["parameters"])
-                engine.strategy.on_init()
-                self.assertIs(type(engine.strategy), spec["class"])
-                for manager in managers:
-                    self.assertTrue(getattr(engine.strategy, manager).inited)
-                if key == "multi-signal":
-                    for name in ("rsi_signal", "cci_signal", "ma_signal"):
-                        self.assertTrue(getattr(engine.strategy, name).am.inited)
-                self.assertFalse(engine.strategy.trading)
-                self.assertFalse(engine.limit_orders)
-                self.assertFalse(engine.stop_orders)
+    def test_catalog_and_backtest_do_not_accept_minute_period_or_minute_only_templates(self):
+        retired = {"king-keltner", "multi-signal", "multi-timeframe"}
+        rows = templates()["templates"]
+        self.assertTrue(retired.isdisjoint({row["id"] for row in rows}))
+        for row in rows:
+            bars = {"15m"} if row["id"] == "boll-channel" else {"15m", "1H", "4H"}
+            self.assertEqual(set(row["allowedBars"]), bars)
+            self.assertEqual(set(row["minimumBars"]), bars)
+            self.assertEqual(set(row["warmupBars"]), bars)
+            with self.subTest(template=row["id"]), self.assertRaises(InputError) as failure:
+                run_backtest(request(row["id"], "1m", 3000))
+            self.assertEqual(failure.exception.status, 400)
+        for template in retired:
+            for bar in ("1m", "15m"):
+                with self.subTest(template=template, period=bar), self.assertRaises(InputError):
+                    run_backtest(request(template, bar))
 
-    def test_multi_period_and_atr_parameter_relationships_are_validated(self):
+    def test_original_parameter_relationships_are_validated(self):
         for key, bar, count, parameters in (
             ("atr-rsi", "15m", 1000, {"atr_length": 98, "atr_ma_length": 3}),
-            ("multi-signal", "1m", 1000, {"fast_window": 20, "slow_window": 20}),
-            ("multi-timeframe", "1m", 1800, {"fast_window": 30, "slow_window": 20}),
             ("test-strategy", "15m", 300, {"test_trigger": True}),
             ("test-strategy", "15m", 300, {"test_all_done": True}),
             ("turtle-signal", "15m", 1000, {"fixed_size": 0.7}),
@@ -110,13 +102,9 @@ class RunnerTests(unittest.TestCase):
                 payload["parameters"] = parameters
                 with self.assertRaises(InputError):
                     validate(payload)
-        for key in ("king-keltner", "multi-signal", "multi-timeframe"):
-            with self.subTest(unsupported_period=key):
-                with self.assertRaises(InputError):
-                    validate(request(key, "15m", 1800))
 
     def test_dual_thrust_uses_a_complete_prior_day(self):
-        for bar, total in (("1m", 3000), ("15m", 400)):
+        for bar, total in (("15m", 400), ("1H", 300), ("4H", 300)):
             with self.subTest(bar=bar):
                 payload = request("dual-thrust", bar, total)
                 spec, bars, settings = validate(payload)
@@ -248,17 +236,6 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(result["data"]["warmupBars"], 100)
         self.assertGreater(result["statistics"]["totalTradeCount"], 0)
         self.assertTrue(all(t["volume"] == 0.1 for t in result["trades"]))
-
-    def test_boll_minute_data_requires_enough_warmup(self):
-        with self.assertRaises(InputError):
-            validate(request(template="boll-channel", bar="1m", count=1000))
-        payload = request(template="boll-channel", bar="1m", count=1800)
-        payload["parameters"] = {"boll_dev": 0.5}
-        result = run_backtest(payload)
-        self.assertEqual(result["data"]["warmupBars"], 1515)
-        self.assertEqual(result["data"]["tradingBars"], 285)
-        self.assertIsNone(result["statistics"]["sharpeRatio"])
-
 
 if __name__ == "__main__":
     unittest.main()

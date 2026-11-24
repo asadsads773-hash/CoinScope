@@ -12,7 +12,6 @@ record QuantLiveRequest(QuantBacktestRequest history, BigDecimal unitVolume, Big
     private static final Set<String> FIELDS = Set.of("templateId", "instId", "bar", "parameters", "unitVolume", "unitNotionalUsdt", "priceTick");
     static QuantLiveRequest parse(JsonNode input, ObjectMapper mapper) {
         if (input == null || !input.isObject()) throw invalid("策略启动请求必须是 JSON 对象。");
-        if ("1m".equals(input.path("bar").asText())) throw invalid("已停用1分钟实时策略，请选择15分钟、1小时或4小时。");
         input.fieldNames().forEachRemaining(key -> {
             if (!FIELDS.contains(key)) throw invalid("不支持的实时策略字段：" + key + "。");
         });

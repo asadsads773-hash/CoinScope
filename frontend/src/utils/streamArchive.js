@@ -3,6 +3,7 @@ import api from './api'
 import { isValidInstrument } from './instruments'
 
 export const archiveError = ref('')
+export const streamCandleBars = Object.freeze(['15m', '1H', '4H', '1W'])
 const pendingTickers = new Map()
 const pendingCandles = new Map()
 let timer
@@ -34,7 +35,7 @@ export function queueStreamTickers(tickers) {
 
 export function queueStreamCandles(instId, bar, rows) {
   if (stopped) return
-  if (!isValidInstrument(instId) || !['1m', '15m', '1H', '4H', '1W'].includes(bar)) return
+  if (!isValidInstrument(instId) || !streamCandleBars.includes(bar)) return
   for (const data of rows) {
     if (!Array.isArray(data) || data.length < 9 || !['0', '1'].includes(String(data[8]))) continue
     const key = `${instId}|${bar}|${data[0]}`

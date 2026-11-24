@@ -1,6 +1,6 @@
 """CoinScope adapter for pinned upstream examples and separate project templates.
 
-The nine official examples retain upstream indicators and signals. The five
+The supported official examples retain upstream indicators and signals. The five
 project templates share causal indicators; matching and daily PnL stay upstream.
 """
 from datetime import datetime, timedelta, timezone
@@ -16,17 +16,13 @@ from vnpy_ctastrategy.strategies.double_ma_strategy import DoubleMaStrategy
 from vnpy_ctastrategy.strategies.boll_channel_strategy import BollChannelStrategy
 from vnpy_ctastrategy.strategies.atr_rsi_strategy import AtrRsiStrategy
 from vnpy_ctastrategy.strategies.dual_thrust_strategy import DualThrustStrategy
-from vnpy_ctastrategy.strategies.king_keltner_strategy import KingKeltnerStrategy
-from vnpy_ctastrategy.strategies.multi_signal_strategy import MultiSignalStrategy
-from vnpy_ctastrategy.strategies.multi_timeframe_strategy import MultiTimeframeStrategy
 from vnpy_ctastrategy.strategies.test_strategy import TestStrategy
 from vnpy_ctastrategy.strategies.turtle_signal_strategy import TurtleSignalStrategy
 from strategies import AdxRegimeStrategy, TsmomStrategy, ZscoreReversionStrategy, SupertrendStrategy, SqueezeStrategy
-from indicators import BOUNDS as INDICATOR_BOUNDS, WARMUP_BARS, _evaluate_validated_indicators
+from indicators import BOUNDS as INDICATOR_BOUNDS, INTERVAL_SECONDS as INTERVALS, WARMUP_BARS, _evaluate_validated_indicators
 from instruments import valid_spot
 
 CTA_COMMIT = "7a8768de9784dda35a7b261a7ade1dbfbff50919"
-INTERVALS = {"1m": 60, "15m": 900, "1H": 3600, "4H": 14400}
 SYMBOLS = {"BTC-USDT", "ETH-USDT", "XAUT-USDT"}
 BOUNDS = {
     "capital": (10000, 100000000, 100000),
@@ -51,8 +47,8 @@ SPECS = {
         "class": BollChannelStrategy, "name": "布林通道策略",
         "category": "通道突破",
         "description": "15 分钟布林通道突破配合 CCI 过滤，使用 ATR 移动止损。",
-        "file": "boll_channel_strategy.py", "allowedBars": ["1m", "15m"],
-        "minimumBars": {"1m": 1800, "15m": 300},
+        "file": "boll_channel_strategy.py", "allowedBars": ["15m"],
+        "minimumBars": {"15m": 300},
         "fields": {
             "boll_window": ("布林周期", "integer", 2, 99, 1),
             "boll_dev": ("布林标准差倍数", "number", 0.1, 10, 0.1),
@@ -81,54 +77,12 @@ SPECS = {
         "class": DualThrustStrategy, "name": "Dual Thrust 策略", "category": "通道突破",
         "description": "按前一日振幅和当日开盘价设置双向突破轨道。",
         "file": "dual_thrust_strategy.py", "allowedBars": list(INTERVALS),
-        "minimumBars": {"1m": 3000, "15m": 400, "1H": 300, "4H": 300},
-        "warmupBars": {"1m": 2880, "15m": 192, "1H": 100, "4H": 100},
-        "notes": ["沿用原版日内规则：按 UTC 日期切换，14:55 UTC 后发出平仓委托。", "1m 输入需预热两天，3000 根中有 120 根用于交易；可选择 15m 扩大交易区间。"],
+        "minimumBars": {"15m": 400, "1H": 300, "4H": 300},
+        "warmupBars": {"15m": 192, "1H": 100, "4H": 100},
+        "notes": ["沿用原版日内规则：按 UTC 日期切换，14:55 UTC 后发出平仓委托。"],
         "fields": {
             "k1": ("上轨振幅系数", "number", 0.01, 5, 0.01),
             "k2": ("下轨振幅系数", "number", 0.01, 5, 0.01),
-            "fixed_size": ("每次交易张数", "number", 0.000001, 100, 0.01),
-        },
-    },
-    "king-keltner": {
-        "class": KingKeltnerStrategy, "name": "肯特纳通道策略", "category": "通道突破",
-        "description": "5 分钟肯特纳通道突破，双边停止单开仓并跟踪止损。",
-        "file": "king_keltner_strategy.py", "allowedBars": ["1m"],
-        "minimumBars": {"1m": 800}, "warmupBars": {"1m": 505},
-        "notes": ["使用 1m 历史，由官方策略聚合为 5 分钟 K 线。"],
-        "fields": {
-            "kk_length": ("肯特纳周期", "integer", 2, 99, 1),
-            "kk_dev": ("ATR 通道倍数", "number", 0.1, 10, 0.1),
-            "trailing_percent": ("跟踪止损百分比", "number", 0.01, 50, 0.01),
-            "fixed_size": ("每次交易张数", "number", 0.000001, 100, 0.01),
-        },
-    },
-    "multi-signal": {
-        "class": MultiSignalStrategy, "name": "多信号组合策略", "category": "组合信号",
-        "description": "组合 RSI、CCI 与 5 分钟均线信号，调整目标持仓。",
-        "file": "multi_signal_strategy.py", "allowedBars": ["1m"],
-        "minimumBars": {"1m": 800}, "warmupBars": {"1m": 505},
-        "notes": ["1m 输入包含内部 5 分钟均线聚合；三个信号相加，目标持仓范围为 -3 至 3 张。", "原版目标持仓模型使用开仓委托调整净持仓，成交记录可能全部标记为开仓。"],
-        "fields": {
-            "rsi_window": ("RSI 周期", "integer", 2, 99, 1),
-            "rsi_level": ("RSI 信号偏移", "integer", 0, 49, 1),
-            "cci_window": ("CCI 周期", "integer", 2, 99, 1),
-            "cci_level": ("CCI 信号阈值", "integer", 1, 1000, 1),
-            "fast_window": ("快均线周期", "integer", 2, 98, 1),
-            "slow_window": ("慢均线周期", "integer", 3, 99, 1),
-        },
-    },
-    "multi-timeframe": {
-        "class": MultiTimeframeStrategy, "name": "多周期策略", "category": "组合信号",
-        "description": "15 分钟均线确认趋势，5 分钟 RSI 负责开平仓。",
-        "file": "multi_timeframe_strategy.py", "allowedBars": ["1m"],
-        "minimumBars": {"1m": 1800}, "warmupBars": {"1m": 1515},
-        "notes": ["使用 1m 历史，由原版同时聚合 5 分钟与 15 分钟数据；前 1515 根用于预热。"],
-        "fields": {
-            "rsi_signal": ("RSI 信号偏移", "integer", 0, 49, 1),
-            "rsi_window": ("RSI 周期", "integer", 2, 99, 1),
-            "fast_window": ("快均线周期", "integer", 2, 98, 1),
-            "slow_window": ("慢均线周期", "integer", 3, 99, 1),
             "fixed_size": ("每次交易张数", "number", 0.000001, 100, 0.01),
         },
     },
@@ -189,7 +143,7 @@ for custom_id, (custom_class, custom_name, custom_category, priority, descriptio
 def warmup_count(spec, bar):
     if "warmupBars" in spec:
         return spec["warmupBars"][bar]
-    return 1515 if spec["class"] is BollChannelStrategy and bar == "1m" else 100
+    return 100
 
 
 class InputError(ValueError):
@@ -287,7 +241,7 @@ def validate(payload, allowed_symbols=valid_spot):
         if bars and timestamp - bars[-1].datetime != timedelta(seconds=INTERVALS[bar]):
             raise InputError("历史 K 线有缺口或重复，请选择其他回测范围。", 422)
         bars.append(BarData(symbol=symbol, exchange=Exchange.LOCAL, datetime=timestamp,
-                            interval=Interval.MINUTE if bar in ("1m", "15m") else Interval.HOUR,
+                            interval=Interval.MINUTE if bar == "15m" else Interval.HOUR,
                             open_price=prices["open"], high_price=prices["high"], low_price=prices["low"],
                             close_price=prices["close"], volume=volume, gateway_name="COINSCOPE_HISTORY"))
     settings["parameters"] = parameters
@@ -330,14 +284,14 @@ def _run_validated(payload, spec, bars, settings, count, engine_factory=DatasetE
     if spec.get("origin") == "coinscope":
         engine.strategy.coinscope_bar = payload["bar"]
         engine.strategy.indicator_evaluator = _evaluate_validated_indicators
-    if payload["templateId"] == "boll-channel" and payload["bar"] == "15m":
+    if spec["class"] is BollChannelStrategy:
         # Data is already 15-minute OHLC. Dispatch its original 15-minute callback
         # instead of aggregating a second time; keep upstream strategy source intact.
         engine.strategy.on_bar = engine.strategy.on_15min_bar
     elif spec["class"] is TestStrategy:
         # Upstream TestStrategy is tick-only. An explicit order-flow demonstration
         # feeds one derived tick per CLOSED bar; fills still use next-bar OHLC.
-        # No derived quote is used by the eight investment strategy examples.
+        # No derived quote is used by the other strategy examples.
         def on_test_bar(bar):
             tick = TickData(symbol=bar.symbol, exchange=bar.exchange, datetime=bar.datetime,
                             gateway_name="COINSCOPE_BAR_DERIVED_TEST", last_price=bar.close_price,

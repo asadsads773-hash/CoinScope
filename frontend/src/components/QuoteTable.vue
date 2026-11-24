@@ -71,7 +71,7 @@ function sortValue(row) {
 
 function amountTitle(row) {
   return row.instId.endsWith('-SWAP')
-    ? market.metricErrors[row.instId + '|turnover'] || market.turnovers[row.instId]?.warning || '最近 1,440 根分钟 K 线真实成交额汇总，包含当前分钟。'
+    ? market.metricErrors[row.instId + '|turnover'] || market.turnovers[row.instId]?.warning || '最近连续 96 根已收盘的 15 分钟 K 线成交额汇总。'
     : '过去 24 小时真实成交额'
 }
 
@@ -115,7 +115,7 @@ function setSort(key) {
           <td :class="['mono', tone(row.ticker?.change24h)]">{{ signed(row.ticker?.change24h) }}</td>
           <td><span :class="['change-pill', tone(row.ticker?.changePercent24h)]">{{ percent(row.ticker?.changePercent24h) }}</span></td>
           <td class="quote-volume mono">{{ quantity(row.ticker?.volume24h) }}<span v-if="numeric(row.ticker?.volume24h) !== null" class="quote-unit"> {{ instrumentVolumeUnit(row.instId) }}</span></td>
-          <td class="quote-volume mono" :title="amountTitle(row)">{{ quantity(amount(row), row.ticker?.quoteCcy || row.instId.split('-')[1]) }}<span v-if="row.instId.endsWith('-SWAP')" class="quote-subline">分钟汇总{{ market.turnovers[row.instId]?.stale || market.metricErrors[row.instId + '|turnover'] ? ' · 缓存' : '' }}</span></td>
+          <td class="quote-volume mono" :title="amountTitle(row)">{{ quantity(amount(row), row.ticker?.quoteCcy || row.instId.split('-')[1]) }}<span v-if="row.instId.endsWith('-SWAP')" class="quote-subline">15 分钟汇总{{ market.turnovers[row.instId]?.stale || market.metricErrors[row.instId + '|turnover'] ? ' · 缓存' : '' }}</span></td>
           <td v-if="hasPerpetual" class="mono funding-cell" :title="market.metricErrors[row.instId + '|funding-rate'] || market.fundingRates[row.instId]?.warning || '结算前的预估费率；正值多头付空头，负值空头付多头。'">{{ row.instId.endsWith('-SWAP') ? fundingPercent(market.fundingRates[row.instId]?.fundingRate) : '—' }}<span v-if="row.instId.endsWith('-SWAP') && market.fundingRates[row.instId]" class="quote-subline">{{ market.fundingRates[row.instId].stale || market.metricErrors[row.instId + '|funding-rate'] ? '缓存 · ' : '' }}结算 {{ timeLabel(market.fundingRates[row.instId].fundingTime) }}</span></td>
           <td v-if="removable"><button class="icon-button remove-button" type="button" :aria-label="`移除 ${row.instId}`" @click="emit('remove', row.instId)"><AppIcon name="close" /></button></td>
         </tr>

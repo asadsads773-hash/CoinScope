@@ -181,7 +181,7 @@ def statistical_arbitrage(payload):
 
 def run_research(payload):
     if not isinstance(payload, dict) or not valid_swap(payload.get("instId")) or payload.get("bar") not in INTERVALS:
-        raise InputError("研究需要有效的 OKX USDT 永续与 1m、15m、1H、4H 周期。")
+        raise InputError("研究需要有效的 OKX USDT 永续与 15m、1H、4H 周期。")
     try:
         now = instant(payload["observedAt"])
         snapshot = evaluate_indicators(payload.get("candles"), payload["bar"])

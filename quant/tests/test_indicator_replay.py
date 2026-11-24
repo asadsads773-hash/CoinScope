@@ -18,7 +18,7 @@ class IndicatorReplayTests(unittest.TestCase):
             {"adx_window": 2, "atr_window": 2, "squeeze_window": 2,
              "target_volatility": 0},
         )
-        for interval in ("1m", "15m", "1H", "4H"):
+        for interval in ("15m", "1H", "4H"):
             for flat in (False, True):
                 value = request("tsmom", interval, 360, flat=flat)
                 _, bars, _ = validate(value)

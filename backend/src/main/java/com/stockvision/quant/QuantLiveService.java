@@ -29,8 +29,7 @@ public class QuantLiveService {
     private static final Map<String, String> NAMES = Map.ofEntries(
             Map.entry("double-ma", "双均线策略"), Map.entry("boll-channel", "布林通道策略"),
             Map.entry("atr-rsi", "ATR / RSI 策略"), Map.entry("dual-thrust", "Dual Thrust 策略"),
-            Map.entry("king-keltner", "肯特纳通道策略"), Map.entry("multi-signal", "多信号组合策略"),
-            Map.entry("multi-timeframe", "多周期策略"), Map.entry("test-strategy", "委托测试策略"),
+            Map.entry("test-strategy", "委托测试策略"),
             Map.entry("turtle-signal", "海龟信号策略"), Map.entry("adx-regime", "ADX 行情状态切换"),
             Map.entry("tsmom", "时间序列动量"), Map.entry("zscore-reversion", "Z 值均值回归"),
             Map.entry("supertrend", "Supertrend 趋势策略"), Map.entry("squeeze", "波动率压缩突破"));
@@ -214,7 +213,7 @@ public class QuantLiveService {
                 }
             } else {
                 requireVolume(unitVolume.multiply(strategySize), lot, minimum);
-                int combined = switch (request.history().templateId()) { case "multi-signal" -> 3; case "turtle-signal" -> 4; default -> 1; };
+                int combined = "turtle-signal".equals(request.history().templateId()) ? 4 : 1;
                 requireVolume(unitVolume.multiply(strategySize).multiply(BigDecimal.valueOf(combined)), lot, minimum);
             }
             Instant now = clock.instant();
@@ -273,6 +272,12 @@ public class QuantLiveService {
                     if (session.status().equals("STOPPING")) { cleanup(session); continue; }
                     if (!Set.of("RUNNING", "RECOVERING").contains(session.status())) {
                         failAndCleanup(session, "策略启动未完成，请重新启动。"); continue;
+                    }
+                    // A legacy runtime may survive a Java-only restart. Gate it before recovery
+                    // or outbox execution; normal shutdown preserves positions and saved history.
+                    if (!QuantBacktestRequest.supports(session.templateId(), session.bar())) {
+                        failAndCleanup(session, "原策略模板或 K 线周期已停用，停止执行并保留已有持仓，请选择可用模板重新启动。");
+                        continue;
                     }
                     ReadRetry retry = readRetries.get(session.sessionId());
                     if (retry != null && clock.instant().isBefore(retry.nextAttempt())) continue;

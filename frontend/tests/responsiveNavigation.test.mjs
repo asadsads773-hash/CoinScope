@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import vm from 'node:vm'
 import test from 'node:test'
 import { computed, nextTick, ref } from 'vue'
-import { isRemovedInstrument, isValidInstrument, normalizeInstId } from '../src/utils/instruments.js'
+import { isBareInstrument, isRemovedInstrument, isValidInstrument, normalizeInstId } from '../src/utils/instruments.js'
 
 function navigation() {
   const source = readFileSync(new URL('../src/App.vue', import.meta.url), 'utf8')
@@ -11,7 +11,7 @@ function navigation() {
   const paths = []
   let focusCount = 0
   const context = vm.createContext({
-    computed, nextTick, ref, isRemovedInstrument, isValidInstrument, normalizeInstId,
+    computed, nextTick, ref, isBareInstrument, isRemovedInstrument, isValidInstrument, normalizeInstId,
     useRoute: () => ({ meta: { label: '自选' } }),
     useRouter: () => ({ push: path => paths.push(path) }),
     archiveError: ref(''), onMounted() {}, onBeforeUnmount() {},
@@ -54,7 +54,8 @@ test('valid search closes the expanded bar while invalid input keeps its feedbac
   state.mobileSearchOpen.value = true
   state.query.value = 'BTC'
   state.submitSearch()
-  assert.deepEqual(state.paths, ['/markets/BTC-USDT'])
+  assert.equal(state.paths[0].name, 'crypto-detail')
+  assert.equal(state.paths[0].params.instId, 'BTC', 'the router should resolve shorthand against the catalog')
   assert.equal(state.mobileSearchOpen.value, false)
   assert.equal(state.query.value, '')
   state.mobileSearchOpen.value = true
@@ -63,4 +64,7 @@ test('valid search closes the expanded bar while invalid input keeps its feedbac
   assert.equal(state.mobileSearchOpen.value, true)
   assert.match(state.searchError.value, /有效品种/)
   assert.equal(state.paths.length, 1)
+  state.query.value = 'QQQ/USDT'
+  state.submitSearch()
+  assert.equal(state.paths[1].params.instId, 'QQQ-USDT', 'explicit spot must not be silently changed into a swap')
 })

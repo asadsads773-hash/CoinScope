@@ -36,12 +36,12 @@ class WatchlistHistoryJobStoreTest {
         var history = store.history(List.of());
         assertTrue(history.enabled());
         assertEquals("ALL_AVAILABLE", history.scope());
-        assertEquals(5, history.bars().size());
+        assertEquals(List.of("15m", "1H", "4H", "1D"), history.bars());
         assertTrue(history.jobs().isEmpty());
         verifyNoInteractions(jdbc);
     }
 
-    @Test void fullWatchlistCreatesAllFivePeriodsWithOneStatementAndBoundValues() {
+    @Test void fullWatchlistCreatesAllEnabledPeriodsWithOneStatementAndBoundValues() {
         List<String> ids = IntStream.range(0, 32).mapToObj(i -> "C" + i + "-USDT").toList();
         store.ensureJobs(ids);
         ArgumentCaptor<String> sql = ArgumentCaptor.forClass(String.class);
@@ -49,7 +49,7 @@ class WatchlistHistoryJobStoreTest {
         verify(jdbc).update(sql.capture(), args.capture());
         assertTrue(sql.getValue().startsWith("INSERT IGNORE"));
         assertFalse(sql.getValue().contains("UPDATE"));
-        assertEquals(320, args.getValue().length);
+        assertEquals(256, args.getValue().length);
         Set<String> actual = new HashSet<>();
         for (int i = 0; i < args.getValue().length; i += 2)
             actual.add(args.getValue()[i] + "|" + args.getValue()[i + 1]);
@@ -64,7 +64,13 @@ class WatchlistHistoryJobStoreTest {
         store.ensureJobs(List.of("BTC-USDT", "BTC-USDT", "BTC-USDT-SWAP"));
         ArgumentCaptor<Object[]> args = ArgumentCaptor.forClass(Object[].class);
         verify(jdbc).update(anyString(), args.capture());
-        assertEquals(20, args.getValue().length);
+        assertEquals(16, args.getValue().length);
+    }
+
+    @Test void legacyMinuteTaskDoesNotResume() {
+        assertNull(store.activeJob("BTC-USDT", "1m"));
+        assertNull(store.activeJob("BTC-USDT", "5m"));
+        verifyNoInteractions(jdbc);
     }
 
     @SuppressWarnings("unchecked")
@@ -92,7 +98,7 @@ class WatchlistHistoryJobStoreTest {
 
     @SuppressWarnings("unchecked")
     @Test void selectedHistoryPreservesFailureDetailsAndRunningState() {
-        var failed = new WatchlistHistoryJobStore.Job("ETH-USDT-SWAP", "1m", null, false, null,
+        var failed = new WatchlistHistoryJobStore.Job("ETH-USDT-SWAP", "15m", null, false, null,
                 0, 0, 0, null, 0, 123000, 0, 0, 0, "retry");
         when(jdbc.query(anyString(), any(RowMapper.class), any(Object[].class))).thenReturn(List.of(failed));
         assertEquals("ERROR", store.history(List.of(failed.instId())).jobs().getFirst().state());

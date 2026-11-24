@@ -514,6 +514,26 @@ class QuantLiveServiceTest {
         verify(runtime,never()).live(eq("step"),any());verify(gateway,never()).place(any());
         service.poll();verify(runtime).live(eq("step"),any());verify(runtime,times(1)).live(eq("start"),any());
     }
+    @Test void legacyMinuteSessionIsStoppedWithoutReadingCandlesOrContinuingItsRuntime() {
+        ObjectNode intent = placeIntent();
+        startResponse.withArray("intents").add(intent);
+        SessionData session = service.start(OWNER, input());
+        Session saved = stored.get(session.sessionId());
+        stored.put(saved.sessionId(), new Session(saved.sessionId(), saved.accountId(), saved.templateId(),
+                saved.strategyName(), saved.instId(), "1m", saved.parameters(), saved.unitVolume(), saved.priceTick(),
+                "RECOVERING", saved.terminalStatus(), saved.createdAt(), saved.updatedAt(), saved.lastBarTime(),
+                saved.lastTickTime(), saved.message(), saved.runtime()));
+        service.poll();
+        Session stopped = stored.get(session.sessionId());
+        assertEquals("ERROR", stopped.status());
+        assertEquals("1m", stopped.bar());
+        assertTrue(stopped.message().contains("已停用"));
+        verify(runtime, never()).liveState(anyString());
+        verify(runtime, never()).live(eq("step"), any());
+        verify(history, never()).liveCandles(anyString(), anyString(), any());
+        verify(gateway, times(1)).place(any());
+        verify(gateway).cancel("BTC-USDT-SWAP", intent.path("clientOrderId").asText());
+    }
     @Test void restartCannotResumeChangedOrMissingContext() {
         Session s=recovering();
         ObjectNode changed=response().put("sessionId",s.sessionId());changed.withObject("runtime").put("unexpected",true);
@@ -674,9 +694,15 @@ class QuantLiveServiceTest {
         verify(runtime, never()).live(eq("start"), any()); verify(gateway, never()).place(any());
         assertEquals("ERROR", stored.values().iterator().next().status());
     }
-    @Test void combinedSignalOrTurtleExitCannotExceedTheOneHundredContractOrderLimit() {
-        ObjectNode multi = input().put("templateId", "multi-signal").put("bar", "1m").put("unitVolume", 34);
-        assertEquals(400, assertThrows(ResponseStatusException.class, () -> service.start(OWNER, multi)).getStatusCode().value());
+    @Test void newMinuteOnlyTemplatesAreRejectedBeforeAnyAccountRequest() {
+        for (String template : List.of("king-keltner", "multi-signal", "multi-timeframe")) {
+            ObjectNode retired = input().put("templateId", template);
+            assertEquals(400, assertThrows(ResponseStatusException.class, () -> service.start(OWNER, retired)).getStatusCode().value());
+        }
+        verifyNoInteractions(gateway, history, runtime);
+        verify(repository, never()).insert(any());
+    }
+    @Test void combinedTurtleExitCannotExceedTheOneHundredContractOrderLimit() {
         ObjectNode turtle = input().put("templateId", "turtle-signal").put("unitVolume", 26);
         assertEquals(400, assertThrows(ResponseStatusException.class, () -> service.start(OWNER, turtle)).getStatusCode().value());
         verifyNoInteractions(history, runtime); verify(repository, never()).insert(any());

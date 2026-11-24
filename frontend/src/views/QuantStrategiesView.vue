@@ -8,7 +8,7 @@ import { paperAccountHeaders } from '../utils/paperAccount'
 import { allowedQuantBars, quantBars, quantParameterGroups, quantSourceUrl, quantTemplateGroups, quantTemplateOrigin } from '../utils/quantBacktest'
 import { activeLiveSession, liveLogText, liveOrderStatusLabels, liveSessionDisplayStatus, liveStatusLabels, quantLiveParameterLabel, quantLivePayload, quantLiveReconciliation, quantLiveSignalVariables, quantLiveValidation, quantLiveVariableLabel } from '../utils/quantLive'
 import { useMarketStore } from '../stores/market'
-import { researchInstrumentOptions } from '../utils/researchInstruments'
+import { useWatchlistPerpetuals } from '../composables/useWatchlistPerpetuals'
 import { getCurrentUser } from '../utils/authSession'
 
 const templates = ref([])
@@ -30,7 +30,7 @@ const activeTab = ref('orders')
 const recordPage = ref(1)
 const setupOpen = ref(false)
 const liveState = ref({ sessions: [], exchange: null, connection: null, instruments: [], pollSeconds: 5 })
-const form = reactive({ instId: 'BTC-USDT-SWAP', bar: '15m', unitNotionalUsdt: 100 })
+const form = reactive({ instId: '', bar: '15m', unitNotionalUsdt: 100 })
 const parameters = reactive({})
 const instrumentMetadata = ref({})
 const instrumentError = ref('')
@@ -41,7 +41,8 @@ const parameterGroups = computed(() => quantParameterGroups(template.value))
 const bars = computed(() => allowedQuantBars(template.value))
 const instruments = computed(() => liveState.value.instruments || [])
 const instrument = computed(() => instrumentMetadata.value[form.instId] || instruments.value.find(item => item.instId === form.instId))
-const instrumentOptions = computed(() => researchInstrumentOptions(market.watchlist, instruments.value.map(item => item.instId), form.instId))
+const { options: instrumentOptions, status: instrumentOptionsStatus, unavailable: instrumentOptionsUnavailable, retry: retryInstruments } = useWatchlistPerpetuals(market)
+const selectionIsWatched = computed(() => instrumentOptions.value.some(item => item.instId === form.instId))
 const broker = computed(() => liveState.value.exchange || liveState.value.broker || {})
 const connection = computed(() => liveState.value.connection || broker.value.connection || {})
 const accountSnapshotFresh = computed(() => connection.value.connected === true && !stateError.value)
@@ -67,7 +68,8 @@ const pages = computed(() => Math.max(1, Math.ceil(records.value.length / 12)))
 const visibleRecords = computed(() => records.value.slice((recordPage.value - 1) * 12, recordPage.value * 12))
 const sessionVariables = computed(() => quantLiveSignalVariables(session.value))
 const waitingStops = computed(() => (session.value?.stops || []).filter(order => order.status === 'WAITING'))
-const validation = computed(() => instrumentError.value || (instrumentLoading.value ? '正在确认所选永续合约规格…' : quantLiveValidation(template.value, form, parameters, instrument.value)))
+const validation = computed(() => !selectionIsWatched.value ? instrumentOptionsStatus.value || '请选择一个自选永续合约。'
+  : instrumentError.value || (instrumentLoading.value ? '正在确认所选永续合约规格…' : quantLiveValidation(template.value, form, parameters, instrument.value)))
 const netMode = computed(() => connection.value.posMode === 'net_mode' || connection.value.posMode === 'net')
 const connectionHint = computed(() => {
   if (!tradingAllowed.value) return '当前账户没有模拟盘交易权限。行情研究和策略验证仍可使用。'
@@ -111,6 +113,9 @@ watch(template, current => {
 }, { flush: 'sync' })
 watch([activeTab, selectedSessionId], () => { recordPage.value = 1 })
 watch(pages, count => { if (recordPage.value > count) recordPage.value = count })
+watch(instrumentOptions, items => {
+  if (form.instId && !items.some(item => item.instId === form.instId)) form.instId = ''
+}, { flush: 'sync' })
 watch(() => form.instId, () => { actionError.value = ''; void loadInstrument() }, { immediate: true })
 watch(tradingAllowed, () => { void loadState() })
 
@@ -141,14 +146,14 @@ function readableError(error, fallback) {
 }
 function restoreParameters() { for (const parameter of template.value?.parameters || []) parameters[parameter.key] = parameter.default }
 function stopPolling() { window.clearTimeout(pollTimer); pollTimer = undefined }
-function retryConnection() { void loadInstrument(); void loadState() }
+function retryConnection() { retryInstruments(); void loadInstrument(); void loadState() }
 async function loadInstrument() {
   instrumentController?.abort()
   const sequence = ++instrumentReadSequence
   instrumentError.value = ''
   instrumentLoading.value = false
-  if (instrumentMetadata.value[form.instId]) return
   const id = form.instId
+  if (!id || instrumentMetadata.value[id]) return
   instrumentController = new AbortController()
   instrumentLoading.value = true
   try {
@@ -310,7 +315,8 @@ OKX_DEMO_PASSPHRASE=你的模拟盘 Passphrase</pre><p>保存后在项目目录�
           <a v-if="quantSourceUrl(template?.sourceUrl)" :href="quantSourceUrl(template.sourceUrl)" target="_blank" rel="noopener noreferrer" class="quant-template-source">查看原版策略源码<AppIcon name="external" /></a>
 
           <div class="quant-section-label">交易品种与数量</div>
-          <div class="quant-fields quant-fields-two"><label class="quant-field"><span>模拟永续合约</span><select v-model="form.instId" aria-label="模拟永续合约"><option v-for="item in instrumentOptions" :key="item.instId" :value="item.instId">{{ item.label }}</option></select></label><label class="quant-field"><span>信号 K 线周期</span><select v-model="form.bar"><option v-for="bar in bars" :key="bar.value" :value="bar.value">{{ bar.label }}</option></select></label></div>
+          <div class="quant-fields quant-fields-two"><label class="quant-field"><span>模拟永续合约</span><select v-model="form.instId" aria-label="模拟永续合约" :disabled="!instrumentOptions.length"><option disabled value="">请选择自选合约</option><option v-for="item in instrumentOptions" :key="item.instId" :value="item.instId">{{ item.label }}</option></select></label><label class="quant-field"><span>信号 K 线周期</span><select v-model="form.bar"><option v-for="bar in bars" :key="bar.value" :value="bar.value">{{ bar.label }}</option></select></label></div>
+          <p v-if="instrumentOptionsStatus" role="status">{{ instrumentOptionsStatus }} <button v-if="instrumentOptionsUnavailable" type="button" class="outline-action" @click="retryInstruments">重试</button><RouterLink v-else-if="!market.watchlistSyncing && !instrumentOptions.length" :to="{ name: 'watchlist' }">管理自选</RouterLink></p>
           <p class="quant-field-hint">自选现货对应到永续候选；确认该合约实际存在、数量规格及模拟盘交易条件后才能启动。</p>
           <p class="quant-field-hint">同合约可运行多个实例，各实例分别记录委托和策略持仓；交易所单向账户展示合并净仓。</p>
           <label class="quant-field quant-full-field"><span>每策略单位金额<small>名义交易金额</small></span><div class="quant-input-unit"><input v-model="form.unitNotionalUsdt" aria-label="每策略单位金额（USDT）" type="number" min="0.00000001" max="100000000" step="any" required /><span>USDT</span></div></label>

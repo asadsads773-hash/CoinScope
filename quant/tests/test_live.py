@@ -26,9 +26,7 @@ class Clock:
         self.value += timedelta(seconds=seconds)
 
 
-def live_request(template="double-ma", bar="1m", **overrides):
-    if bar not in SPECS[template]["allowedBars"]:
-        bar = SPECS[template]["allowedBars"][0]
+def live_request(template="double-ma", bar="15m", **overrides):
     payload = request(template, bar, SPECS[template]["minimumBars"][bar], flat=True)
     payload.update(sessionId=str(uuid.uuid4()), instId="BTC-USDT-SWAP", unitVolume=1,
                    lotSize=.01, minSize=.01, priceTick=.01,
@@ -38,7 +36,7 @@ def live_request(template="double-ma", bar="1m", **overrides):
     return payload, clock
 
 
-def make_engine(template="double-ma", bar="1m", **overrides):
+def make_engine(template="double-ma", bar="15m", **overrides):
     payload, clock = live_request(template, bar, **overrides)
     return LiveEngine(payload, clock), clock
 
@@ -94,11 +92,10 @@ class LiveTests(unittest.TestCase):
             with self.assertRaises(InputError):
                 LiveEngine(data, clock)
 
-    def test_all_nine_use_original_classes_and_warmup_never_places_orders(self):
+    def test_supported_templates_use_original_classes_and_warmup_never_places_orders(self):
         for key, spec in SPECS.items():
             with self.subTest(template=key):
-                bar = "15m" if "15m" in spec["allowedBars"] else "1m"
-                engine, _ = make_engine(key, bar)
+                engine, _ = make_engine(key)
                 self.assertIs(type(engine.strategy), spec["class"])
                 self.assertEqual(engine.get_engine_type(), EngineType.LIVE)
                 self.assertTrue(engine.strategy.inited)
@@ -107,6 +104,14 @@ class LiveTests(unittest.TestCase):
                 self.assertEqual(engine.response()["runtime"]["positionUnits"], 0)
                 self.assertEqual(intents(engine), [])
                 self.assertEqual(engine.response()["runtime"]["stops"], [])
+
+    def test_runtime_does_not_start_minute_bars_or_minute_only_templates(self):
+        payload, clock = live_request()
+        for changes in ({"bar": "1m"}, {"templateId": "king-keltner"},
+                        {"templateId": "multi-signal"}, {"templateId": "multi-timeframe"}):
+            with self.subTest(changes=changes), self.assertRaises(InputError) as failure:
+                LiveRegistry(clock).start(payload | changes)
+            self.assertEqual(failure.exception.status, 400)
 
     def test_initialization_requires_latest_closed_history_and_clean_contract(self):
         for changed in ("old-history", "existing-position", "existing-order"):
@@ -234,14 +239,15 @@ class LiveTests(unittest.TestCase):
             with self.subTest(fault=fault):
                 engine, clock = make_engine()
                 before = engine.response()["runtime"]["lastBarTime"]
-                clock.advance(60)
-                body = step_payload(clock, candles=[candle_at(datetime.fromisoformat(before) + timedelta(seconds=60))])
+                interval = INTERVALS[engine.bar]
+                clock.advance(interval)
+                body = step_payload(clock, candles=[candle_at(datetime.fromisoformat(before) + timedelta(seconds=interval))])
                 if fault == "stale": body["tick"]["datetime"] = (clock() - timedelta(seconds=31)).isoformat()
                 if fault == "future": body["tick"]["datetime"] = (clock() + timedelta(seconds=6)).isoformat()
                 if fault == "missing-bid": del body["tick"]["bidPrice"]
                 if fault == "missing-ask": del body["tick"]["askPrice"]
                 if fault == "crossed-book": body["tick"]["bidPrice"] = 101
-                if fault == "gap": body["candles"][0]["datetime"] = (datetime.fromisoformat(before) + timedelta(seconds=120)).isoformat()
+                if fault == "gap": body["candles"][0]["datetime"] = (datetime.fromisoformat(before) + timedelta(seconds=2 * interval)).isoformat()
                 if fault == "unconfirmed": body["candles"][0]["confirmed"] = False
                 if fault == "open-bar": body["candles"][0]["datetime"] = clock().isoformat()
                 if fault == "bad-ohlc": body["candles"][0]["high"] = 90
@@ -254,7 +260,7 @@ class LiveTests(unittest.TestCase):
     def test_duplicate_quote_still_processes_new_closed_bar_without_double_tick_callback(self):
         engine, clock = make_engine("test-strategy", parameters={"test_trigger": 50})
         new_bar_time = clock()
-        clock.advance(30)
+        clock.advance(INTERVALS[engine.bar] - 30)
         same_tick_time = clock()
         engine.step(step_payload(clock))
         self.assertEqual(engine.strategy.tick_count, 1)

@@ -8,7 +8,7 @@ import math
 import numpy as np
 import talib
 
-INTERVAL_SECONDS = {"1m": 60, "15m": 900, "1H": 3600, "4H": 14400}
+INTERVAL_SECONDS = {"15m": 900, "1H": 3600, "4H": 14400}
 WARMUP_BARS = 120
 DEFAULTS = {
     "fixed_size": 1, "target_volatility": 20, "volatility_window": 20, "max_position": 1,

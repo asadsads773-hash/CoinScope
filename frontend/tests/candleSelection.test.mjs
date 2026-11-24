@@ -15,13 +15,12 @@ test('uses the clicked full data index rather than series index, axis value or m
 
 test('each actual chart bar closes after its own interval', () => {
   const open = '2026-10-12T16:00:00Z'
-  for (const [bar, seconds] of [['1m', 60], ['15m', 900], ['1H', 3600], ['4H', 14400], ['1D', 86400]]) {
+  for (const [bar, seconds] of [['15m', 900], ['1H', 3600], ['4H', 14400], ['1D', 86400]]) {
     assert.deepEqual(candleAnalysisSelection(click(), [closed(open)], bar, now), {
       bar, asOf: new Date(Date.parse(open) + seconds * 1000).toISOString(),
     })
   }
-  assert.equal(candleAnalysisSelection(click(), [closed(open)], '5m', now), null)
-  for (const rangeAlias of ['bar:1W', '1M', '3M', '1Y', 'unsupported']) {
+  for (const rangeAlias of ['1m', '5m', 'bar:1W', '1M', '3M', '1Y', 'unsupported']) {
     assert.equal(candleAnalysisSelection(click(), [closed(open)], rangeAlias, now), null)
   }
 })
@@ -52,16 +51,15 @@ test('confirmed flags cannot move an unfinished candle or its close into the ana
   assert.deepEqual(candleAnalysisSelection(click(), [candle], '15m', now), {
     bar: '15m', asOf: '2026-10-14T10:00:00.000Z',
   })
-  assert.equal(candleAnalysisSelection(click(), [closed('2026-10-14T10:00:00Z')], '1m', now), null)
 })
 
 test('rejects provisional ticker-mutated closes and all non-boolean confirmation values', () => {
   const timestamp = '2026-10-12T16:00:00Z'
   for (const extra of [{ provisional: true }, { confirmed: false }, { confirmed: null }, { confirmed: 'true' }, { confirmed: 1 }]) {
-    assert.equal(candleAnalysisSelection(click(), [closed(timestamp, extra)], '1m', now), null)
+    assert.equal(candleAnalysisSelection(click(), [closed(timestamp, extra)], '15m', now), null)
   }
-  assert.deepEqual(candleAnalysisSelection(click(), [closed(timestamp, { provisional: false })], '1m', now), {
-    bar: '1m', asOf: '2026-10-12T16:01:00.000Z',
+  assert.deepEqual(candleAnalysisSelection(click(), [closed(timestamp, { provisional: false })], '15m', now), {
+    bar: '15m', asOf: '2026-10-12T16:15:00.000Z',
   })
 })
 

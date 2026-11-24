@@ -1,10 +1,9 @@
 import { onBeforeUnmount, onMounted, watch } from 'vue'
 import api from '../utils/api'
-import { queueStreamCandles } from '../utils/streamArchive'
+import { queueStreamCandles, streamCandleBars } from '../utils/streamArchive'
 import { isValidInstrument } from '../utils/instruments'
 import { useMarketStore } from '../stores/market'
 
-const BARS = ['15m', '1H', '4H', '1W']
 const PUBLIC_PATH = import.meta.env.VITE_OKX_WS_URL || '/okx-ws/ws/v5/public'
 const CANDLE_PATH = import.meta.env.VITE_OKX_CANDLE_WS_URL || PUBLIC_PATH.replace(/\/public\/?$/, '/business')
 const WS_URL = /^wss?:\/\//i.test(CANDLE_PATH) ? CANDLE_PATH
@@ -47,7 +46,7 @@ export function useCandleArchive(resolveInstIds) {
     fallbackRunning = true
     try {
       for (const instId of instIds()) {
-        for (const bar of BARS) {
+        for (const bar of streamCandleBars) {
           if (!active || requestGeneration !== generation || socket?.readyState === WebSocket.OPEN) return
           try {
             // The backend persists these official REST candles itself.
@@ -99,7 +98,7 @@ export function useCandleArchive(resolveInstIds) {
       if (socket !== connection) return
       retryDelay = 1000
       stopFallback()
-      connection.send(JSON.stringify({ op: 'subscribe', args: instIds().flatMap(instId => BARS.map(bar => ({ channel: `candle${bar}`, instId }))) }))
+      connection.send(JSON.stringify({ op: 'subscribe', args: instIds().flatMap(instId => streamCandleBars.map(bar => ({ channel: `candle${bar}`, instId }))) }))
       heartbeat(connection)
     })
     connection.addEventListener('message', event => {
@@ -111,7 +110,7 @@ export function useCandleArchive(resolveInstIds) {
         if (message.event === 'error') { connection.close(); return }
         const instId = message.arg?.instId
         const bar = message.arg?.channel?.replace(/^candle/, '')
-        if (!instIds().includes(instId) || !BARS.includes(bar) || !Array.isArray(message.data)) return
+        if (!instIds().includes(instId) || !streamCandleBars.includes(bar) || !Array.isArray(message.data)) return
         queueStreamCandles(instId, bar, message.data)
         for (const row of message.data) market.applyStreamCandle(instId, bar, row)
       } catch { /* Ignore protocol messages. */ }

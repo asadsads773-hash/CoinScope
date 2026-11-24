@@ -15,7 +15,8 @@ import org.springframework.stereotype.Repository;
 /** Independent durable cursors; never modifies the paused bulk-import checkpoint. */
 @Repository
 public class WatchlistHistoryJobStore {
-    public static final List<String> BARS = List.of("1m", "15m", "1H", "4H", "1D");
+    public static final List<String> BARS = List.of("15m", "1H", "4H", "1D");
+    private static final String BAR_FILTER = "j.bar IN ('" + String.join("','", BARS) + "')";
     private final JdbcTemplate jdbc;
     private final boolean enabled;
     private final Clock clock;
@@ -55,14 +56,15 @@ public class WatchlistHistoryJobStore {
     public List<Job> activeJobs() {
         return readJobs("""
             SELECT j.* FROM market_watchlist_history_job j
-            WHERE j.bar <> '5m' AND EXISTS (SELECT 1 FROM market_watchlist_item w WHERE w.inst_id=j.inst_id AND w.active=TRUE)
+            WHERE %s AND EXISTS (SELECT 1 FROM market_watchlist_item w WHERE w.inst_id=j.inst_id AND w.active=TRUE)
             ORDER BY j.last_attempt,j.inst_id,j.bar LIMIT 768
-            """);
+            """.formatted(BAR_FILTER));
     }
     public Job activeJob(String instId, String bar) {
+        if (!BARS.contains(bar)) return null;
         return readJobs("""
             SELECT j.* FROM market_watchlist_history_job j
-            WHERE j.inst_id=? AND j.bar=? AND j.bar <> '5m'
+            WHERE j.inst_id=? AND j.bar=?
             AND EXISTS (SELECT 1 FROM market_watchlist_item w WHERE w.inst_id=j.inst_id AND w.active=TRUE)
             """, instId, bar).stream().findFirst().orElse(null);
     }
@@ -92,15 +94,15 @@ public class WatchlistHistoryJobStore {
     }
     public History history(List<String> instIds) {
         if (instIds.isEmpty()) return new History("ALL_AVAILABLE", BARS, List.of(), enabled);
-        // At most 32 selected instruments × five periods. No full candle-table counts.
+        // Only the enabled periods, without full candle-table counts.
         List<String> selected = instIds.stream().distinct().toList();
         String placeholders = String.join(",", Collections.nCopies(selected.size(), "?"));
         List<JobStatus> statuses = readJobs("""
             SELECT j.* FROM market_watchlist_history_job j
-            WHERE j.inst_id IN (%s) AND j.bar <> '5m'
+            WHERE j.inst_id IN (%s) AND %s
             AND EXISTS (SELECT 1 FROM market_watchlist_item w WHERE w.inst_id=j.inst_id AND w.active=TRUE)
             ORDER BY j.last_attempt,j.inst_id,j.bar
-            """.formatted(placeholders), selected.toArray()).stream().map(job -> {
+            """.formatted(placeholders, BAR_FILTER), selected.toArray()).stream().map(job -> {
             var active = running;
             boolean current = active != null && job.equals(active.job()) && active.generation() == lifecycle.generation(job.instId());
             String state = current ? "RUNNING" : job.lastError() != null ? "ERROR"

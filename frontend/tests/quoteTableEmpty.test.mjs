@@ -46,3 +46,12 @@ test('populated quotes retain table headers, links, removal, loading and error f
   assert.match(failed, /行情源 暂不可用/)
   assert.match(failed, /role="alert"/)
 })
+
+test('only the perpetual turnover uses the 96 closed quarter-hour candle window', async () => {
+  const spot = await render({ instIds: ['BTC-USDT'] })
+  const swap = await render({ instIds: ['BTC-USDT-SWAP'] })
+  assert.match(spot, /过去 24 小时真实成交额/)
+  assert.doesNotMatch(spot, /15 分钟汇总/)
+  assert.match(swap, /最近连续 96 根已收盘的 15 分钟 K 线成交额汇总/)
+  assert.match(swap, /15 分钟汇总/)
+})

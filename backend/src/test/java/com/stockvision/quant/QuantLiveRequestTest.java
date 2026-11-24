@@ -13,7 +13,7 @@ class QuantLiveRequestTest {
     @Test void removedMinutePeriodCannotStartAnyLiveTemplate() {
         assertThrows(ResponseStatusException.class, () -> QuantLiveRequest.parse(input().put("bar","1m"), mapper));
     }
-    @Test void allNineBuiltInTemplatesValidateWithTheirRequiredRealWarmup() {
+    @Test void allSixAvailableOfficialTemplatesValidateWithTheirRequiredRealWarmup() {
         for (String template : List.of("double-ma", "boll-channel", "atr-rsi", "dual-thrust", "test-strategy", "turtle-signal")) {
             QuantLiveRequest parsed = QuantLiveRequest.parse(input().put("templateId", template).put("bar", "15m"), mapper);
             assertEquals("BTC-USDT-SWAP", parsed.history().instId());
@@ -50,8 +50,14 @@ class QuantLiveRequestTest {
         assertEquals(0, BigDecimal.ONE.compareTo(QuantLiveRequest.parse(input, mapper).unitVolume()));
         input.remove("priceTick"); assertThrows(ResponseStatusException.class, () -> QuantLiveRequest.parse(input, mapper));
     }
+    @Test void retiredMinuteOnlyStrategiesCannotStartOnAnySupportedPeriod() {
+        for (String template : List.of("king-keltner", "multi-signal", "multi-timeframe")) {
+            assertEquals(400, assertThrows(ResponseStatusException.class, () ->
+                    QuantLiveRequest.parse(input().put("templateId", template), mapper)).getStatusCode().value());
+        }
+    }
     @Test void wrongStrategyPeriodUnknownParametersAndFastSlowRelationRemainStrict() {
-        assertThrows(ResponseStatusException.class, () -> QuantLiveRequest.parse(input().put("templateId", "multi-timeframe"), mapper));
+        assertThrows(ResponseStatusException.class, () -> QuantLiveRequest.parse(input().put("templateId", "boll-channel").put("bar", "1H"), mapper));
         ObjectNode unknown = input(); unknown.putObject("parameters").put("code", 1);
         assertThrows(ResponseStatusException.class, () -> QuantLiveRequest.parse(unknown, mapper));
         ObjectNode fast = input(); fast.putObject("parameters").put("fast_window", 20);

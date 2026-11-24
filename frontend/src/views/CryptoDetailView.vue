@@ -9,8 +9,9 @@ import QuantMarketMetrics from '../components/QuantMarketMetrics.vue'
 import CandleOutlookPanel from '../components/CandleOutlookPanel.vue'
 import { useMarketStore } from '../stores/market'
 import { useTickerPolling } from '../composables/useTickerPolling'
+import { useInstrumentAvailability } from '../composables/useInstrumentAvailability.js'
 import { money, signed } from '../utils/format'
-import { instrumentLabel, instrumentMarketType, overviewInstruments } from '../utils/instruments'
+import { instrumentLabel, instrumentMarketType, instrumentVariants, overviewInstruments } from '../utils/instruments'
 import { candleOutlookBar, candleOutlookBars } from '../utils/candleOutlook'
 import { confirmWatchlistRemoval, watchlistRemovalFeedback } from '../utils/watchlistRemoval'
 
@@ -18,6 +19,8 @@ const route = useRoute()
 const router = useRouter()
 const market = useMarketStore()
 const instId = computed(() => String(route.params.instId || '').toUpperCase())
+const { availability, retry: retryAvailability } = useInstrumentAvailability(() => Object.values(instrumentVariants(instId.value)))
+const selectedAvailability = computed(() => availability.value[instId.value])
 const outlookBar = computed(() => candleOutlookBar(route.query.outlookBar))
 const outlookAt = computed(() => typeof route.query.outlookAt === 'string' ? route.query.outlookAt : '')
 const candleOutlookPanel = ref(null)
@@ -40,7 +43,7 @@ const dayRange = computed(() => {
   if (low === null || high === null || last === null || high < low) return null
   return { position: high === low ? 50 : Math.max(0, Math.min(100, (last - low) / (high - low) * 100)) }
 })
-useTickerPolling(() => [instId.value])
+useTickerPolling(() => selectedAvailability.value === 'available' ? [instId.value] : [])
 watch(instId, () => {
   actionError.value = ''
   actionFeedback.value = ''
@@ -106,6 +109,15 @@ async function toggleWatchlist() {
 <template>
   <div class="page-stack crypto-detail">
     <div class="detail-back"><RouterLink to="/"><AppIcon name="arrowLeft" />返回总览</RouterLink><span>交易对详情</span></div>
+    <div v-if="selectedAvailability !== 'available'" class="notice" role="status">
+      <template v-if="selectedAvailability === 'missing' || selectedAvailability === 'inactive'">
+        <span>{{ instId }} {{ selectedAvailability === 'missing' ? '未在行情源上架。' : '当前未开放。' }}</span>
+        <InstrumentTypeSwitch :inst-id="instId" :availability="availability" @select="router.replace({ name: 'crypto-detail', params: { instId: $event }, query: route.query })" @retry="retryAvailability" />
+      </template>
+      <template v-else-if="selectedAvailability === 'unavailable'"><span>暂无法核验 {{ instId }}，请稍后重试。</span><button class="text-action" type="button" @click="retryAvailability">重试</button></template>
+      <span v-else>正在核验 {{ instId }}…</span>
+    </div>
+    <template v-else>
     <section class="detail-hero">
       <div class="detail-name"><div><h1>{{ instrumentLabel(instId) }} <small>{{ instrumentName }}</small></h1><p>{{ ticker?.baseCcy || instId.split('-')[0] }} <span>/</span> {{ ticker?.quoteCcy || instId.split('-')[1] }} <span>·</span> {{ marketType }}</p></div></div>
       <button :class="['outline-action', { saved: inWatchlist }]" :disabled="watchBusy" :aria-busy="watchBusy" :aria-pressed="inWatchlist" @click="toggleWatchlist"><AppIcon name="star" />{{ watchBusy ? '保存中…' : inWatchlist ? '移出自选' : '加入自选' }}</button>
@@ -121,11 +133,12 @@ async function toggleWatchlist() {
     </section>
     <section class="panel detail-chart-panel">
       <div class="panel-topline"><div><h2>价格走势</h2></div><span class="table-count">{{ instrumentLabel(instId) }}</span></div>
-      <InstrumentTypeSwitch :inst-id="instId" @select="router.replace({ name: 'crypto-detail', params: { instId: $event }, query: route.query })" />
+      <InstrumentTypeSwitch :inst-id="instId" :availability="availability" @select="router.replace({ name: 'crypto-detail', params: { instId: $event }, query: route.query })" @retry="retryAvailability" />
       <div :class="['day-range', 'detail-range', { 'is-unavailable': !dayRange }]"><div class="day-range-labels"><span>{{ money(ticker?.low24h, ticker?.quoteCcy) }}</span><span>24h 价格区间</span><span>{{ money(ticker?.high24h, ticker?.quoteCcy) }}</span></div><div class="day-range-track" aria-hidden="true"><span v-if="dayRange" class="day-range-marker" :style="{ left: dayRange.position + '%' }"></span></div></div>
       <MarketChart :inst-id="instId" :analysis-selectable="true" @candle-select="chartCandleSelected" @bar-change="chartBarChanged" />
     </section>
     <CandleOutlookPanel ref="candleOutlookPanel" :inst-id="instId" :bar="outlookBar" :as-of="outlookAt" @selection-change="selectOutlook" />
     <QuantMarketMetrics :inst-id="instId" />
+    </template>
   </div>
 </template>

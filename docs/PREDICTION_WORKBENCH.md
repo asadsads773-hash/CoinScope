@@ -63,7 +63,7 @@ Python 使用 `HistGradientBoostingClassifier`，输入包括 1／4／12 根收�
 
 内部 Python FastAPI 端口 8000 仅在 Compose 网络中开放，提供 `/health`、`/validate`、`/train`、`/predict`、`/backtest`，不持有交易所密钥，不写任何委托。
 
-原 `paper_account`、`paper_position`、`paper_order`、`paper_trade` 及 `/api/paper-trading/*` 保留兼容；`/quant-strategies` 的九个 vn.py 官方模拟盘策略继续独立运行。预测结果不自动触发它们。
+原 `paper_account`、`paper_position`、`paper_order`、`paper_trade` 及 `/api/paper-trading/*` 保留兼容；`/quant-strategies` 的模拟盘策略独立运行。预测结果不自动触发它们。
 
 ## 构建和检查
 

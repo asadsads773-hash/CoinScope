@@ -55,12 +55,15 @@ class CryptoHistoryImportServiceTest {
     @AfterEach void close() { service.shutdown(); }
 
     @Test void readingPausedStatusNeverStartsAnImportAndDoesNotCountRemovedProgress() {
-        var btc = new CryptoHistoryImportProgress(BTC, "1m");
+        var btc = new CryptoHistoryImportProgress(BTC, "3m");
         btc.advance("123", 20, false);
         persisted.put(btc.getId(), btc);
-        var eth = new CryptoHistoryImportProgress(ETH, "1m");
+        var eth = new CryptoHistoryImportProgress(ETH, "3m");
         eth.advance("123", 90, true);
         persisted.put(eth.getId(), eth);
+        var retiredPeriod = new CryptoHistoryImportProgress(BTC, "1m");
+        retiredPeriod.advance("123", 60, true);
+        persisted.put(retiredPeriod.getId(), retiredPeriod);
         var status = service.getStatus();
         assertEquals("PAUSED", status.state());
         assertEquals(1, status.importedPages());
@@ -102,11 +105,11 @@ class CryptoHistoryImportServiceTest {
     }
 
     @Test void archiveFailureDoesNotSaveBulkCheckpoint() throws InterruptedException {
-        when(market.fetchImportPage(eq(BTC), eq("1m"), isNull(), anyInt())).thenReturn(page());
+        when(market.fetchImportPage(eq(BTC), eq("3m"), isNull(), anyInt())).thenReturn(page());
         doAnswer(invocation -> {
             assertEquals(BTC, locked.get());
             throw new IllegalStateException("storage offline");
-        }).when(writer).upsert(eq(BTC), eq("1m"), anyList());
+        }).when(writer).upsert(eq(BTC), eq("3m"), anyList());
         service.start();
         var status = awaitTerminal();
         assertEquals("FAILED", status.state());

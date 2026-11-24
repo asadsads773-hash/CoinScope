@@ -1,5 +1,6 @@
 import { createRouter, createWebHistory } from 'vue-router'
-import { isRemovedInstrument, normalizeInstId } from '../utils/instruments'
+import { isRemovedInstrument, isValidInstrument, normalizeInstId } from '../utils/instruments'
+import { resolveSearchedInstrument } from '../utils/instrumentAvailability.js'
 import { refreshSession, safeReturnPath } from '../utils/authSession.js'
 
 const router = createRouter({
@@ -33,8 +34,10 @@ router.beforeEach(async to => {
   if (session.user && to.name === 'login') return { path: safeReturnPath(to.query.redirect), replace: true }
   if (to.name === 'crypto-detail' && isRemovedInstrument(to.params.instId)) return { name: 'dashboard' }
   if (to.name === 'crypto-detail') {
-    const instId = normalizeInstId(to.params.instId)
-    if (instId !== to.params.instId) return { name: 'crypto-detail', params: { instId }, query: to.query, replace: true }
+    const input = to.params.instId
+    if (!isValidInstrument(normalizeInstId(input))) return { name: 'dashboard' }
+    const instId = await resolveSearchedInstrument(input)
+    if (instId !== input) return { name: 'crypto-detail', params: { instId }, query: to.query, replace: true }
   }
 })
 

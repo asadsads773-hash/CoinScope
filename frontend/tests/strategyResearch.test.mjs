@@ -5,7 +5,7 @@ import vm from 'node:vm'
 import test from 'node:test'
 import { computed, effectScope, nextTick, reactive, ref, watch } from 'vue'
 import { researchInputRows, researchPercent, researchSignalValue, validStrategyResearch } from '../src/utils/strategyResearch.js'
-import { isResearchInstrument, researchInstrumentOptions } from '../src/utils/researchInstruments.js'
+import { isResearchInstrument } from '../src/utils/researchInstruments.js'
 
 const filename = fileURLToPath(new URL('../src/composables/useStrategyResearch.js', import.meta.url))
 const source = readFileSync(filename, 'utf8').replace(/^import .*$/gm, '').replace('export function ', 'function ')
@@ -130,7 +130,8 @@ test('research removes minute selection and normalizes old links without losing 
     .match(/<script setup>([\s\S]*?)<\/script>/)[1].replace(/^import .*$/gm, '')
   const route = reactive({ query: { instId: 'ETH-USDT-SWAP', bar: '1m', source: 'saved-link' } })
   const replacements = []
-  const context = vm.createContext({ computed, ref, watch, isResearchInstrument, researchInstrumentOptions,
+  const context = vm.createContext({ computed, ref, watch, isResearchInstrument,
+    useWatchlistPerpetuals: () => ({ options: ref([{ instId: 'ETH-USDT-SWAP' }]), status: ref(''), unavailable: ref(false), retry() {} }),
     useRoute: () => route, useRouter: () => ({ replace: target => { replacements.push(target); route.query = { ...target.query }; return Promise.resolve() } }),
     useMarketStore: () => ({ watchlist: [] }),
   })

@@ -37,6 +37,11 @@ def payload(shock=0):
 
 
 class ResearchTests(unittest.TestCase):
+    def test_research_rejects_retired_minute_period(self):
+        with self.assertRaises(InputError) as failure:
+            run_research({"instId": "BTC-USDT-SWAP", "bar": "1m"})
+        self.assertEqual(failure.exception.status, 400)
+
     def test_read_only_snapshot_has_all_priority_modules_and_never_execution_commands(self):
         result = run_research(payload())
         self.assertEqual({item["id"] for item in result["signals"]}, {"adx-regime", "tsmom", "zscore-reversion", "supertrend", "squeeze"})

@@ -379,7 +379,7 @@ class LiveEngine:
             if prices["high"] < max(prices["open"], prices["close"]) or prices["low"] > min(prices["open"], prices["close"]):
                 raise InputError("实时 K 线价格关系无效。", 422)
             new_bars.append(BarData(symbol=self.symbol, exchange=Exchange.LOCAL, gateway_name="OKX_DEMO",
-                                   datetime=bar_time, interval=Interval.MINUTE if self.bar in ("1m", "15m") else Interval.HOUR,
+                                   datetime=bar_time, interval=Interval.MINUTE if self.bar == "15m" else Interval.HOUR,
                                    open_price=prices["open"], high_price=prices["high"], low_price=prices["low"], close_price=prices["close"],
                                    volume=number(candle.get("volume"), "成交量", 0, 1e18)))
             previous = bar_time

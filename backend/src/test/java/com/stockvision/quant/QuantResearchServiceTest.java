@@ -102,8 +102,9 @@ class QuantResearchServiceTest {
         verify(runtime, never()).live(anyString(), any()); assertFalse(result.toString().contains("private details"));
     }
 
-    @Test void unsupportedPeriodFailsBeforeAllReads() {
-        assertEquals(400, assertThrows(ResponseStatusException.class, () -> service.research(BTC, "5m")).getStatusCode().value());
+    @ParameterizedTest @ValueSource(strings = {"1m", "5m"})
+    void unsupportedPeriodFailsBeforeAllReads(String bar) {
+        assertEquals(400, assertThrows(ResponseStatusException.class, () -> service.research(BTC, bar)).getStatusCode().value());
         verifyNoInteractions(history, flow, funding, runtime);
     }
 
@@ -165,11 +166,11 @@ class QuantResearchServiceTest {
         time = NOW.plusSeconds(25); service.research(BTC, "15m"); verify(runtime, times(2)).research(any());
     }
 
-    @Test void nextMinuteBoundaryInvalidatesCacheBeforeNormalTtl() {
-        time = Instant.parse("2026-10-12T06:00:50Z");
-        service.research(BTC, "1m");
-        time = Instant.parse("2026-10-12T06:01:00Z");
-        service.research(BTC, "1m"); verify(runtime, times(2)).research(any());
+    @Test void nextCandleBoundaryInvalidatesCacheBeforeNormalTtl() {
+        time = Instant.parse("2026-10-12T06:14:50Z");
+        service.research(BTC, "15m");
+        time = Instant.parse("2026-10-12T06:15:00Z");
+        service.research(BTC, "15m"); verify(runtime, times(2)).research(any());
     }
 
     @Test void fundingFreshnessBoundaryInvalidatesResearchBeforeNormalCacheTtl() {

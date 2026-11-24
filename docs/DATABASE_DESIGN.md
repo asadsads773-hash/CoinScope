@@ -6,7 +6,7 @@
 
 ## 1. 规模与存储边界
 
-按 **30,000 个品种、24 小时连续交易**估算。股票实际交易日和交易时间不同，不应按此数字直接采购硬件。
+按 **30,000 个品种、24 小时连续交易**估算。下表是原始容量估算场景，不是当前采集配置；系统不再采集 1 分钟 K 线。股票实际交易日和交易时间不同，不应按此数字直接采购硬件。
 
 | 保存粒度 | 每日行数 | 每年行数 |
 | --- | ---: | ---: |
@@ -93,7 +93,7 @@ ORDER BY (instrument_id, interval_id, price_basis, open_time)
 
 `ReplacingMergeTree` 的后台合并具有延迟，不是唯一约束。重试可能产生相同键的重复物理行；业务查询与归档核对使用 **FINAL**，选择最新版本。统计、训练与量额汇总也必须读取去重后的数据，不能直接对原始重复行求和。[官方版本去重语义](https://clickhouse.com/docs/reference/engines/table-engines/mergetree-family/replacingmergetree)。
 
-历史分页不使用大 OFFSET：固定 `instrument_id + interval_id + price_basis`，再传 `open_time < before`、倒序 LIMIT。API 每页上限 300；服务内部近24小时量额查询上限 1,440。MySQL 和 ClickHouse 同时有某根 K 线时，按 `version` 选择新版本。
+历史分页不使用大 OFFSET：固定 `instrument_id + interval_id + price_basis`，再传 `open_time < before`、倒序 LIMIT。API 每页上限 300；永续近 24 小时成交额使用连续 96 根已收盘的 15 分钟 K 线。MySQL 和 ClickHouse 同时有某根 K 线时，按 `version` 选择新版本。
 
 近期 MySQL 已能提供整页时，ClickHouse 只查该页最早时间之后的数据以缩小范围。ClickHouse 不可用时完整热层页可以继续返回；需要冷层填补的页面返回明确错误，避免把临时故障误报成没有历史。
 

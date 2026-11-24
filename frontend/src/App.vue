@@ -2,7 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import AppIcon from './components/AppIcon.vue'
-import { isRemovedInstrument, isValidInstrument, normalizeInstId } from './utils/instruments'
+import { isBareInstrument, isRemovedInstrument, isValidInstrument, normalizeInstId } from './utils/instruments'
 import { archiveError } from './utils/streamArchive'
 import { authSession, logout } from './utils/authSession.js'
 import './views/LoginView.css'
@@ -48,10 +48,11 @@ function submitSearch() {
     searchError.value = '请输入有效品种，例如 BTC、QQQ 或 XAUT。'
     return
   }
+  const instId = isBareInstrument(query.value) ? query.value.trim() : symbol
   searchError.value = ''
   query.value = ''
   mobileSearchOpen.value = false
-  router.push(`/markets/${symbol}`)
+  router.push({ name: 'crypto-detail', params: { instId } })
 }
 
 function toggleMobileSearch() {

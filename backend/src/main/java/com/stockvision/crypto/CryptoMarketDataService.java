@@ -138,14 +138,14 @@ public class CryptoMarketDataService {
             tickers.add(toTicker(raw, instId, volume24h.toPlainString(), volumeCcy24h == null ? null : volumeCcy24h.toPlainString()));
         }
         for (StreamCandle raw : rawCandles) {
-            if (raw == null || raw.bar() == null || !Set.of("1m", "15m", "1H", "4H", "1W").contains(raw.bar())) {
+            if (raw == null || raw.bar() == null || !Set.of("15m", "1H", "4H", "1W").contains(raw.bar())) {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid candle stream period.");
             }
             String instId = validateInstId(raw.instId());
             HistorySelection selection = historySelection(null, raw.bar());
             String bar = selection.bar();
             JsonNode row = raw.data();
-            if (!Set.of("1m", "15m", "1H", "4H", "1W").contains(raw.bar()) || row == null || !row.isArray() || row.size() < 9
+            if (!Set.of("15m", "1H", "4H", "1W").contains(raw.bar()) || row == null || !row.isArray() || row.size() < 9
                     || !Set.of("0", "1").contains(row.path(8).asText())) {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid candle stream record.");
             }
@@ -365,13 +365,12 @@ public class CryptoMarketDataService {
     private static HistorySelection historySelection(String rawRange, String rawBar) {
         if (rawBar != null && !rawBar.isBlank()) {
             return switch (rawBar.trim()) {
-                case "1m" -> new HistorySelection("1m", 300, 60_000L);
                 case "15m" -> new HistorySelection("15m", 300, 900_000L);
                 case "1H" -> new HistorySelection("1H", 300, 3_600_000L);
                 case "4H" -> new HistorySelection("4H", 300, 14_400_000L);
                 case "1W" -> new HistorySelection("1W", 300, 604_800_000L);
                 default -> throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
-                        "Bar must be one of 1m, 15m, 1H, 4H or 1W.");
+                        "Bar must be one of 15m, 1H, 4H or 1W.");
             };
         } else {
             String range = rawRange == null ? "1M" : rawRange.toUpperCase(Locale.ROOT);
@@ -424,7 +423,9 @@ public class CryptoMarketDataService {
     }
 
     private JsonNode requestData(String path, String instId, String bar, Integer limit, String after) {
-        if ("5m".equals(bar)) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "5分钟 K 线已停用。");
+        if ("1m".equals(bar) || "5m".equals(bar)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, bar.substring(0, 1) + "分钟 K 线已停用。");
+        }
         var query = new LinkedHashMap<String, String>();
         if (instId != null) query.put("instId", instId);
         if (bar != null) query.put("bar", bar);
