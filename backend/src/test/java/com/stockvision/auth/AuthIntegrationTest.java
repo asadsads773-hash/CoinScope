@@ -22,6 +22,7 @@ import jakarta.servlet.http.Cookie;
 import java.util.List;
 import java.util.Base64;
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
 import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
@@ -168,13 +169,28 @@ class AuthIntegrationTest {
     }
     @Test void wrongPasswordIsRejectedAndFailuresAreBounded() throws Exception {
         var anonymous = session();
-        for (int i = 0; i < 5; i++) mvc.perform(post("/api/auth/login").cookie(anonymous.cookie()).header("X-CSRF-TOKEN", anonymous.csrf())
-                .with(request -> { request.setRemoteAddr("198.51.100.3"); return request; }).contentType("application/json")
-                .content("{\"username\":\"admin\",\"password\":\"wrong-password\"}")).andExpect(status().isUnauthorized());
+        for (int i = 0; i < 5; i++) {
+            var failure = mvc.perform(post("/api/auth/login").cookie(anonymous.cookie()).header("X-CSRF-TOKEN", anonymous.csrf())
+                    .with(request -> { request.setRemoteAddr("198.51.100.3"); return request; }).contentType("application/json")
+                    .content("{\"username\":\"admin\",\"password\":\"wrong-password\"}")).andExpect(status().isUnauthorized());
+            if (i == 4) failure.andExpect(header().exists("Retry-After"));
+            else failure.andExpect(header().doesNotExist("Retry-After"));
+        }
         mvc.perform(post("/api/auth/login").cookie(anonymous.cookie()).header("X-CSRF-TOKEN", anonymous.csrf())
                 .with(request -> { request.setRemoteAddr("198.51.100.3"); return request; }).contentType("application/json")
                 .content("{\"username\":\"admin\",\"password\":\"test-password-12345\"}"))
                 .andExpect(status().isTooManyRequests()).andExpect(header().exists("Retry-After"));
+        var locked = mvc.perform(get("/api/auth/session").cookie(anonymous.cookie())
+                .with(request -> { request.setRemoteAddr("198.51.100.3"); return request; }))
+                .andExpect(status().isOk()).andExpect(header().string("Cache-Control", "no-store")).andReturn();
+        var lockState = mapper.readTree(locked.getResponse().getContentAsString());
+        long wait = lockState.path("loginRetryAfterSeconds").asLong();
+        assertTrue(wait > 0 && wait <= 900);
+        assertTrue(Instant.parse(lockState.path("loginUnlockAt").asText()).isAfter(Instant.now()));
+        mvc.perform(get("/api/auth/session").cookie(anonymous.cookie())
+                .with(request -> { request.setRemoteAddr("198.51.100.4"); return request; }))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.loginRetryAfterSeconds").value(0))
+                .andExpect(jsonPath("$.loginUnlockAt").isEmpty());
         mvc.perform(get("/api/test/account").cookie(anonymous.cookie())).andExpect(status().isUnauthorized());
     }
     @Test void logoutDeletesSessionAndCookie() throws Exception {

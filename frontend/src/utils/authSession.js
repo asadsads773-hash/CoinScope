@@ -3,7 +3,7 @@ import { shallowRef } from 'vue'
 
 // Only the browser's HttpOnly cookie authenticates requests. No login state is
 // persisted in Web Storage; account details and the CSRF token stay in memory.
-export const authSession = shallowRef({ user: null, csrfToken: '', configured: true, ready: false, error: '' })
+export const authSession = shallowRef({ user: null, csrfToken: '', configured: true, ready: false, error: '', loginRetryAfterSeconds: 0, loginUnlockAt: null })
 const client = axios.create({ baseURL: '/api/auth', timeout: 12000, withCredentials: true, headers: { Accept: 'application/json' } })
 let pendingSession
 let redirecting = false
@@ -24,7 +24,8 @@ export function safeReturnPath(value) {
 function applySession(data) {
   if (!data || typeof data.csrfToken !== 'string' || !data.csrfToken) throw new Error('登录服务响应不完整，请刷新后重试。')
   if (data.user && (typeof data.user.username !== 'string' || !/^[0-9a-f-]{36}$/i.test(data.user.accountId || ''))) throw new Error('账户信息不完整，请刷新后重试。')
-  authSession.value = { user: data.user || null, csrfToken: data.csrfToken, configured: data.configured !== false, ready: true, error: '' }
+  authSession.value = { user: data.user || null, csrfToken: data.csrfToken, configured: data.configured !== false, ready: true, error: '',
+    loginRetryAfterSeconds: data.loginRetryAfterSeconds ?? 0, loginUnlockAt: data.loginUnlockAt ?? null }
   return authSession.value
 }
 
@@ -46,7 +47,7 @@ export async function login(username, password) {
 }
 
 function clearSession() {
-  authSession.value = { user: null, csrfToken: '', configured: authSession.value.configured, ready: false, error: '' }
+  authSession.value = { user: null, csrfToken: '', configured: authSession.value.configured, ready: false, error: '', loginRetryAfterSeconds: 0, loginUnlockAt: null }
   if (typeof window !== 'undefined') window.dispatchEvent(new Event('coinscope:session-ended'))
 }
 

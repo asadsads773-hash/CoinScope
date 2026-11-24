@@ -31,6 +31,9 @@ import org.springframework.web.server.ResponseStatusException;
 @RestController
 @RequestMapping("/api/auth")
 public class AuthController {
+    private static final int MAX_ATTEMPTS = 5;
+    private static final long WINDOW_SECONDS = 900;
+    private static final int MAX_TRACKED_SOURCES = 4096;
     private final AuthStore store;
     private final AuthenticationManager manager;
     private final SecurityContextRepository contexts;
@@ -48,7 +51,12 @@ public class AuthController {
     public SessionState session(Authentication authentication, HttpServletRequest request, HttpServletResponse response) {
         response.setHeader(HttpHeaders.CACHE_CONTROL, "no-store");
         var token = (CsrfToken) request.getAttribute(CsrfToken.class.getName());
-        return new SessionState(principal(authentication), token.getToken(), store.configured());
+        UserState user = principal(authentication);
+        long now = Instant.now().getEpochSecond();
+        Attempt attempt = user == null ? attempts.get(request.getRemoteAddr()) : null;
+        long retryAfter = remainingSeconds(attempt, now);
+        return new SessionState(user, token.getToken(), store.configured(), retryAfter,
+                retryAfter > 0 ? Instant.ofEpochSecond(attempt.expires()) : null);
     }
 
     @PostMapping("/login")
@@ -64,20 +72,28 @@ public class AuthController {
         synchronized (attempts) {
             attempts.entrySet().removeIf(entry -> entry.getValue().expires() <= now);
             Attempt attempt = attempts.get(key);
-            if (attempt != null && attempt.count() >= 5) {
-                response.setHeader(HttpHeaders.RETRY_AFTER, Long.toString(attempt.expires() - now));
+            long retryAfter = remainingSeconds(attempt, now);
+            if (retryAfter > 0) {
+                setRetryAfter(response, retryAfter);
                 throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS, "登录失败次数过多，请稍后重试。");
             }
-            if (attempts.size() >= 4096 && attempt == null)
+            if (attempts.size() >= MAX_TRACKED_SOURCES && attempt == null) {
+                long nextSlot = attempts.values().stream().mapToLong(Attempt::expires).min().orElse(now + WINDOW_SECONDS);
+                setRetryAfter(response, nextSlot - now);
                 throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS, "登录请求较多，请稍后重试。");
+            }
             // Reserve before the expensive password check so simultaneous attempts share the same bound.
-            attempts.put(key, new Attempt(attempt == null ? 1 : attempt.count() + 1, attempt == null ? now + 900 : attempt.expires()));
+            attempts.put(key, new Attempt(attempt == null ? 1 : attempt.count() + 1,
+                    attempt == null ? now + WINDOW_SECONDS : attempt.expires()));
         }
         Authentication authentication;
         try {
             authentication = manager.authenticate(UsernamePasswordAuthenticationToken.unauthenticated(
                     input.path("username").asText(), input.path("password").asText()));
         } catch (BadCredentialsException exception) {
+            // The last allowed failed attempt starts showing the countdown immediately.
+            long retryAfter = remainingSeconds(attempts.get(key), Instant.now().getEpochSecond());
+            if (retryAfter > 0) setRetryAfter(response, retryAfter);
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "账号或密码错误。");
         }
         attempts.remove(key);
@@ -85,7 +101,15 @@ public class AuthController {
         var context = SecurityContextHolder.createEmptyContext(); context.setAuthentication(authentication);
         SecurityContextHolder.setContext(context); contexts.saveContext(context, request, response);
         CsrfToken token = csrf.generateToken(request); csrf.saveToken(token, request, response);
-        return new SessionState(principal(authentication), token.getToken(), true);
+        return new SessionState(principal(authentication), token.getToken(), true, 0, null);
+    }
+
+    private static long remainingSeconds(Attempt attempt, long now) {
+        return attempt == null || attempt.count() < MAX_ATTEMPTS ? 0 : Math.max(0, attempt.expires() - now);
+    }
+
+    private static void setRetryAfter(HttpServletResponse response, long seconds) {
+        response.setHeader(HttpHeaders.RETRY_AFTER, Long.toString(seconds));
     }
 
     @PostMapping("/logout") @ResponseStatus(HttpStatus.NO_CONTENT)
@@ -103,6 +127,6 @@ public class AuthController {
         return ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, "登录请求 JSON 格式无效。");
     }
     @JsonInclude(JsonInclude.Include.ALWAYS)
-    public record SessionState(UserState user, String csrfToken, boolean configured) {}
+    public record SessionState(UserState user, String csrfToken, boolean configured, long loginRetryAfterSeconds, Instant loginUnlockAt) {}
     public record UserState(String username, String accountId, boolean canTrade) {}
 }

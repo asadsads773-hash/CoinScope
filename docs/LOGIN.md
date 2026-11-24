@@ -65,12 +65,18 @@ docker compose -f compose.yaml -f compose.market-research.yaml up --build -d
 
 | 方法 | 路径 | 行为 |
 | --- | --- | --- |
-| `GET` | `/api/auth/session` | 获取 `user`（未登录为 `null`）、`csrfToken`、`configured`；禁止缓存 |
+| `GET` | `/api/auth/session` | 获取 `user`（未登录为 `null`）、`csrfToken`、`configured`、`loginRetryAfterSeconds`（未锁定为 0）和 `loginUnlockAt`；禁止缓存 |
 | `POST` | `/api/auth/login` | JSON `{ "username": "...", "password": "..." }`，携带 `X-CSRF-TOKEN`；成功更新会话并返回当前用户和新令牌 |
 | `POST` | `/api/auth/logout` | 携带 `X-CSRF-TOKEN`，销毁会话并返回 `204` |
 | `GET` | `/actuator/health` | 无需登录的服务健康检查 |
 
 集成客户端先读取 session 接口，再将 Cookie 和响应中的 CSRF 令牌一起用于登录；之后使用登录响应中的新令牌发送写请求。不要自动重放下单、启动策略等写请求。
+
+### 登录限流与解锁时间
+
+后端按可信入口识别的来源 IP 限制登录。自该来源本轮首次尝试起 15 分钟内，登录失败 5 次会暂停后续尝试；第 5 次失败及暂停期间返回 `Retry-After`。登录页刷新后可通过会话接口重读后端解锁状态，显示北京时间和倒计时，并在到期后允许手动登录，不自动重试。
+
+生产 Nginx 的入口请求速率限制与密码错误计数独立。已有 `coinscope_login` 限流区（`8r/m`）的 HTTPS 部署，把 [日志格式](../scripts/nginx/coinscope-login-http.conf) 放入 `http` 层（例如 `/etc/nginx/conf.d/coinscope-login-http.conf`），用 [登录入口片段](../scripts/nginx/coinscope-login-server.inc) 替换 HTTPS 虚拟主机原有的精确登录 location，并保留现有 `coinscope-api.inc`。部署前执行 `nginx -t`。专用访问日志只写时间、来源 IP、状态及限流层，不记录账号、请求内容、查询参数或 Cookie。入口限流提示至少等 8 秒再试；同一出口仍有其他请求时可能再次限流。
 
 ## 交易接口鉴权
 
