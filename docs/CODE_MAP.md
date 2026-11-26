@@ -83,7 +83,19 @@
 
 原页面源码和结果保留，当前入口已简化为自选技术面；研究服务由 `research` profile 显式启动。原使用口径见 [PREDICTION_WORKBENCH.md](PREDICTION_WORKBENCH.md)。
 
+## 金十快讯后端
+
+源码位于 `backend/src/main/java/com/stockvision/jin10/`。
+
+| 文件 | 职责 |
+| --- | --- |
+| `Jin10FlashProtocol.java`、`Jin10Binary.java` | 解析公开快讯 WebSocket 的登录、心跳、历史列表与快讯消息 |
+| `Jin10NewsService.java`、`Jin10NewsFeed.java` | 连接与重连、列表合并、正文整理及 SSE 订阅 |
+| `Jin10NewsController.java` | 登录后可读的快讯快照和 SSE 接口 |
+
 ## 量化策略：`backend/src/main/java/com/stockvision/quant/` 与 `quant/`
+
+实盘配置、共享模拟盘与杠杆限制按线上运行包记录。
 
 | 文件 | 职责 |
 | --- | --- |
@@ -94,12 +106,13 @@
 | `QuantTradingService.java` | 历史分页、排序去重和连续性检查；回测结果来源范围及实时永续预热／新增已收盘 K 线 |
 | `QuantTradingController.java` | `/api/quant/templates` 和 `/api/quant/backtests` |
 | `QuantRobustnessRequest.java`、`QuantRobustnessService.java`、`QuantRobustnessController.java` | `/api/quant/robustness` 固定参数时间分段研究；输入早拒绝、公开合约规格与真实 SWAP 行情，不读取账户或发送交易 |
-| `OKXDemoGateway.java` | 官方模拟盘固定请求头、HTTPS 域限制、HMAC 签名、真实账户／合约／报价、幂等查单下单、撤单和实际回执规范化 |
-| `QuantLiveRequest.java` | 实时模板参数、合法 USDT 永续品种、策略单位张数与价格精度边界；保留 SOL／XRP 禁用 |
+| `OKXDemoGateway.java`、`OkxTradingGateway.java` | 模拟盘和实盘的分环境认证、合约规格、账户、杠杆读写及逐仓限价委托 |
+| `QuantRealAccountController.java`、`QuantRealExecutionController.java` | 主账号实盘账户只读接口及固定预设的执行入口 |
+| `QuantLiveRequest.java` | 实时模板参数、USDT 永续规格、名义金额和逐仓杠杆边界 |
 | `QuantLiveModels.java` | 实时实例、归属记录和账户快照的 API 模型 |
 | `QuantLiveSchema.java` | `quant_live_session`、`quant_live_order` 建表、实例活动键及订单意图兼容迁移 |
 | `QuantLiveRepository.java` | 实例状态、运行变量、客户端 UUID 委托归属、真实订单状态和重启清理标记 |
-| `QuantLiveService.java` | 多实例预热启动、受管账户核对、交易意图执行、回执核对、单实例停止及重启撤自身挂单 |
+| `QuantLiveService.java` | 预热、账户与策略账本核对、逐笔开仓杠杆检查、委托执行及重启恢复 |
 | `QuantLivePortfolio.java` | 按实例持久成交的虚拟仓位、同合约合并净仓对账、独立快照、平仓预留及持久化下单路由 |
 | `QuantLiveController.java` | `/api/quant/live/state`、`/sessions`、`/sessions/{sessionId}/stop` 与只读单合约 `/instruments/{instId}` 实际规格 |
 | `QuantLiveWorker.java` | 独立于页面的后台轮询，每轮完成后等待 5 秒，持续执行与停止清理 |
@@ -113,7 +126,7 @@
 | `quant/tests/test_runner.py` | 当前支持的策略运行、预热、成交、费用、未来数据隔离、委托测试动作及退役输入校验 |
 | `quant/tests/test_extended_strategies.py`、`test_research.py` | 自定义策略状态、因果性、仓位与执行顺序；研究窗口、缺失数据与配对拟合样本外检查 |
 
-实际运行的未修改官方源码与 MIT 许可在 `integrations/vnpy-cta/runtime/`。主页面的实时规则见 [QUANT_LIVE_TRADING.md](QUANT_LIVE_TRADING.md)，保留的历史回测 API 规则见 [QUANT_STRATEGIES.md](QUANT_STRATEGIES.md)。网关测试在 `backend/src/test/java/com/stockvision/quant/OKXDemoGatewayTest.java`，实时请求、服务、Controller 与 Python 回调有各自测试。本地官方模拟账户已通过认证、模式和 USDT 余额只读验证；真实模拟下单和撤单尚未执行，相应写入行为目前使用模拟服务器验证。
+官方 CTA 源码和 MIT 许可位于 `integrations/vnpy-cta/runtime/`。实时规则与验证记录见 [量化交易说明](QUANT_LIVE_TRADING.md)，历史回测 API 见 [回测说明](QUANT_STRATEGIES.md)。网关签名和委托回执测试位于 `backend/src/test/java/com/stockvision/quant/OKXDemoGatewayTest.java`。
 
 ## 分层存储：`backend/src/main/java/com/stockvision/storage/`
 
@@ -137,9 +150,10 @@
 | --- | --- |
 | `main.js` | 创建Vue应用，注册Pinia和Router，引入全局样式 |
 | `App.vue` | 页面外壳、导航、全局搜索、访客入口、保存异常提示 |
-| `router/index.js` | 总览／详情／自选／市场研究／量化策略及资讯与个人中心占位页面；`/paper-trading` 重定向自选，`/markets` 重定向总览 |
+| `router/index.js` | 总览、详情、自选、市场研究、市场资讯、量化与个人中心路由 |
 | `style.css` | 全局交易工作台布局、排版、响应式样式、图表、统计量和状态提示 |
 | `views/DashboardView.vue` | BTC/QQQ/黄金概览、当前品种切换、价格图、24h量额、永续费率、榜单与自选快捷入口 |
+| `views/NewsView.vue`、`components/MarketNews.vue` | 独立市场资讯页和首页快讯，使用 SSE 更新列表和完整正文 |
 | `views/CryptoDetailView.vue` | 单品种详情、市场切换、K 线点击研判、周期／历史时点 URL 同步、自选操作；BTC / ETH 公开指标，现货与永续主动成交分别读取 |
 | `views/WatchlistView.vue` | 现货／永续自选独立显示与管理；精确交易代码添加／删除和详情链接；四周期自动入库概览、写入／更新计数、回补范围和失败重试状态，每 15 秒刷新 |
 | `views/MarketResearchView.vue`、`.css` | 独立只读市场研究页，自选永续及现货对应合约选择、品种／周期 URL 同步；策略研究和公开指标按实际覆盖展示 |
@@ -147,7 +161,8 @@
 | `views/PredictionWorkbenchView.vue` | 保留的原 BTC 研究工作台源码，当前没有路由入口 |
 | `components/PredictionMarketChart.vue` | 真实小时 K 线、EMA 与合约成交量图 |
 | `components/PredictionEquityChart.vue` | 实际回测权益、持有基准与回撤图 |
-| `views/QuantStrategiesView.vue`、`.css` | 六个官方模板、五个自定义模板和已核验的自选永续；读取所选合约规格、模拟盘校验、实例启动／停止与记录 |
+| `views/QuantStrategiesView.vue`、`utils/quantTuning.js` | 模拟盘模板、行情微调、合约校验和共享实例管理 |
+| `views/QuantRealView.vue`、`components/QuantRealExecutionPanel.vue` | 主账号实盘固定预设、启动确认和实例管理 |
 | `components/StrategyResearchPanel.vue`、`.css`、`composables/useStrategyResearch.js`、`utils/strategyResearch.js` | 通用 USDT 永续 ADX、P0/P1 与风险诊断、P2 研究和数据检查；只读轮询和迟到保护；不支持的 P2 必须值为空且不执行，仍保留可用 P0/P1 |
 | `components/QuantMarketMetrics.vue`、`.css`、`composables/useQuantMarketMetrics.js`、`utils/quantMarketMetrics.js` | OI、资金费率、主动成交 / CVD、基差、盘口、量额、期权统一面板；分项刷新、范围映射与迟到保护；未适配品种显示覆盖范围，不代用其他品种数值 |
 | `components/OrderFlowChart.vue` | 5 分钟成交差额柱图与窗口 CVD 曲线；币种单位、北京时间提示、尺寸自适应与图表释放 |
@@ -156,7 +171,7 @@
 | `components/QuantEquityChart.vue` | 保留的历史回测日权益／回撤组件，当前实时主流程不使用 |
 | `utils/quantBacktest.js` | 模板公共参数及原回测规则验证、周期约束和旧回测 payload |
 | `utils/quantLive.js` | 实时合约规格、策略单位数量、API payload 和空值显示的工具函数 |
-| `views/WorkspaceView.vue` | 资讯／个人中心占位内容，没有登录账户实现 |
+| `views/WorkspaceView.vue` | 个人中心和当前登录账号说明 |
 
 ### 组件
 

@@ -1,6 +1,6 @@
 # 量化策略与官方 CTA 模板融合
 
-本文记录 `/api/quant/backtests` 历史回测 API、当前可用的六个官方 CTA 模板及回测模型。页面 `/quant-strategies` 的主流程为 OKX 官方模拟盘实时执行，配置和运行规则见 [实时量化交易说明](QUANT_LIVE_TRADING.md)。新增的永续合约固定参数时间分段与双倍成本检查见 [稳健性验证](QUANT_ROBUSTNESS.md)。下文的虚拟资金、日权益和 K 线派生测试报价仅属于原历史回测路径。
+本文记录 `/api/quant/backtests` 的历史回测模型和线上运行版的主要模板。模拟盘与实盘的配置和运行规则见 [量化交易说明](QUANT_LIVE_TRADING.md)。永续合约固定参数的时间分段和双倍成本检查见 [稳健性验证](QUANT_ROBUSTNESS.md)。下文的虚拟资金、日权益和 K 线派生测试报价用于历史回测。
 
 ## 实际运行的源码
 
@@ -24,10 +24,11 @@ flowchart LR
 
 使用 BTC-USDT、ETH-USDT、XAUT-USDT 的公共现货价格作为虚拟合约价格序列。可用周期、预热根数和最少输入根数按模板确定：
 
-| 模板 | 原版策略类 | 可用输入周期 | 前置预热根数 | 最少输入根数 |
+| 模板 | 策略类 | 可用输入周期 | 前置预热根数 | 最少输入根数 |
 | --- | --- | --- | --- | --- |
 | 双均线 | `DoubleMaStrategy` | 15m / 1H / 4H | 100 | 300 |
-| 布林通道 | `BollChannelStrategy` | 15m | 100 | 300 |
+| EMA 双均线 | `EmaCrossStrategy`（项目自定义） | 15m / 1H / 4H | 200 | 300 |
+| 布林通道 | `BollChannelStrategy` | 15m / 4H | 100 | 300 |
 | ATR 与 RSI | `AtrRsiStrategy` | 15m / 1H / 4H | 100 | 300 |
 | Dual Thrust | `DualThrustStrategy` | 15m / 1H / 4H | 15m：192；1H / 4H：100 | 15m：400；1H / 4H：300 |
 | 委托测试 | `TestStrategy` | 15m / 1H / 4H | 0 | 300 |
@@ -37,7 +38,7 @@ flowchart LR
 
 预热数据严格早于有效回测开始，不计入回测盈亏；期间原版 `CtaTemplate.trading=False`，不能产生委托。适配器用已取得的数据覆盖原版数据库 `load_bar` 路径，以固定根数预热，不额外读取原版 `load_bar(10)` 或海龟策略 `load_bar(20)` 所要求的外部历史天数。除委托测试外，原版各指标 `ArrayManager` 默认容量均为 100。
 
-布林通道只接受已经聚合的 15m 输入；适配器把实例的 `on_bar` 绑定到原版 `on_15min_bar` 回调。肯特纳通道、多信号与多周期依赖 1m 输入生成更细的窗口，停用 1m 后不再开放新回测或实时实例；原始策略仍保存在上游包中，不用较粗周期替代原信号。
+布林通道直接读取所选的 15m 或 4H 已收盘 K 线，适配器用原版回调计算每根 K 线的信号。肯特纳通道、多信号与多周期依赖 1m 输入，停用 1m 后不再开放新回测或实时实例。
 
 Dual Thrust 按 UTC 日期切换前一日振幅，沿用原版固定 14:55 退场时间，未改造成加密货币全天交易规则。预热数据确保已有完整前日高低价，避免将首次初始化的零低价用于有效回测。它虽然创建 `ArrayManager`，实际不使用该数组计算指标。
 
@@ -50,6 +51,7 @@ Dual Thrust 按 UTC 日期切换前一日振幅，沿用原版固定 14:55 退�
 | 模板 | 参数与原版默认值 |
 | --- | --- |
 | 双均线 | `fast_window=10`（int），`slow_window=20`（int） |
+| EMA 双均线 | `fast_window=20`，`slow_window=60`。慢周期最多 120，快周期须小于慢周期 |
 | 布林通道 | `boll_window=18`（int），`boll_dev=3.4`（float），`cci_window=10`（int），`atr_window=30`（int），`sl_multiplier=5.2`（float），`fixed_size=1`（int） |
 | ATR 与 RSI | `atr_length=22`（int），`atr_ma_length=10`（int），`rsi_length=5`（int），`rsi_entry=16`（int），`trailing_percent=0.8`（float），`fixed_size=1`（int） |
 | Dual Thrust | `k1=0.4`（float），`k2=0.6`（float），`fixed_size=1`（int） |
@@ -95,13 +97,13 @@ OHLC 不包含同一根 K 线内高低价的先后路径，原版撮合规则可
 }
 ```
 
-输入严格限制为目录中可用的六个官方与五个自定义模板，不能上传或执行任意 Python。Python 服务一次运行一个回测，忙碌返回 429。Java 对参数及数据问题返回中文 400/422；服务不可用返回 503。`data` 记录有效回测区间、预热根数、来源与提示；`dataRange` 记录全部输入 K 线区间（包含预热）。
+输入严格限制为目录中可用的策略模板。Python 服务一次运行一个回测，忙碌返回 429。Java 对参数及数据问题返回中文 400/422，服务不可用返回 503。`data` 记录有效回测区间、预热根数、来源与提示。`dataRange` 记录全部输入 K 线区间（包含预热）。
 
 在项目根执行 `docker compose up --build` 即可运行五个服务。Python 只映射本机端口 8091，Java 通过 `QUANT_SERVICE_URL=http://quant:8091` 访问；本地独立 Java 启动时默认 `http://localhost:8091`。`quant/Dockerfile` 固定基础镜像摘要，顶层 Python 依赖版本见 `quant/requirements.txt`。
 
 策略行为测试：`docker compose run --rm --no-deps quant python -m unittest discover -s tests -v`。Java 测试使用 `mvn -f backend/pom.xml test`，前端使用 `npm test` 与 `npm run build`。
 
-## 验证记录
+## 初版验证记录
 
 2026-10-10 九模板扩展：完整 Java 测试 150 项、前端测试 40 项、真实官方 Python 策略测试 16 项全部通过，共 206 项。Python 测试运行全部九个原始策略类，核对官方参数默认值、独立预热、多周期指标初始化、前日振幅、后续 K 线撮合、未来数据隔离、费用/滑点、跨参数约束及测试模板的四个动作和完成阶段。前端生产构建与 Java/Python Docker 构建均通过。
 

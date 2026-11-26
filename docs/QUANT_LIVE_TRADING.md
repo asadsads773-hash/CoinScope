@@ -1,8 +1,18 @@
-# OKX 官方模拟盘实时量化交易
+# OKX 模拟盘与实盘量化交易
+
+本文记录线上运行版。部署前按 [项目说明](../README.md#快速启动) 核对所用版本支持的服务和环境变量。
+
+## 启动实盘策略
+
+主账号打开「实盘量化」，选择已发布的固定预设，点「管理实盘策略」。填写每策略单位名义金额和逐仓杠杆，核对后点「确认启动实盘」。实盘账户与实例仅主账号可访问，访客可操作共享模拟盘。每个实盘合约可运行一个实例，预热时委托队列必须为空。收到策略信号后，委托使用逐仓限价只挂单（Maker），平仓只减仓。
+
+实盘使用独立的 `OKX_REAL_API_KEY`、`OKX_REAL_SECRET_KEY` 和 `OKX_REAL_PASSPHRASE`。凭证须具有读取和交易权限，账户须采用合约模式及单向持仓。实盘实例和委托存于独立账本，模拟仓位和挂单不会迁移。停止实例撤销归属该实例的挂单，已成交的持仓保留，空仓后可确认并归档旧仓位记录。
+
+实盘连接默认走 HTTPS 直连。部署环境需要通过可信的 HTTP CONNECT 转发时，单独设置 `OKX_REAL_HTTP_PROXY=http://host:port`。应用校验 OKX 证书，代理地址只接受无认证信息、路径和参数的 HTTP URL。
 
 ## 实际收益与可创建周期
 
-量化页显示近7天USDT线性永续账户的已实现净收益，读取OKX实际账单，按带符号的成交及结算盈亏、手续费、资金费求和。手续费和付出的资金费通常为负，返佣和收到的资金费为正；不使用预估资金费率代替结算。该账户口径包含手工交易，不按策略实例臆造分摊，不含浮动盈亏、出入金，不再从已包含这些收支的账户权益扣一次。
+模拟盘量化页显示近 7 天 USDT 线性永续模拟账户的已实现净收益，读取 OKX 模拟盘账单，按带符号的成交及结算盈亏、手续费和资金费求和。该口径含手工交易，排除浮动盈亏和出入金。
 
 `GET /api/quant/live/income` 要求现有交易权限，只读账单、独立缓存60秒，不进入策略轮询或产生委托。固定时间窗分页、按billId去重，最多500笔；达到上限且无法确认完整时净收益返回null，缺失或无效金额不当作零。口径参考[OKX账单说明](https://www.okx.com/docs-v5/en/#trading-account-rest-api-get-bills-details-last-7-days)。
 
@@ -44,9 +54,11 @@ docker compose up -d --no-deps --force-recreate backend
 docker compose up -d --build backend quant frontend
 ```
 
-打开 [量化策略页面](http://localhost:5173/quant-strategies)，确认连接状态、账户模式和真实合约规格，再选择模板、品种、周期及每策略单位张数，点击启动。启动要求 OKX 模拟账户支持永续合约，且持仓模式为 `net_mode`。项目不自动修改持仓模式、账户模式或杠杆。账户模式需要调整时在 OKX 模拟交易网页操作。
+打开 [量化策略页面](http://localhost:5173/quant-strategies)，确认连接状态、账户模式和真实合约规格，再选择模板、品种、周期及每策略单位金额，点击启动。启动要求 OKX 模拟账户支持永续合约，且持仓模式为 `net_mode`。账户模式和持仓模式在 OKX 模拟交易网页调整。策略页显示当前合约的逐仓杠杆，留空时由后台确认当前倍数在允许范围内再沿用。填写不同倍数时，后台预热完成后检查该合约空仓且无挂单，调整并回读确认倍数，再启动交易。倍数为 OKX 模拟账户的合约级设置。
 
-所有交易所请求固定添加 `x-simulated-trading: 1`，没有生产交易开关。API 域名限制为官方 HTTPS 主机 `openapi.okx.com`、`www.okx.com`、`eea.okx.com`、`us.okx.com` 或 `tr.okx.com`；认证请求不跟随重定向。选择与账号注册区域相符的官方域名。
+模拟盘和实盘策略的逐仓杠杆最高为 20 倍，合约上限更低时使用合约上限。策略在发送每笔新开仓单前读取 OKX 当前逐仓杠杆，超限或无法核实时拦截该笔新开仓。撤单与已有仓位的只减仓平仓继续按原流程执行。
+
+模拟盘的交易所请求固定添加 `x-simulated-trading: 1`。实盘使用独立账户凭据和执行入口。API 域名限定为官方 HTTPS 主机 `openapi.okx.com`、`www.okx.com`、`eea.okx.com`、`us.okx.com` 或 `tr.okx.com`，认证请求使用配置的官方区域域名。
 
 私有模拟盘请求默认直连，不继承公共行情 `OKX_HTTP_PROXY` 或 JVM 系统代理。服务器无法直连时，可显式设置独立的 `OKX_DEMO_HTTP_PROXY=http://host:port`；它只用于已认证模拟盘请求，公共行情继续使用自己的代理配置。该变量只接受不含账号密码、路径、查询或片段的 HTTP 代理地址；留空保持直连，配置错误时拒绝启动，不会自动切换到公共代理或另一个官方区域域名。
 
@@ -60,10 +72,11 @@ HTTPS 通过 HTTP CONNECT 隧道传输，仍校验 OKX 的 TLS 证书，认证�
 
 实时交易品种为 `BTC-USDT-SWAP`、`ETH-USDT-SWAP`，当前提供六个固定版本的官方模板：
 
-| 模板 | 官方类 | 输入 K 线周期 |
+| 模板 | 策略类 | 输入 K 线周期 |
 | --- | --- | --- |
 | 双均线 | `DoubleMaStrategy` | 15m / 1H / 4H |
-| 布林通道 | `BollChannelStrategy` | 15m |
+| EMA 双均线 | `EmaCrossStrategy`（项目自定义） | 15m / 1H / 4H |
+| 布林通道 | `BollChannelStrategy` | 15m / 4H |
 | ATR / RSI | `AtrRsiStrategy` | 15m / 1H / 4H |
 | Dual Thrust | `DualThrustStrategy` | 15m / 1H / 4H |
 | 委托测试 | `TestStrategy` | 15m / 1H / 4H |
@@ -74,6 +87,12 @@ HTTPS 通过 HTTP CONNECT 隧道传输，仍校验 OKX 的 TLS 证书，认证�
 核心固定提交为 `c6e231caf32b7fc97e6459817fff66458cf7e7c4`（vn.py 4.5.0），CTA 固定提交为 `7a8768de9784dda35a7b261a7ade1dbfbff50919`（1.5.0）。原始类、指标和信号保存在 `integrations/vnpy-cta/runtime/`，未修改上游代码。实时适配器使用 `EngineType.LIVE` 和官方回调，不使用回测撮合器替代交易所成交。
 
 2026-10-12 新增五个项目自定义模板：ADX 状态路由、TSMOM、Z-Score、Supertrend、Squeeze；这五个模板独立于上表的原始示例，共用波动率目标与持仓上限。P2 订单流、资金费率和统计配对通过只读研究接口展示，不提供自动启动入口。完整规则与当前预览状态见 [策略扩展说明](STRATEGY_EXPANSION.md)。
+
+量化策略页按实际逻辑将模板列为单边趋势、区间震荡、趋势／震荡自适应和震荡转突破。BTC、QQQ、XAU、SPY 永续在 15m 和 4H 自动按品种、周期及适用行情填入回测起点。默认用最新收盘 K 线的 ADX 分类，≤18 为震荡，达到当前配置的上阈值为趋势，中间为过渡观察。也可手动选择行情进行对照。用户手动修改的参数会保留到切换合约、周期、行情选择或模板，或点击「恢复当前默认值」。
+
+原版双均线使用 SMA，慢均线最多 99 根。独立 EMA 模板支持 EMA 20/100。没有专用突破预设的组合使用通用海龟窗口 20/10（15m）、55/20（4H）或 Dual Thrust 系数 0.5。Dual Thrust 计算基于上一日振幅，研究表中的回看窗口与账户风控设定仅供参考。稳健性验证可分别选择 K 线数量与每策略单位张数。 [参数来源](https://chatgpt.com/share/6b050b7c-b8ec-83e8-b025-d003421b163b)
+
+独立的 `/quant-real` 页面提供 2026-11-24 复测后发布的两组固定预设。BTC 4H 原版 SMA 使用 20/99，XAU 15m Dual Thrust 使用 K1 0.4、K2 0.6。主账号可复制参数、使用公开行情复测，或按本页启动流程管理实盘实例。实盘固定预设独立于模拟盘按行情填入的研究参数。
 
 `unitVolume` 表示一个策略持仓单位对应多少合约张。实际下单数量为 `策略委托单位 × unitVolume`，不是 BTC/ETH 币数，也不乘 `ctVal`；`ctVal` 和 `ctValCcy` 是交易所返回的合约面值与面值币种，用于解释名义敞口。
 
@@ -127,7 +146,7 @@ Java 后端重启后，原 RUNNING 实例进入 RECOVERING，先核对账户、�
 
 发单已受理但后续详情查询失败时返回结果待确认，不误报拒单。已持久记录的重复 PLACE 命令只查询原客户端委托标识，不再发送新的 POST；查询404也不能据此重发。原有停止核对流程继续处理迟到回执与实际挂单。
 
-`quant_live_session` 保存策略参数、状态、更新时间、行情游标、运行变量及日志快照；`quant_live_order` 保存客户端 UUID、交易所订单 ID、订单状态、最终下单意图 `intent_json` 及实例归属，初始化时兼容添加新可空列。本站通过账号密码和 Cookie 会话认证，策略实例的账户 UUID 由服务端登录身份确定，客户端 `X-Paper-Account` 无法覆盖。实际交易账户仍是后端配置的同一个 OKX 模拟账户；本站用户隔离不等于交易所资金账户隔离。
+`quant_live_session` 保存模拟盘策略参数、运行状态和快照。`quant_live_order` 保存委托归属、订单状态和最终下单意图。主账号和访客操作共享模拟盘时使用主账号的账本归属。实盘执行使用独立账本和交易所凭据，访问权限由服务端按登录会话检查。
 
 Python 每个实例仅保留最近 1,000 个终态订单和停止单，同时保留所有活动单、待确认命令及触发中的子单。页面优先展示等待触发单，完整交易所委托归属历史保存在 MySQL，持续运行不会无限累积 Python 历史对象。
 
@@ -154,24 +173,41 @@ Python 每个实例仅保留最近 1,000 个终态订单和停止单，同时保
 
 公开市场指标另见 [量化公开市场指标](QUANT_MARKET_METRICS.md)，包括多空人数比、基差、OBI、成交量与成交额、期权 IV / OI 和强平推送样本。这些展示与模拟交易执行独立，不会修改策略信号。
 
-实时接口要求登录 Cookie，写请求另外携带 `X-CSRF-TOKEN`；账户 UUID 由服务端会话注入：
+实时接口使用登录 Cookie 做身份和权限校验。写请求另需 `X-CSRF-TOKEN`。服务端为共享模拟策略注入主账号的账本归属。
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| GET | `/api/quant/templates` | 六个官方与五个自定义模板的参数默认值和周期约束 |
+| GET | `/api/quant/templates` | 可用模板的参数默认值和周期约束 |
 | GET | `/api/quant/live/state` | 策略实例、OKX 模拟账户快照、连接状态和合约规格 |
+| GET | `/api/quant/live/watchlist` | 共享模拟盘的策略选品 |
+| GET | `/api/quant/live/leverage/{instId}` | 当前合约的 OKX 模拟盘逐仓杠杆，需要交易权限 |
 | GET | `/api/crypto/{instId}/open-interest` | BTC / ETH 永续公共 OI，独立于私人模拟账户 |
 | POST | `/api/quant/live/sessions` | 启动并完成历史预热 |
 | POST | `/api/quant/live/sessions/{sessionId}/stop` | 停止实例并撤销自身挂单，保留持仓 |
+| POST | `/api/quant/live/reconciliation/{instId}/confirm-flat` | 重新核对模拟盘空仓后归档旧策略仓位 |
 | POST | `/api/quant/backtests` | 保留的历史回测 API；不执行交易所委托 |
 
-启动请求字段为 `templateId`、`instId`、`bar`、`parameters`、`unitVolume`、`priceTick`。`priceTick` 必须来自当前合约真实 `tickSz`；历史预热数量由模板约束决定，实时界面不接受用户输入虚拟资金、手续费或历史测试区间。
+启动请求字段为 `templateId`、`instId`、`bar`、`parameters`、`priceTick`，可指定 `unitNotionalUsdt` 或 `unitVolume`，以及可选的 `leverage`。`priceTick` 必须来自当前合约真实 `tickSz`。历史预热数量由模板约束决定。实时界面不接受用户输入虚拟资金、手续费或历史测试区间。
+
+实盘接口使用独立的 `/api/quant/real` 前缀，要求主账号实盘权限。
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET | `/api/quant/real/account` | 实盘连接、账户配置及交易权限 |
+| GET | `/api/quant/real/state` | 实盘实例和账户快照 |
+| POST | `/api/quant/real/sessions` | 用发布的 `presetId`、`unitNotionalUsdt`、`leverage` 和 `confirmReal: true` 启动 |
+| POST | `/api/quant/real/sessions/{sessionId}/stop` | 停止实盘实例并撤销归属挂单 |
+| POST | `/api/quant/real/reconciliation/{instId}/confirm-flat` | 重新核对实盘空仓后归档旧策略仓位 |
 
 OI 接口需要本站登录 Cookie，不需要 `X-Paper-Account` 或交易所私有认证头，返回 `{instId, contracts, coinVolume, coinSymbol, usdValue, updatedAt, source}`；`instId` 只接受 `BTC-USDT-SWAP`、`ETH-USDT-SWAP`。
 
 内部 Python `/live/start`、`/live/step`、`/live/ack`、`/live/stop` 由 Java 调用。Python 仅生成交易意图并处理实际回执，不持有密钥，不自行模拟成交。
 
 ## 验证范围
+
+2026-11-26 线上验证覆盖模拟盘和实盘的 21 倍启动拒绝，以及模拟盘留空时对当前 100 倍杠杆的拦截。该次线上请求验证未启动实例或发送委托。后端回归另覆盖运行中开仓被拦截时继续处理已有仓位的只减仓平仓。
+
+### 早期集成记录
 
 网关已用本地 HTTP 模拟服务器验证精确签名、固定模拟盘请求头、查询幂等、模式和精度校验、部分成交状态、账户金额币种及撤单竞态。实时链路另有后端与 Python 测试，页面可以验证未配置、错误及运行状态。
 

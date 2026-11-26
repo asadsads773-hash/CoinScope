@@ -1,10 +1,12 @@
 # CoinScope
 
-一个现货与永续合约行情工作台，包含 Vue 3 前端、Spring Boot API、单品种按时点技术分析、官方 vn.py CTA 实时策略服务，以及 MySQL + ClickHouse 分层持久层。市场数据通过 OKX V5 公共行情接口获取。点击品种后可选择 K 线周期和日期，查看截至该时点的看涨／看跌／中性震荡判断，无需训练模型；量化策略通过 OKX 官方模拟盘 API 执行模拟委托。
+一个现货与永续合约行情工作台，包含 Vue 3 前端、Spring Boot API、按时点技术分析、金十快讯、vn.py CTA 策略服务，以及 MySQL 和 ClickHouse 分层存储。行情来自 OKX V5 公共接口。点击品种可选择 K 线周期和日期，查看截至该时点的技术研判。
 
 当前部署、数据流、数据库和预测模块接入方案见 [架构说明](docs/ARCHITECTURE.md)；全部业务源文件职责见 [代码索引](docs/CODE_MAP.md)。数万个品种的表结构、容量和迁移见 [数据库设计](docs/DATABASE_DESIGN.md)。
 
 服务器需要通过订阅代理访问公共行情 REST 与 WebSocket 时，按 [公共行情代理部署](docs/MARKET_PROXY.md) 配置独立代理容器。
+
+本文的共享模拟盘、实盘量化和逐仓杠杆限制对应线上运行的发布包。使用 Gitee 源码重新构建时，请按所检出版本核对 Compose 环境变量和可用功能。
 
 ## 快速启动
 
@@ -50,15 +52,19 @@ docker compose down
 
 vn.py 原始参考模板、固定提交和 MIT 许可证见 [引入说明](integrations/vnpy/README.md)，适配范围见 [融合说明](docs/VNPY_INTEGRATION.md)。Python／Qt 原始文件保留用于参考，当前运行的是 Vue／Spring Boot 适配版。
 
+## 市场资讯
+
+登录后可在首页和 `/news` 查看金十快讯，访客也可使用。页面通过同源推送接收最新列表和后续更新，保留正文段落、补充说明和原文入口。网络中断时保留已收到的内容并自动重连。接口和连接行为见 [架构说明](docs/ARCHITECTURE.md#市场资讯推送)。
+
 ## 量化策略
 
-打开 `http://localhost:5173/quant-strategies`，可选择六个官方 CTA 模板：双均线、布林通道、ATR 与 RSI、Dual Thrust、委托测试、海龟信号；仅接受 1 分钟输入的肯特纳通道、多信号、多周期不再提供运行入口，上游源码保留。页面为 OKX 官方模拟盘实时执行入口，品种来自已确认可用的自选永续，展示实际模拟账户、持仓、委托、成交与策略日志。官方 `CtaTemplate`、`TargetPosTemplate` 和策略类运行在独立 `quant` 容器；上游原始包和 MIT 许可保存在 `integrations/vnpy-cta/`。
+打开 `/quant-strategies` 进入 OKX 模拟盘，查看账户、持仓、委托、成交与策略日志。可选合约来自已核验的自选永续。主账号和访客操作同一个共享模拟盘。模板目录包括双均线、EMA 双均线、布林通道、ATR 与 RSI、Dual Thrust、委托测试、海龟信号和项目自定义策略。官方 CTA 类运行在独立 `quant` 容器。原始包和 MIT 许可保存在 `integrations/vnpy-cta/`。
 
 另有五个 CoinScope 自定义模板：ADX 市场状态路由、TSMOM 动量、Z-Score 均值回归、Supertrend、Squeeze，共用年化波动率目标与仓位单位上限。新建实时策略与回测仅接受模板支持的 `15m / 1H / 4H`。独立 `/market-research` 页面显示市场状态、候选信号和数据检查；P2 订单流、资金费率、BTC / ETH 统计配对仅作研究，不自动下单。算法、参数与验证见 [策略扩展说明](docs/STRATEGY_EXPANSION.md)。
 
-在本地 `.env` 填入 `OKX_DEMO_API_KEY`、`OKX_DEMO_SECRET_KEY`、`OKX_DEMO_PASSPHRASE`，然后重新创建后端。认证和凭据仅在后端处理，交易所请求固定使用 `x-simulated-trading: 1`。未配置时显示未配置状态，账户金额保持未知。本地已完成用户官方模拟账户的认证、账户模式和 USDT 余额只读验证；真实模拟下单与撤单尚未执行。旧现货账本继续独立保留。
+模拟盘凭据在后端 `.env` 中使用 `OKX_DEMO_*` 配置。发往交易所的模拟盘请求使用 `x-simulated-trading: 1`。主账号可在 `/quant-real` 查看独立实盘账户，使用 BTC 4H SMA 20/99 或 XAU 15m Dual Thrust 0.4/0.6 预设。实盘使用单独的 `OKX_REAL_*` 凭据，启动时需要填写名义金额和逐仓杠杆并确认。
 
-启动要求支持逐仓永续的 OKX 模拟账户和 `net_mode`。策略委托统一使用逐仓限价只挂单（Maker），含条件触发后的子单。平仓委托始终设为只减仓。同一合约只允许一个活跃策略，已有其他策略留仓或未完成委托时禁止另开实例。页面分别显示账户合约净仓及当前策略的持仓归属。数量和限价按真实 `lotSz`、`minSz`、`tickSz` 校验，账户模式及杠杆由用户在 OKX 设置。后台持续执行，关闭页面不会停止。手动停止撤销本实例挂单并保留已成交持仓。配置和运行规则见 [实时量化交易说明](docs/QUANT_LIVE_TRADING.md)。历史回测规则见 [回测说明](docs/QUANT_STRATEGIES.md)。
+模拟盘和实盘均使用逐仓限价只挂单（Maker），平仓委托只减仓。逐仓杠杆最高 20 倍，合约上限更低时按合约上限。发出新开仓单前会回读 OKX 实际倍数，超限或无法核实时拦截。后台独立运行，手动停止会撤销本实例挂单并保留已成交持仓。配置、启动与核对见 [量化交易说明](docs/QUANT_LIVE_TRADING.md)。历史回测规则见 [回测说明](docs/QUANT_STRATEGIES.md)。
 
 量化页新增“策略稳健性验证”：用当前固定参数检查最近 3000 根实际永续 K 线的全区间、三个时间段及双倍交易成本，计入末仓退出成本，并按真实合约单位计算。无需连接账户，不提交委托；时间分段不等于独立样本外验证。研究依据、口径和限制见 [稳健性说明](docs/QUANT_ROBUSTNESS.md)，公开 BTC / ETH 4H 基线与功能检查见 [验证记录](docs/QUANT_OPTIMIZATION_VALIDATION.md)。
 
@@ -133,4 +139,4 @@ compose.yaml   默认 MySQL、ClickHouse、API、quant、前端；可选 ML
 
 ## 后续扩展
 
-已支持管理员配置账号密码登录与 Cookie 会话。新闻仍为页面占位；后续可添加偏好管理、持续行情采集和完整历史资金费率回测。
+可进一步扩展偏好管理、持续行情采集和完整历史资金费率回测。

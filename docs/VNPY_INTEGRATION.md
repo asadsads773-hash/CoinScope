@@ -1,6 +1,6 @@
 # vn.py 交易工作台融合说明
 
-更新：2026-10-11。本文记录 CoinScope 原现货模拟交易的实现和上游归属。`/paper-trading` 已替换为 [BTC 预测工作台](PREDICTION_WORKBENCH.md)；本文的旧账本、接口和原适配源码保留用于兼容及数据保存。
+本文记录 CoinScope 首版现货模拟交易的实现和上游归属。当前 `/paper-trading` 跳转至自选页，原账本、接口和适配源码用于兼容。现行 OKX 模拟盘与实盘规则见 [量化交易说明](QUANT_LIVE_TRADING.md)。
 
 ## 上游来源和适配范围
 
@@ -18,7 +18,7 @@
 
 上游是 Python/Qt 桌面框架。本项目保留 Vue 3 / Spring Boot 架构，将 UI 组织和交易数据语义移植到 Java/Vue；原始 Python 文件只作源码参考。运行流程不加载原版 `MainEngine`、`EventEngine`、Qt UI 或交易网关，不安装 vn.py Python 依赖。
 
-CTA 策略模板位于独立项目 [vnpy/vnpy_ctastrategy](https://github.com/vnpy/vnpy_ctastrategy)。本文记录交易工作台与模拟账户的 Java/Vue 适配；另已接入真正运行官方 Python 策略与回测引擎的独立量化服务，规则见 [QUANT_STRATEGIES.md](QUANT_STRATEGIES.md)。量化回测不修改本文的模拟账户，也未接入实盘执行服务。
+CTA 策略模板位于独立项目 [vnpy/vnpy_ctastrategy](https://github.com/vnpy/vnpy_ctastrategy)。独立 Python 量化服务运行官方策略和回测引擎，回测使用独立的虚拟资金模型。见 [历史回测说明](QUANT_STRATEGIES.md)。
 
 ## 首版交易规则
 
@@ -43,7 +43,7 @@ CTA 策略模板位于独立项目 [vnpy/vnpy_ctastrategy](https://github.com/vn
 
 ## 账户和资金处理
 
-浏览器首次使用时生成 UUID，保存在 `localStorage` 的 `coinscope.paper.account-id`。HTTP 请求通过 `X-Paper-Account` 传递该标识。浏览器刷新保留同一虚拟账户；清除本地存储或换浏览器会创建新账户。当前为本机访客账户标识，没有登录认证。
+首版通过 `X-Paper-Account` 传递浏览器保存的匿名 UUID。现行兼容接口使用本站会话中的账户 UUID 确定归属，详见 [登录说明](LOGIN.md#交易接口鉴权)。
 
 账户、持仓、订单和成交持久化在 MySQL 中。创建首个账户时初始化 100000 USDT。`balance` 表示现金余额，`frozen` 表示待成交买单占用的现金，`available=balance-frozen`；`equity` 为现金余额加持仓估值。
 

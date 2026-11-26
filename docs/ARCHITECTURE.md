@@ -1,5 +1,7 @@
 # CoinScope 架构与技术面分析
 
+共享模拟盘、实盘量化和杠杆规则以下按线上运行包说明。源码构建所用的配置见 [项目说明](../README.md#快速启动)。
+
 更新：2026-10-14。本文按当前源代码编写；自选品种在详情页按周期和历史时点计算技术面，市场研究有独立页面，原模型工作台收起。逐文件职责见 [CODE_MAP.md](CODE_MAP.md)。数万个品种的容量、分层结构与迁移见 [DATABASE_DESIGN.md](DATABASE_DESIGN.md)。
 
 ## 1. 当前部署
@@ -16,7 +18,7 @@
 | 数据库容器 | MySQL 8.4 | 宿主机 3307，容器内 3306 | `mysql-data` 持久卷 |
 | 历史数据库容器 | ClickHouse 25.8.33.6 | 仅本机 8123 | `clickhouse-data` 与日志持久卷 |
 | 独立市场研究服务 | 独立 Java API、Python 计算服务，无模拟盘凭据 | API 仅本机 8180；前端按接口分流 | 专用 MySQL `market_research`；同一 ClickHouse 服务中的独立 `coinscope_watchlist` 库 |
-| 上游 | OKX V5 公共 REST / WebSocket 与官方模拟盘私有 REST | 外部行情与模拟交易源 | 模拟盘凭据仅由后端环境变量读取，固定模拟请求头 |
+| 上游 | OKX V5 公共行情与私有交易 REST，金十公开快讯 WebSocket | 公开行情、资讯、模拟盘与实盘交易 | 私有交易分账户配置，凭据由 Java 后端读取 |
 
 当前前端服务是 Vite 开发服务；`npm run build` 会生成 `frontend/dist`，Compose 尚未用 Nginx 等静态服务部署该产物。后端数据库默认仍叫 `stockvision`，Java 包名仍为 `com.stockvision`，产品名为 CoinScope。
 
@@ -51,6 +53,8 @@ flowchart LR
     end
     R[OKX 公共 REST]
     DEMO[OKX 官方模拟盘 REST]
+    REAL[OKX 官方实盘 REST]
+    FLASH[金十公开快讯 WebSocket]
     W[OKX 公共 / business WebSocket]
     V -->|页面资源| B
     B -->|读取行情 / 分页 / 保存推送| V
@@ -59,6 +63,10 @@ flowchart LR
     A -->|报价 / K线 / 资金费率| R
     RA -->|公开指标 / 自选历史回补与追更| R
     A <-->|固定模拟认证 / 实际委托与成交| DEMO
+    A <-->|独立实盘认证 / 委托与成交| REAL
+    FLASH -->|公开快讯推送| A
+    A -->|已认证 SSE| V
+    V -->|快讯首屏和后续快照| B
 ```
 
 WebSocket 数据在浏览器内更新实时图表。服务端通过 OKX REST 保存报价及 K 线，自选历史任务在后台补齐历史和跟进新收盘数据。
@@ -83,13 +91,13 @@ WebSocket 数据在浏览器内更新实时图表。服务端通过 OKX REST 保
 
 市场研究与量化策略的选项随当前账号自选更新，只显示经目录确认开放的 USDT 永续。现货自选可提供经核验的永续候选，不自动建立合约收藏；URL、默认品种和已有实例不向新建列表补入非自选品种，移出自选也不会停止已有实例。P0/P1 使用实际合约 K 线；BTC／ETH 配对模型和高级指标按实际覆盖范围展示。模拟启动仍需核对所选合约规格与模拟盘条件。
 
-量化策略页面 `/quant-strategies` 提供六个官方 Python CTA 模板和五个自定义模板，主流程为 OKX 官方模拟盘实时执行。运行周期为模板支持的 `15m / 1H / 4H`。历史用于预热，新收盘 K 线生成交易信号；页面显示交易所账户、持仓、订单、成交及运行日志。Java 负责私有认证、实际下单和撤单，Python 使用 `EngineType.LIVE` 处理策略回调，不本地撮合成交。未配置密钥时账户金额为空。配置与生命周期见 [QUANT_LIVE_TRADING.md](QUANT_LIVE_TRADING.md)。
+模拟盘量化页 `/quant-strategies` 提供 vn.py CTA 和项目自定义模板。运行周期由各模板限定为 `15m / 1H / 4H` 中的可用周期。实盘量化页 `/quant-real` 供主账号启动固定预设。两套执行链路分开使用交易所凭据、策略实例和委托账本。Java 发起私有账户读取与委托，Python 用 `EngineType.LIVE` 处理已收盘 K 线、实时行情和交易所回执。配置与生命周期见 [量化交易说明](QUANT_LIVE_TRADING.md)。
 
 原 `BacktestingEngine` 与 `/api/quant/backtests` 历史回测接口继续保留，资金模型和结果独立于 OKX 模拟账户；规则见 [QUANT_STRATEGIES.md](QUANT_STRATEGIES.md)。
 
 量化页独立的 `/api/quant/robustness` 使用真实 SWAP 历史和公开合约规格，对当前固定参数检查全区间、连续三段和双倍交易成本。它不读取账户或调用实时策略注册表，复用历史读取及官方撮合，并按实时适配器数量约束处理合约单位。结果包括末仓退出成本和从初始本金开始的日末回撤，方法及限制见 [QUANT_ROBUSTNESS.md](QUANT_ROBUSTNESS.md)。
 
-已实现管理员配置账号密码登录、BCrypt 密码哈希、Cookie 会话与 CSRF 校验；新闻仍为占位页面，真实资金下单尚未实现。预测服务只提供研究结果，官方模拟盘 CTA 策略继续独立执行和记录。
+主账号和访客使用 BCrypt 密码哈希、Cookie 会话及 CSRF 校验。访客可以查看市场资讯并操作共享模拟盘，实盘由主账号管理。预测服务提供独立的研究结果。
 
 ## 3. 代码分层与数据流
 
@@ -195,13 +203,26 @@ flowchart TD
 
 该任务与旧 `crypto_history_import_progress` 完全分离，不恢复 BTC／ETH 已暂停的批量导入。自选的现货与永续、XAUT 与 XAU 使用独立行情键，历史不能混用。
 
-### 官方模拟盘实时策略
+### 市场资讯推送
 
-`QuantLiveWorker` 每轮结束后等待 5 秒，读取官方模拟账户、实时 bid / ask 和新增已收盘 K 线，并把数据传给 Python 策略。执行不依赖浏览器打开；页面轮询只展示结果。仅接受 1 分钟 K 线的旧模板不再运行；Boll 的 15m 输入直接调用原版 15m 回调，避免重复聚合。普通策略不同时用同一组报价生成额外 K 线。
+`Jin10NewsService` 复用一条金十公开快讯 WebSocket。后端接收历史快照和后续增删修订，按快讯 ID 合并并保留最近 50 条。浏览器在首页和 `/news` 通过同源 `EventSource` 接收 `feed` 事件。事件包含连接状态、更新时间和按时间倒序排列的快讯。中断期间页面保留已收到的列表，恢复连接后使用最新快照更新。正文经服务端转换为纯文本并保留段落，原文通过来源链接打开。
 
-`OKXDemoGateway` 的私有请求按 ISO 毫秒 UTC 时间、方法、包含查询的路径和原始 JSON body 做 HMAC-SHA256 / Base64 签名。所有请求的 `x-simulated-trading` 固定为 `1`，域名限定官方 HTTPS，认证不跟随重定向。后端读取三项 `OKX_DEMO_*` 凭据；浏览器及 Python 不接收密钥。
+两个快讯接口使用本站会话，可由已登录访客访问。
 
-启动要求支持逐仓永续的账户模式及 `net_mode`。同一合约限定一个活跃策略并核对历史留仓、外部仓位和挂单。账户合约净仓与该合约策略账本合计对账，实例受管仓位单独计算。所有订单以 `isolated` 提交，平仓单固定 `reduceOnly=true`。
+| 方法 | 路径 | 用途 |
+| --- | --- | --- |
+| GET | `/api/jin10/news?limit=30` | 只读内存快照 |
+| GET | `/api/jin10/news/stream?limit=30` | SSE 首屏快照、状态及后续快讯 |
+
+SSE 响应禁用缓存。部署代理时保留流式转发，允许在单个连接内逐条发送事件。
+
+### 实时量化策略
+
+`QuantLiveWorker` 在各环境每轮结束后等待 5 秒，读取交易所账户、实时买卖一档和新增已收盘 K 线，并传给 Python 策略。后台独立于浏览器执行。布林通道把所选 15m 或 4H 已收盘 K 线交给原版信号回调。
+
+`OkxTradingGateway` 通过 HMAC-SHA256 签名发起官方 HTTPS 请求。后端分别读取 `OKX_DEMO_*` 和 `OKX_REAL_*`，模拟盘固定使用 `x-simulated-trading: 1`。Python 与浏览器处理策略输入及交易回执。
+
+启动要求支持逐仓永续的账户模式及 `net_mode`。同一环境中每个合约限定一个活跃策略。后台核对净仓、挂单和策略账本，再发送逐仓限价只挂单。平仓单固定 `reduceOnly=true`。每笔开仓前回读 OKX 的逐仓杠杆，超过 20 倍或无法确认时拦截该笔开仓。
 
 客户端 UUID 委托归属在 HTTP 下单之前写入 `quant_live_order`。查询不确定时不换 ID 重发；委托接受后查询真实状态，按实际累计成交和均价计算官方回调的增量成交。策略外挂单或持续的持仓不一致会停止实例。
 
@@ -259,7 +280,7 @@ K 线已采用 MySQL + ClickHouse 分层结构：
 
 业务接口使用登录会话。推送保存接口校验数量、品种、周期、时间和价格，但不能证明浏览器转发的数据一定来自交易所。预测正式数据采集宜由后端直接接收上游，避免依赖浏览器作为可信输入。
 
-量化接口为 `GET /api/quant/templates`、`GET /api/quant/live/state`、`POST /api/quant/live/sessions`、`POST /api/quant/live/sessions/{sessionId}/stop`；实时请求携带浏览器实例标识 `X-Paper-Account`。只读 `GET /api/quant/live/instruments/{instId}` 返回所选真实 USDT 永续规格，不读取账户或携带私有凭据。所有实例实际共用后端配置的 OKX 模拟账户，浏览器标识不是交易所认证。历史回测 API `POST /api/quant/backtests` 保留。账户 `equity` 取 USDT 明细，美元口径 `totalEq` 单列为 `totalEquityUsd`；未提供数值保持空值。
+量化 API 按环境使用 `/api/quant/live` 和 `/api/quant/real`。服务端根据登录会话和权限分配账本归属。公开合约规格通过 `GET /api/quant/live/instruments/{instId}` 读取，历史回测通过 `POST /api/quant/backtests` 执行。账户 `equity` 取 USDT 明细，`totalEquityUsd` 取交易所的美元口径 `totalEq`。完整路径见 [量化接口](QUANT_LIVE_TRADING.md#api)。
 
 ## 6. 自选技术面与保留的研究模块
 
@@ -289,9 +310,9 @@ API 前缀 `/api/prediction`，提供 `/state`、`/strategies`、`/data/sync`、
 ## 7. 维护与运行
 
 - 普通启动：`docker compose up --build`。Docker Hub不可达时可复用缓存镜像和本机Maven缓存离线编译，再通过 `backend/Dockerfile.runtime` 包装JAR。
-- 修改前端源码后若容器中的Vite没有更新缓存，可 `docker compose restart frontend`。
+- 生产前端镜像使用构建后的静态资源。更新前端源码时重新构建部署的前端镜像。
 - 停止服务可用 `docker compose down`，保留持久卷。不要用删除卷的命令停止带历史数据的环境。
-- 修改模拟盘 `.env` 凭据后使用 `docker compose up -d --no-deps --force-recreate backend` 重新注入环境；服务重启会停止旧运行并清理自身挂单，已成交持仓保留。
+- 修改量化凭据后使用 `docker compose up -d --no-deps --force-recreate backend` 重新注入环境。更新前先核对仓位、挂单与策略上下文。Java 重启后按运行快照及交易所状态核对恢复，已成交持仓保留。见 [停机与恢复规则](QUANT_LIVE_TRADING.md#停止重启与记录)。
 - 保存队列和行情显示是不同状态；行情仍在更新不等于数据库已经成功保存，页面保存失败提示需单独看。
 - 当前尚未保存完整订单簿、逐笔成交历史或每一个报价tick。需要这些特征时先设计新采集与存储，不从最新快照伪造历史。
 

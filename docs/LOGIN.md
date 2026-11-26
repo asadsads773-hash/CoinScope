@@ -9,6 +9,7 @@ CoinScope 仅提供本站账号密码登录，账号由管理员通过环境变�
 ```dotenv
 AUTH_BOOTSTRAP_USERNAME=admin
 AUTH_BOOTSTRAP_PASSWORD=替换为自己生成的强密码
+AUTH_GUEST_PASSWORD=
 AUTH_COOKIE_SECURE=false
 ```
 
@@ -24,6 +25,8 @@ docker compose up --build -d
 
 初始账号在数据库中保存稳定的账户 UUID 和 BCrypt 密码哈希。保留 `.env` 中的配置可在服务重建时复用同一账号；修改同名账号的密码并重新创建后端会更新密码哈希，并撤销该账号的旧会话。更换用户名会创建另一个账号，原账号不会自动删除。
 
+支持共享模拟盘的发布版可通过 `AUTH_GUEST_PASSWORD` 启用 `guest`。重新创建后端后，访客可以查看行情、K 线、市场资讯、市场研究和默认自选，也可以启动和停止共享的 OKX 模拟盘策略、确认空仓、回测和进行稳健性验证。实盘页面和接口仅向主账号开放。清空访客密码并重新创建后端会停用访客并撤销其会话。
+
 ```powershell
 # 编辑 .env 中的密码后，重新创建后端；仅 restart 不会加载新的容器环境变量。
 docker compose up -d --force-recreate backend
@@ -36,8 +39,8 @@ docker compose up -d --force-recreate backend
 - Cookie 中只有会话标识。用户信息和会话状态存于服务端 MySQL；前端仅在内存中保存当前用户和 CSRF 令牌，不在 localStorage 保存登录凭证或密码。
 - 所有业务 `/api/**` 接口要求登录。写请求（包括登录和退出）要求 CSRF 令牌；未登录或会话失效时回到登录页，并保留站内返回路径。
 - 交易及自选账户由服务端登录身份确定，客户端自填 `X-Paper-Account` 或旧匿名 Cookie 不能切换到其他账户。
-- 服务器只配置一组 OKX 模拟盘凭据。读取其私有余额、持仓、委托，以及启动或停止实时策略，另要求交易权限：仅当前 `AUTH_BOOTSTRAP_USERNAME` 对应的操作账号可用。保留在数据库里的旧账号仍可登录，但不会自动继承该凭据的使用权。未配置操作账号时交易权限默认关闭。
-- `/api/auth/session` 和登录响应的 `user` 包含 `canTrade`。权限按当前服务端配置逐次判断，旧 Cookie 会话仍适用；前端隐藏按钮不能替代后端检查。更换操作账号后，旧会话中的历史角色不能继续授权，原账号策略也不会被自动转移或停止。
+- 主账号与访客共用一组 OKX 模拟盘凭据和同一个模拟盘策略账本。访客可以操作主账号的模拟盘实例。保留在数据库里的其他旧账号使用原有权限。未配置主账号时，模拟盘操作权限关闭。
+- `/api/auth/session` 的 `canTradeDemo` 表示模拟盘操作权限，`canTrade` 表示主账号的实盘权限。访客在自选等普通页面仍为只读（`readOnly`）。服务端随请求校验权限和会话身份。
 - 自选浏览器缓存按登录账户分区。旧访客数据库中的自选、模拟账本及量化实例保留在原账户下，不自动按客户端 UUID 认领；登录功能不会自动停止或认领原访客实例。
 
 HTTPS 部署时设置 `AUTH_COOKIE_SECURE=true` 并重新创建所有后端。浏览器和 API 使用同一站点，通过现有 `/api` 代理访问；本地 HTTP 开发保持 `false`。
@@ -59,7 +62,7 @@ AUTH_DATASOURCE_PASSWORD=填写该库的数据库密码
 docker compose -f compose.yaml -f compose.market-research.yaml up --build -d
 ```
 
-上述 `--build` 会同时从当前源码重建主后端和研究后端；单独复制旧研究镜像不会包含登录模块。`AUTH_BOOTSTRAP_*` 密码变化时应同时重新创建两个后端，避免旧配置覆盖密码。
+上述 `--build` 会同时从当前源码重建主后端和研究后端；单独复制旧研究镜像不会包含登录模块。`AUTH_BOOTSTRAP_*` 或 `AUTH_GUEST_PASSWORD` 变化时应同时重新创建两个后端，避免旧配置覆盖密码。
 
 ## 接口
 
@@ -85,9 +88,10 @@ docker compose -f compose.yaml -f compose.market-research.yaml up --build -d
 | `GET /api/paper-trading/state` | 当前会话账户的本地模拟账本 | 客户端账户头不能切换身份 |
 | `POST /api/paper-trading/orders` | 当前会话账户下单 | 当前会话 CSRF |
 | `POST /api/paper-trading/orders/{orderId}/cancel` | 只能撤销当前账户订单，其他账户返回 404 | 当前会话 CSRF |
-| `GET /api/quant/live/state` | 服务器配置的 OKX 模拟盘私有账户 | 交易权限 |
-| `POST /api/quant/live/sessions` | 策略归属当前会话账户 | 交易权限及当前会话 CSRF |
-| `POST /api/quant/live/sessions/{sessionId}/stop` | 只能停止当前账户实例，其他账户返回 404 | 交易权限及当前会话 CSRF |
+| `GET /api/jin10/news`、`GET /api/jin10/news/stream` | 已登录账号可读取快讯快照和事件流，含访客 | 同源会话 Cookie |
+| `GET /api/quant/live/state`、`GET /api/quant/live/watchlist`、`GET /api/quant/live/leverage/{instId}` | 共享模拟盘及主账号的策略选品 | 模拟盘操作权限 |
+| `POST /api/quant/live/sessions`、`POST /api/quant/live/sessions/{sessionId}/stop`、`POST /api/quant/live/reconciliation/{instId}/confirm-flat` | 主账号和访客操作同一套模拟盘实例账本 | 模拟盘操作权限及当前会话 CSRF |
+| `GET /api/quant/real/account`、`GET /api/quant/real/state` 及实盘策略写接口 | 独立实盘，只向主账号开放 | 实盘权限，写请求要求当前会话 CSRF |
 | `GET /api/quant/live/instruments/{instId}` | 所有已登录账号均可读取公开合约规格 | 不读取交易账户或启动策略 |
 | `/api/quant/templates`、`/research`、`/backtests`、`/robustness` | 所有账号均须登录 | POST 研究／回测请求也要求当前会话 CSRF |
 
