@@ -324,6 +324,20 @@ input::placeholder { color: var(--faint); }
 .workspace-placeholder > p { margin: 0; color: var(--muted); font-size: 14px; line-height: 1.8; }
 .placeholder-note { display: flex; align-items: flex-start; gap: 9px; padding: 14px 0; color: var(--muted); font-size: 13px; line-height: 1.7; }
 .placeholder-note svg { width: 18px; height: 18px; flex: 0 0 auto; margin-top: 2px; }
+.news-panel { padding: 18px 20px 10px; }
+.news-meta { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 4px 10px; min-width: 0; }
+.news-updated { color: var(--muted); font: 12px var(--mono); white-space: nowrap; }
+.news-list { display: grid; margin: 10px 0 0; padding: 0; list-style: none; }
+.news-item { display: grid; grid-template-columns: 86px minmax(0, 1fr); gap: 14px; padding: 13px 0; border-top: 1px solid var(--line); }
+.news-time { padding-top: 2px; color: var(--muted); font: 12px/1.6 var(--mono); white-space: nowrap; }
+.news-body { display: grid; gap: 5px; min-width: 0; }
+.news-title { display: flex; align-items: baseline; gap: 7px; margin: 0; color: var(--ink); font-size: 14px; font-weight: 600; line-height: 1.6; overflow-wrap: anywhere; }
+.news-text { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.72; white-space: pre-wrap; overflow-wrap: anywhere; }
+.news-source { justify-self: start; color: var(--green); font-size: 12px; text-decoration: underline; text-underline-offset: 2px; }
+.news-badge { display: inline-flex; align-items: center; height: 18px; padding: 0 6px; flex: 0 0 auto; color: var(--red); background: var(--red-soft); border: 1px solid color-mix(in srgb, var(--red) 22%, var(--surface)); border-radius: 4px; font-size: 11px; font-weight: 600; }
+.news-state { display: grid; gap: 6px; justify-items: start; padding: 22px 0 26px; border-top: 1px solid var(--line); }
+.news-state strong { font-size: 14px; }
+.news-state span { color: var(--muted); font-size: 13px; }
 @media (max-width: 1180px) {
   .sidebar { width: 188px; padding-right: 10px; padding-left: 10px; }
   .main-column { margin-left: 188px; }

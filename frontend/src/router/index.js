@@ -14,7 +14,7 @@ const router = createRouter({
     { path: '/market-research', name: 'market-research', component: () => import('../views/MarketResearchView.vue'), meta: { label: '市场研究' } },
     { path: '/paper-trading', name: 'paper-trading', redirect: { name: 'watchlist' } },
     { path: '/quant-strategies', name: 'quant-strategies', component: () => import('../views/QuantStrategiesView.vue'), meta: { label: '量化策略' } },
-    { path: '/news', name: 'news', component: () => import('../views/WorkspaceView.vue'), meta: { label: '市场资讯', section: 'news' } },
+    { path: '/news', name: 'news', component: () => import('../views/NewsView.vue'), meta: { label: '市场资讯' } },
     { path: '/profile', name: 'profile', component: () => import('../views/WorkspaceView.vue'), meta: { label: '个人中心', section: 'profile' } },
   ],
   scrollBehavior: (to, from, savedPosition) => {

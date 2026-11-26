@@ -6,6 +6,7 @@ import MarketChart from '../components/MarketChart.vue'
 import QuoteTable from '../components/QuoteTable.vue'
 import InstrumentTypeSwitch from '../components/InstrumentTypeSwitch.vue'
 import MarketActivity from '../components/MarketActivity.vue'
+import MarketNews from '../components/MarketNews.vue'
 import { useMarketStore } from '../stores/market'
 import { useTickerPolling } from '../composables/useTickerPolling'
 import { money, signed } from '../utils/format'
@@ -127,5 +128,9 @@ async function followInstrument(item) {
     </section>
 
     <section class="section-block terminal-watchlist"><div class="section-heading"><div><h2>关注行情 <span class="table-count">3</span></h2></div><button class="text-action" @click="router.push('/watchlist')">管理自选 <AppIcon name="arrowRight" /></button></div><div class="panel table-panel"><QuoteTable :inst-ids="overviewIds" :tickers="market.tickers" :loading="market.loading" :error="market.error" /></div></section>
+
+    <section class="section-block terminal-news" aria-label="市场资讯">
+      <MarketNews />
+    </section>
   </div>
 </template>

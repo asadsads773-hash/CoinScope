@@ -48,6 +48,7 @@ public class AuthSecurityConfiguration {
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers("/api/auth/session", "/api/auth/login", "/actuator/health", "/error").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/quant/live/instruments/*").authenticated()
+                        .requestMatchers(HttpMethod.GET, "/api/jin10/news", "/api/jin10/news/stream").authenticated()
                         // Evaluate current configuration even for JDBC sessions created before trading roles existed.
                         .requestMatchers("/api/quant/live/**").access((authentication, context) ->
                                 new AuthorizationDecision(trading.canTrade(authentication.get())))
