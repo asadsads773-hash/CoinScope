@@ -23,10 +23,20 @@ const navGroups = [
     { label: '市场研究', to: '/market-research', icon: 'chart' },
   ] },
   { title: '投资练习', items: [
-    { label: '量化策略', to: '/quant-strategies', icon: 'command' },
-    { label: '市场资讯', to: '/news', icon: 'compass', badge: '即将开放' },
+    { label: '模拟盘量化', to: '/quant-strategies', icon: 'command' },
+    { label: '候选策略', to: '/quant-candidates', icon: 'chart' },
+    { label: '市场资讯', to: '/news', icon: 'compass' },
+  ] },
+  { title: '实盘', items: [
+    { label: '实盘量化', to: '/quant-real', icon: 'chart' },
+  ] },
+  { title: '系统', operatorOnly: true, items: [
+    { label: 'AI 服务', to: '/system/llm', icon: 'settings' },
   ] },
 ]
+const visibleNavGroups = computed(() => navGroups.filter(group =>
+  (!group.operatorOnly || currentUser.value?.canTrade === true)
+  && (!currentUser.value?.readOnly || group.title !== '实盘')))
 const pageTitle = computed(() => route.meta.label || '总览')
 
 async function signOut() {
@@ -84,13 +94,16 @@ onBeforeUnmount(() => document.removeEventListener('keydown', focusSearch))
     <a class="skip-link" href="#main-content">跳转到主要内容</a>
     <aside class="sidebar">
       <div class="sidebar-brand-row">
-        <button class="mobile-account-exit" type="button" :title="`退出账号 ${currentUser.username}`" :disabled="signingOut" @click="signOut">{{ signingOut ? '退出中…' : '退出' }}</button>
-        <button class="mobile-search-toggle" type="button" :aria-label="mobileSearchOpen ? '收起搜索' : '展开搜索'" :aria-expanded="mobileSearchOpen" aria-controls="app-search-bar" @click="toggleMobileSearch"><AppIcon :name="mobileSearchOpen ? 'close' : 'search'" /></button>
+        <div class="brand"><img src="/favicon.svg" width="32" height="32" alt="" /><span class="brand-name">CoinScope</span></div>
+        <div class="mobile-shell-actions">
+          <button class="mobile-account-exit" type="button" :title="`退出账号 ${currentUser.username}`" :disabled="signingOut" @click="signOut">{{ signingOut ? '退出中…' : '退出' }}</button>
+          <button class="mobile-search-toggle" type="button" :aria-label="mobileSearchOpen ? '收起搜索' : '展开搜索'" :aria-expanded="mobileSearchOpen" aria-controls="app-search-bar" @click="toggleMobileSearch"><AppIcon :name="mobileSearchOpen ? 'close' : 'search'" /></button>
+        </div>
       </div>
       <p v-if="signoutError" class="mobile-account-error" role="alert">{{ signoutError }}</p>
       <div class="sidebar-divider"></div>
       <nav aria-label="主导航">
-        <section v-for="group in navGroups" :key="group.title" class="nav-group">
+        <section v-for="group in visibleNavGroups" :key="group.title" class="nav-group">
           <div class="nav-heading">{{ group.title }}</div>
           <RouterLink v-for="item in group.items" :key="item.to" :to="item.to" class="nav-link" :class="{ 'nav-link-pending': item.badge }">
             <AppIcon :name="item.icon" />
@@ -101,8 +114,8 @@ onBeforeUnmount(() => document.removeEventListener('keydown', focusSearch))
       </nav>
       <div class="sidebar-bottom">
         <RouterLink to="/profile" class="profile-link">
-
-          <span class="profile-copy"><strong>{{ currentUser.username }}</strong><small>已登录</small></span>
+          <span class="profile-avatar" aria-hidden="true">{{ accountInitials }}</span>
+          <span class="profile-copy"><strong>{{ currentUser.username }}</strong><small>{{ currentUser.canTradeDemo && currentUser.readOnly ? '模拟盘访客' : currentUser.readOnly ? '只读访客' : '已登录' }}</small></span>
           <AppIcon name="chevronDown" />
         </RouterLink>
         <button class="profile-signout" type="button" :disabled="signingOut" @click="signOut">{{ signingOut ? '正在退出…' : '退出登录' }}</button>

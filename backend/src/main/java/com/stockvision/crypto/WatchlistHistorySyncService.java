@@ -49,10 +49,7 @@ public class WatchlistHistorySyncService {
     }
     private void runOnePage() {
         try {
-            long now = clock.millis();
-            List<WatchlistHistoryJobStore.Job> jobs = store.activeJobs().stream().filter(job -> job.retryAt() <= now).toList();
-            WatchlistHistoryJobStore.Job selected = jobs.stream().filter(job -> job.liveCursor() != null || job.nextLiveAt() <= now).findFirst()
-                    .orElseGet(() -> jobs.stream().filter(job -> !job.backfillComplete()).findFirst().orElse(null));
+            WatchlistHistoryJobStore.Job selected = store.nextJob(clock.millis());
             if (selected != null) sync(selected);
         } catch (RuntimeException ignored) {
             // The guarded page records failures only while it still owns the current checkpoint.

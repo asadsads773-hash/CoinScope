@@ -1,0 +1,5 @@
+ARG QUANT_BASE=real-time-quotes-quant:latest
+FROM ${QUANT_BASE}
+ENV OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
+COPY btc_monthly_market.py btc_monthly_4h.py btc_monthly_review.py btc_monthly_plan.json llm_gateway.py /app/
+CMD ["python", "-m", "btc_monthly_review", "--state", "/observe"]

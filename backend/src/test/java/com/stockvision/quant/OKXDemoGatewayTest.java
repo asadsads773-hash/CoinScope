@@ -10,6 +10,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.sun.net.httpserver.HttpServer;
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
+import java.math.BigDecimal;
 import java.net.InetSocketAddress;
 import java.net.Proxy;
 import java.net.ServerSocket;
@@ -229,6 +230,20 @@ class OKXDemoGatewayTest {
         assertEquals(400,error(()->gateway.incomeBills(100,200,"x&secret=bad")).getStatusCode().value());
     }
 
+    @Test void leverageUsesTheSignedDemoSwapAccountContract() throws Exception {
+        String leverage = "{\"instId\":\"BTC-USDT-SWAP\",\"mgnMode\":\"isolated\",\"posSide\":\"net\",\"lever\":\"3\"}";
+        reply("GET", "/api/v5/account/leverage-info?instId=" + INST + "&mgnMode=isolated", success(leverage));
+        reply("POST", "/api/v5/account/set-leverage", success(leverage));
+        assertEquals(new BigDecimal("3"), gateway.isolatedLeverage(INST));
+        gateway.setIsolatedLeverage(INST, new BigDecimal("3.00"));
+        JsonNode body = mapper.readTree(requests.get(1).body());
+        assertEquals(mapper.createObjectNode().put("instId", INST).put("mgnMode", "isolated").put("lever", "3"), body);
+        for (Request request : requests) {
+            assertEquals("1", request.header("x-simulated-trading"));
+            assertEquals(sign(request), request.header("OK-ACCESS-SIGN"));
+        }
+    }
+
     @Test void placementSignsExactBodyAndConfirmsActualFillWithSeparateQuery() throws Exception {
         missing(); spec(); config("net_mode", "2");
         reply("POST", "/api/v5/trade/order", success("{\"ordId\":\"9988\",\"clOrdId\":\"" + CLID + "\",\"sCode\":\"0\"}"));
@@ -251,6 +266,29 @@ class OKXDemoGatewayTest {
         assertNull(requests.get(1).header("OK-ACCESS-KEY"), "Public metadata must not receive credentials");
     }
 
+    @Test void realGatewayUsesProductionCredentialsAndPlacesOnlyIsolatedMakerOrders() throws Exception {
+        var transport = HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER).build();
+        var real = new OkxTradingGateway(mapper, transport, transport, baseUrl, "fixture-real-key", SECRET,
+                "fixture-real-passphrase", CLOCK, true, OkxTradingEnvironment.REAL);
+        missing(); spec();
+        reply("GET", "/api/v5/account/config", success("{\"posMode\":\"net_mode\",\"acctLv\":\"2\",\"perm\":\"read_only,trade\"}"));
+        reply("POST", "/api/v5/trade/order", success("{\"ordId\":\"9988\",\"sCode\":\"0\"}"));
+        reply("GET", LOOKUP, success(order("live", "0", "").replace("\"buy\"", "\"sell\"").replace("\"false\"", "\"true\"")));
+        var placed = real.place(intent().put("direction", "SHORT").put("offset", "CLOSE"));
+        assertEquals("OKX_REAL", placed.path("gatewayName").asText());
+        assertEquals("NOTTRADED", placed.path("status").asText());
+        assertEquals(5, requests.size());
+        assertTrue(requests.stream().allMatch(r -> r.header("x-simulated-trading") == null));
+        var post = requests.get(3);
+        assertEquals("fixture-real-key", post.header("OK-ACCESS-KEY"));
+        assertNull(requests.get(1).header("OK-ACCESS-KEY"));
+        var body = mapper.readTree(post.body());
+        assertEquals("isolated", body.path("tdMode").asText());
+        assertEquals("post_only", body.path("ordType").asText());
+        assertTrue(body.path("reduceOnly").asBoolean());
+        assertEquals("net", body.path("posSide").asText());
+    }
+
     @Test void rejectsMarketPlacementAndMissingLimitPriceBeforeAnyHttp() {
         ObjectNode market = intent().put("type", "MARKET");
         ObjectNode missingPrice = intent();
@@ -263,6 +301,22 @@ class OKXDemoGatewayTest {
     @Test void previousMarketOrdersRemainReadable() {
         reply("GET", LOOKUP, success(order("filled", "1", "100.5").replace("\"post_only\"", "\"market\"")));
         assertEquals("MARKET", gateway.order(INST, UUID).path("type").asText());
+    }
+
+    @Test void protectionUsesSignedDemoIocAndReadsTheExchangePartialFill() throws Exception {
+        missing(); spec(); config("net_mode", "2");
+        reply("POST", "/api/v5/trade/order", success("{\"ordId\":\"9988\",\"sCode\":\"0\"}"));
+        reply("GET", LOOKUP, success(order("canceled", "0.5", "100.5")
+                .replace("\"post_only\"", "\"ioc\"").replace("\"buy\"", "\"sell\"").replace("\"false\"", "\"true\"")));
+        var result = gateway.placeProtectiveClose(intent().put("direction", "SHORT").put("offset", "CLOSE"));
+        assertEquals("CANCELLED", result.path("status").asText());
+        assertEquals(0, new BigDecimal("0.5").compareTo(result.path("traded").decimalValue()));
+        var post = requests.get(3);
+        var body = mapper.readTree(post.body());
+        assertEquals("1", post.header("x-simulated-trading"));
+        assertEquals(sign(post), post.header("OK-ACCESS-SIGN"));
+        assertEquals("ioc", body.path("ordType").asText());
+        assertTrue(body.path("reduceOnly").asBoolean());
     }
     @Test void acceptedPostFollowedByMissingDetailIsUncertainInsteadOfRejected() {
         missing();spec();config("net_mode","2");

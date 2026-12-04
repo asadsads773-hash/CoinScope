@@ -1,0 +1,156 @@
+{
+  "instId": "BTC-USDT-SWAP",
+  "bar": "4H",
+  "from": "2026-09-05T04:00:00+00:00",
+  "to": "2026-11-28T04:00:00+00:00",
+  "asOf": "2026-11-28T06:09:57.138000+00:00",
+  "windowBars": 168,
+  "targetNotionalUsdt": 100,
+  "baseCostBps": 7,
+  "stressCostBps": 14,
+  "fundingEvents": 252,
+  "engine": {
+    "name": "vn.py CTA",
+    "version": "4.5.0",
+    "ctaVersion": "1.5.0",
+    "ctaCommit": "7a8768de9784dda35a7b261a7ade1dbfbff50919"
+  },
+  "inputSha256": "e71ba10d7e479f0b8beb9921b6cbe25f5affd5e9bd20d6549df854f05c41fa63",
+  "scenarios": [
+    {
+      "templateId": "ema-cross",
+      "name": "EMA 双均线策略",
+      "parameters": {},
+      "positiveWindows": 1,
+      "closedTrades": 5,
+      "stressNetUsdt": 13.051156,
+      "drawdownUsdt": 10.565999,
+      "paperEligible": false,
+      "latestNetUsdt": 20.8345,
+      "latestClosedTrades": 0
+    },
+    {
+      "templateId": "zscore-reversion",
+      "name": "Z-score 均值回归",
+      "parameters": {},
+      "positiveWindows": 1,
+      "closedTrades": 26,
+      "stressNetUsdt": 3.178885,
+      "drawdownUsdt": 6.056012,
+      "paperEligible": false,
+      "latestNetUsdt": -0.299273,
+      "latestClosedTrades": 9
+    },
+    {
+      "templateId": "double-ma",
+      "name": "双均线策略",
+      "parameters": {
+        "fast_window": 20,
+        "slow_window": 99
+      },
+      "positiveWindows": 1,
+      "closedTrades": 3,
+      "stressNetUsdt": 2.261896,
+      "drawdownUsdt": 8.348426,
+      "paperEligible": false,
+      "latestNetUsdt": 0.0,
+      "latestClosedTrades": 0
+    },
+    {
+      "templateId": "squeeze",
+      "name": "波动率挤压突破",
+      "parameters": {},
+      "positiveWindows": 1,
+      "closedTrades": 16,
+      "stressNetUsdt": -6.034522,
+      "drawdownUsdt": 4.99919,
+      "paperEligible": false,
+      "latestNetUsdt": 0.933362,
+      "latestClosedTrades": 6
+    },
+    {
+      "templateId": "boll-channel",
+      "name": "布林通道策略",
+      "parameters": {},
+      "positiveWindows": 1,
+      "closedTrades": 7,
+      "stressNetUsdt": -6.822494,
+      "drawdownUsdt": 14.347884,
+      "paperEligible": false,
+      "latestNetUsdt": 2.604023,
+      "latestClosedTrades": 3
+    },
+    {
+      "templateId": "supertrend",
+      "name": "Supertrend 趋势策略",
+      "parameters": {},
+      "positiveWindows": 2,
+      "closedTrades": 12,
+      "stressNetUsdt": -8.023983,
+      "drawdownUsdt": 11.822923,
+      "paperEligible": false,
+      "latestNetUsdt": 2.28983,
+      "latestClosedTrades": 3
+    },
+    {
+      "templateId": "turtle-signal",
+      "name": "海龟信号策略",
+      "parameters": {},
+      "positiveWindows": 1,
+      "closedTrades": 19,
+      "stressNetUsdt": -8.78463,
+      "drawdownUsdt": 41.294464,
+      "paperEligible": false,
+      "latestNetUsdt": 29.343452,
+      "latestClosedTrades": 4
+    },
+    {
+      "templateId": "adx-regime",
+      "name": "ADX 市场状态路由",
+      "parameters": {},
+      "positiveWindows": 0,
+      "closedTrades": 46,
+      "stressNetUsdt": -12.718943,
+      "drawdownUsdt": 11.985311,
+      "paperEligible": false,
+      "latestNetUsdt": -0.587424,
+      "latestClosedTrades": 12
+    },
+    {
+      "templateId": "tsmom",
+      "name": "时序动量策略",
+      "parameters": {},
+      "positiveWindows": 0,
+      "closedTrades": 49,
+      "stressNetUsdt": -21.298028,
+      "drawdownUsdt": 16.406461,
+      "paperEligible": false,
+      "latestNetUsdt": -1.711136,
+      "latestClosedTrades": 14
+    },
+    {
+      "templateId": "atr-rsi",
+      "name": "ATR / RSI 策略",
+      "parameters": {},
+      "positiveWindows": 0,
+      "closedTrades": 69,
+      "stressNetUsdt": -32.062312,
+      "drawdownUsdt": 13.297089,
+      "paperEligible": false,
+      "latestNetUsdt": -12.836327,
+      "latestClosedTrades": 24
+    },
+    {
+      "templateId": "dual-thrust",
+      "name": "Dual Thrust 策略",
+      "parameters": {},
+      "positiveWindows": 0,
+      "closedTrades": 57,
+      "stressNetUsdt": -33.507861,
+      "drawdownUsdt": 14.079787,
+      "paperEligible": false,
+      "latestNetUsdt": -12.321975,
+      "latestClosedTrades": 18
+    }
+  ]
+}

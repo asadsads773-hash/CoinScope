@@ -7,6 +7,7 @@ This is a diagnostic, not a parameter search or an independent OOS experiment.
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, ROUND_DOWN, ROUND_HALF_UP
+from functools import partial
 import hashlib
 import json
 import math
@@ -93,7 +94,7 @@ def _drawdown(balances, capital):
     return maximum
 
 
-def summarize(result, capital, size, rate, slippage_bps, last_price, interval_seconds):
+def summarize(result, capital, size, rate, slippage_bps, last_price, interval_seconds, funding_by_day=None):
     """Mark to market and reserve an explicit terminal exit cost, without a fake fill."""
     costs = defaultdict(float)
     position, completed, traded_notional = 0.0, 0, 0.0
@@ -112,24 +113,28 @@ def summarize(result, capital, size, rate, slippage_bps, last_price, interval_se
     exit_notional = abs(position) * size * last_price
     exit_cost = exit_notional * (rate + slippage_bps / 10000)
     costs[result["equity"][-1]["date"]] += exit_cost
-    cumulative = 0.0
+    cumulative = carry = 0.0
+    funding_by_day = funding_by_day or {}
     base_balances, stress_balances = [], []
     for row in result["equity"]:
         cumulative += costs[row["date"]]
-        base_balances.append(row["balance"] - cumulative)
-        stress_balances.append(row["balance"] - 2 * cumulative)
+        carry += funding_by_day.get(row["date"], 0.0)
+        base_balances.append(row["balance"] - cumulative + carry)
+        stress_balances.append(row["balance"] - 2 * cumulative + carry)
     start = datetime.fromisoformat(result["data"]["start"])
     end = datetime.fromisoformat(result["data"]["end"]) + timedelta(seconds=interval_seconds)
     gross_pnl = result["equity"][-1]["balance"] - capital
     evaluated_notional = traded_notional + exit_notional
     # A signed, same-fills threshold, not an estimate of actual execution costs.
     # A losing gross path has a negative threshold; no exposure has no threshold.
-    break_even_bps = gross_pnl / evaluated_notional * 10000 if evaluated_notional else None
+    break_even_bps = (gross_pnl + carry) / evaluated_notional * 10000 if evaluated_notional else None
     return {"start": start.isoformat(), "end": end.isoformat(),
             "tradingDays": (end - start).total_seconds() / 86400,
             "fillCount": len(result["trades"]), "closedTradeCount": completed,
             "netReturnPercent": (base_balances[-1] / capital - 1) * 100,
             "stressReturnPercent": (stress_balances[-1] / capital - 1) * 100,
+            "netPnl": base_balances[-1] - capital, "stressNetPnl": stress_balances[-1] - capital,
+            "fundingPnl": carry,
             "maxDrawdownPercent": _drawdown(base_balances, capital),
             "stressMaxDrawdownPercent": _drawdown(stress_balances, capital),
             "minimumBalance": min([capital] + stress_balances),
@@ -166,7 +171,25 @@ def assess(segments, baseline=None):
     return {"status": status, "reasons": reasons}
 
 
-def run_robustness(payload):
+def funding_cashflows(trades, bars, size, interval_seconds, funding):
+    changes = defaultdict(float)
+    for trade in trades:
+        stamp = int(datetime.fromisoformat(trade["datetime"]).timestamp())
+        changes[stamp] += trade["volume"] * (1 if trade["direction"] == "LONG" else -1)
+    rates = defaultdict(list)
+    for stamp, rate in funding:
+        rates[stamp // interval_seconds * interval_seconds].append(rate)
+    position = 0.0
+    daily = defaultdict(float)
+    for bar in bars:
+        stamp = int(bar.datetime.timestamp())
+        if stamp in rates:
+            daily[bar.datetime.date().isoformat()] -= position * size * bar.open_price * sum(rates[stamp])
+        position += changes[stamp]
+    return daily
+
+
+def run_robustness(payload, *, engine_type=ContractDatasetEngine, shared_warmup=None, strategy_class=None, funding=()):
     if not isinstance(payload, dict):
         raise InputError("稳健性验证请求必须为 JSON 对象。")
     unit = number(payload.get("unitVolume", 1), "每策略单位张数", .00000001, 100)
@@ -192,20 +215,24 @@ def run_robustness(payload):
     spec, bars, settings = validate(prepared, valid_swap)
     if payload["templateId"] == "test-strategy":
         raise InputError("委托测试模板用于流程演示，不参与收益稳健性验证。")
-    warmup = warmup_count(spec, payload["bar"])
+    warmup = max(warmup_count(spec, payload["bar"]), shared_warmup or 0)
+    if strategy_class is not None:
+        spec = {**spec, "class": strategy_class}
     if len(bars) - warmup < 300:
         raise InputError("分成三段后每段至少需要 100 根交易 K 线，请增加数据量或更换周期。", 422)
     now = datetime.now(timezone.utc)
     if bars[-1].datetime + timedelta(seconds=INTERVALS[payload["bar"]]) > now:
         raise InputError("稳健性验证只接受已经结束的时间桶。", 422)
     settings["size"] = meta["ctVal"] * unit
-    factory = lambda earlier: ContractDatasetEngine(earlier, unit, meta["lotSz"], meta["minSz"])
+    factory = partial(engine_type, unit=unit, lot=meta["lotSz"], minimum=meta["minSz"])
 
     def evaluate(first, last):
         selected = bars[first - warmup:last]
         result = _run_validated(prepared, spec, selected, settings, warmup, factory)
+        interval = INTERVALS[payload["bar"]]
+        carry = funding_cashflows(result["trades"], bars[first:last], settings["size"], interval, funding) if funding else None
         return summarize(result, settings["capital"], settings["size"], rate, slippage,
-                         selected[-1].close_price, INTERVALS[payload["bar"]])
+                         selected[-1].close_price, interval, carry)
 
     baseline = evaluate(warmup, len(bars))
     segments = []
@@ -218,7 +245,7 @@ def run_robustness(payload):
                    "unitVolume": unit, "contractSize": meta["ctVal"], "parameters": settings["parameters"]}
     digest = hashlib.sha256(json.dumps({"templateId": payload["templateId"], "bar": payload["bar"],
                                       "candles": payload["candles"], "settings": assumptions,
-                                      "instrument": instrument}, sort_keys=True,
+                                      "instrument": instrument, **({"funding": funding} if funding else {})}, sort_keys=True,
                                      separators=(",", ":"), allow_nan=False).encode()).hexdigest()
     return {"method": "fixed-parameter-chronological", "methodVersion": 2, "inputDigest": digest, "engine": engine_info(),
             "templateId": payload["templateId"], "instId": payload["instId"], "bar": payload["bar"],
@@ -230,6 +257,9 @@ def run_robustness(payload):
                 "手续费率和按成交额计的滑点基点由用户假设；压力情景将两项成本同时翻倍，撮合与信号保持相同。",
                 "每段末尾按收盘价计未实现盈亏，并额外预留一次平仓手续费与滑点；该估计不生成虚构成交。",
                 "只使用收盘 OHLC 撮合；数量按合约步长向下取整，不模拟盘口深度、延迟、部分成交和资金容量。",
-                "未包含历史资金费率、保证金、强平和账户组合风险，不能据此判断稳定盈利。",
+                ("资金费按历史结算费率、结算所在 K 线开盘价和该根之前持仓估算。未模拟保证金和强平。"
+                 if funding else "未包含历史资金费率、保证金、强平和账户组合风险，不能据此判断稳定盈利。"),
                 "最大回撤按日末权益计算，包含初始本金；盘中回撤可能更大。",
-                "30 天及 10 次完整平仓仅为诊断提示阈值，并非统计显著性或盈利认证。"]}
+                "30 天及 10 次完整平仓仅为诊断提示阈值，并非统计显著性或盈利认证。",
+                *(["常规撮合允许触价成交、开盘价格改善及停止单直接成交；实盘使用 Maker 挂单，实际可能错过入场或延迟平仓。"]
+                  if engine_type is ContractDatasetEngine else [])]}

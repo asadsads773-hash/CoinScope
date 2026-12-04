@@ -9,6 +9,7 @@ import com.stockvision.crypto.CryptoMarketDataService.CandleHistoryPage;
 import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Instant;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -39,7 +40,7 @@ public class QuantTradingService {
         this.clock = clock;
     }
 
-    public JsonNode templates() { return client.templates(); }
+    public JsonNode templates() { return QuantStrategyAvailability.annotateCatalog(client.templates()); }
 
     public JsonNode backtest(JsonNode input) {
         QuantBacktestRequest request = QuantBacktestRequest.parse(input, mapper);
@@ -73,6 +74,38 @@ public class QuantTradingService {
                 .put("end", history.candles().getLast().datetime());
         if (!history.warnings().isEmpty()) payload.put("dataWarning", String.join("；", history.warnings()));
         return payload;
+    }
+
+    List<Candle> confirmedWindow(String instId, String bar, long start, long end) {
+        long interval = QuantBacktestRequest.intervalMillis(bar);
+        if (start >= end || start % interval != 0 || end % interval != 0) {
+            throw new IllegalArgumentException("Expected an aligned candle window");
+        }
+        var candles = new ArrayDeque<Candle>();
+        for (long before = end; before > start; ) {
+            int needed = (int) Math.min(300, (before - start) / interval);
+            long pageStart = before - needed * interval;
+            List<Candle> page = windowPage(instId, bar, pageStart, before, needed, "database");
+            if (!matchesWindow(page, needed, pageStart, interval)) {
+                page = windowPage(instId, bar, pageStart, before, needed, "auto");
+            }
+            if (!matchesWindow(page, needed, pageStart, interval)) {
+                throw dataError(bar + " 行情缺少已收盘 K 线，暂无法生成完整事件，请稍后刷新。");
+            }
+            for (Candle candle : page.reversed()) candles.addFirst(candle);
+            before = pageStart;
+        }
+        return List.copyOf(candles);
+    }
+
+    private List<Candle> windowPage(String instId, String bar, long start, long end, int count, String source) {
+        return usable(readPage(instId, bar, end, count, source).candles(), end, end).stream()
+                .filter(candle -> timestamp(candle).toEpochMilli() >= start).toList();
+    }
+
+    private static boolean matchesWindow(List<Candle> page, int count, long start, long interval) {
+        return page.size() == count && timestamp(page.getFirst()).toEpochMilli() == start
+                && continuous(page, interval);
     }
 
     private ObjectNode historyPayload(QuantBacktestRequest request, History history) {
@@ -160,8 +193,12 @@ public class QuantTradingService {
     }
 
     private CandleHistoryPage readPage(QuantBacktestRequest request, Long before, String source) {
+        return readPage(request.instId(), request.bar(), before, 300, source);
+    }
+
+    private CandleHistoryPage readPage(String instId, String bar, Long before, int limit, String source) {
         try {
-            return market.getQuantHistoryPage(request.instId(), request.bar(), before, 300, source);
+            return market.getQuantHistoryPage(instId, bar, before, limit, source);
         } catch (ResponseStatusException exception) {
             throw new ResponseStatusException(HttpStatus.BAD_GATEWAY,
                     "历史行情暂不可用，回测尚未运行。请稍后重试。", exception);

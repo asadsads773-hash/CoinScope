@@ -20,7 +20,11 @@ export function robustnessValidation({ template, form, parameters, instrument },
   if (!(numeric(instrument.ctVal) > 0)) return '合约乘数暂不可用，请重新读取合约规格。'
   const warmup = numeric(template.warmupBars?.[form.bar])
   if (warmup === null || !Number.isInteger(warmup) || warmup < 0) return '策略预热信息暂不可用，请重新读取模板。'
-  if (Math.floor((robustnessBars - warmup) / 3) < 100) return '当前周期预热后每段不足 100 根 K 线，请换用更长周期。'
+  const barCount = costs.bars === undefined ? robustnessBars : numeric(costs.bars)
+  const minimum = Math.max(warmup + 300, template.minimumBars?.[form.bar] ?? 300)
+  if (!Number.isInteger(barCount) || barCount < minimum || barCount > robustnessBars) {
+    return `验证 K 线数量需为 ${minimum.toLocaleString('en-US')} 至 3,000 的整数，预热后每段至少 100 根。`
+  }
   const capital = numeric(costs.capital)
   if (!(capital >= 10000 && capital <= 100000000)) return '验证资金需为 10,000 至 100,000,000 USDT。'
   const rate = numeric(costs.ratePercent)
@@ -32,7 +36,7 @@ export function robustnessValidation({ template, form, parameters, instrument },
 
 export function robustnessPayload({ template, form, parameters }, costs) {
   return {
-    templateId: template.id, instId: form.instId, bar: form.bar, bars: robustnessBars,
+    templateId: template.id, instId: form.instId, bar: form.bar, bars: Number(costs.bars ?? robustnessBars),
     unitVolume: Number(form.unitVolume), capital: Number(costs.capital),
     rate: Number(costs.ratePercent) / 100, slippageBps: Number(costs.slippageBps),
     parameters: Object.fromEntries((template.parameters || []).map(parameter => [parameter.key,
@@ -47,7 +51,7 @@ export function robustnessIdentity(selection, costs) {
     parameters: (template?.parameters || []).map(parameter => [parameter.key, parameters[parameter.key]]),
     warmup: template?.warmupBars?.[form.bar],
     contract: instrument && ['instId', 'ctVal', 'ctValCcy', 'ctType', 'minSz', 'lotSz', 'tickSz', 'state', 'settleCcy'].map(key => instrument[key]),
-    capital: costs.capital, ratePercent: costs.ratePercent, slippageBps: costs.slippageBps,
+    bars: costs.bars ?? robustnessBars, capital: costs.capital, ratePercent: costs.ratePercent, slippageBps: costs.slippageBps,
   })
 }
 

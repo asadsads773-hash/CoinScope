@@ -23,7 +23,7 @@ async function fixture(t) {
   app.server.listen(0,'127.0.0.1');await once(app.server,'listening')
   t.after(async()=>{app.shutdown();for(const socket of apiSockets)socket.destroy();await new Promise(r=>api.close(r));await rm(root,{recursive:true,force:true})})
   const base=`http://127.0.0.1:${app.server.address().port}`
-  return {app,api,base,received}
+  return {app,api,base,received,root}
 }
 
 test('production assets use gzip, correct HEAD length, ETag and immutable caching; HTML stays revalidated', async t=>{
@@ -52,6 +52,19 @@ test('SPA routes work and source/private/missing asset requests cannot read file
   assert.match(await(await fetch(base+'/quant-strategies')).text(),/production app/)
   for(const path of ['/.env','/%2eenv','/assets/missing.js','/src/main.js'])assert.equal((await fetch(base+path)).status,404)
   assert.equal((await fetch(base+'/',{method:'POST'})).status,405)
+})
+test('a running frontend revalidates the SPA shell after a build is replaced', async t => {
+  const {base, root} = await fixture(t)
+  const original = await fetch(base + '/quant-strategies')
+  const etag = original.headers.get('etag')
+  await original.text()
+  assert.equal((await fetch(base + '/', {headers: {'if-none-match': etag}})).status, 304)
+
+  await writeFile(join(root, 'index.html'), '<html>updated production app</html>')
+  const current = await fetch(base + '/quant-strategies', {headers: {'if-none-match': etag}})
+  assert.equal(current.status, 200)
+  assert.notEqual(current.headers.get('etag'), etag)
+  assert.match(await current.text(), /updated production app/)
 })
 test('API proxy preserves authentication and CSRF, forwards each write once, and never serves the SPA for API routes',async t=>{
   const {base,received}=await fixture(t)

@@ -17,9 +17,9 @@ from test_live import make_engine, intents, place, acknowledge
 class ExtendedStrategyTests(unittest.TestCase):
     def test_custom_catalog_metadata_bounds_and_original_examples_are_separate(self):
         catalog = templates()["templates"]
-        self.assertEqual(len(catalog), 11)
+        self.assertEqual(len(catalog), 17)
         originals = [row for row in catalog if row["origin"] == "vnpy"]
-        custom = [row for row in catalog if row["origin"] == "coinscope"]
+        custom = [row for row in catalog if row["id"] in CUSTOM_CLASSES]
         self.assertEqual(len(originals), 6); self.assertEqual(len(custom), 5)
         self.assertTrue(all("github.com/vnpy/" in row["sourceUrl"] for row in originals))
         self.assertEqual({row["id"] for row in custom}, set(CUSTOM_CLASSES))

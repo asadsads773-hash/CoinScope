@@ -19,6 +19,7 @@ from vnpy_ctastrategy.strategies.boll_channel_strategy import BollChannelStrateg
 from vnpy_ctastrategy.strategies.test_strategy import TestStrategy
 from runner import InputError, INTERVALS, number, validate
 from instruments import valid_swap
+from btc_drift_strategy import TEMPLATE as BTC_DRIFT
 
 SYMBOLS = valid_swap
 STATUS = {"NOTTRADED": Status.NOTTRADED, "PARTTRADED": Status.PARTTRADED,
@@ -97,7 +98,7 @@ class LiveEngine:
         self.status = "STARTING"
         self.message = "正在预热官方策略指标。"
         self.strategy = self.spec["class"](self, self.session_id, f"{self.symbol}.LOCAL", self.parameters)
-        if self.spec["class"] is BollChannelStrategy and self.bar == "15m":
+        if self.spec["class"] is BollChannelStrategy:
             self.strategy.on_bar = self.strategy.on_15min_bar
         snapshot = self._snapshot(payload.get("snapshot"))
         if self._account_position(snapshot) != 0:
@@ -213,6 +214,16 @@ class LiveEngine:
                                      "type": "LIMIT", "volume": float(quantity), "price": float(price)}
         return order.vt_orderid
 
+    def route_drift_orders(self, order_ids, deadline=None):
+        """Mark only this template's orders for immediate execution by Java."""
+        clients = {order_id.removeprefix("OKX_DEMO.") for order_id in order_ids}
+        for command in self.commands.values():
+            if command["action"] != "PLACE" or command["clientOrderId"] not in clients:
+                continue
+            command["executionPolicy"] = "FOK_ENTRY" if deadline else "IOC_EXIT"
+            if deadline:
+                command["entryDeadline"] = deadline.isoformat()
+
     def cancel_order(self, strategy, vt_orderid):
         if vt_orderid in self.stops:
             order = self.stops[vt_orderid]
@@ -283,6 +294,9 @@ class LiveEngine:
             if command["action"] == "CANCEL" and response.get("status") in ("NOTTRADED", "PARTTRADED"):
                 actual[command["clientOrderId"]] = response
                 continue  # Cancellation is asynchronous: retry the same command until terminal.
+            skipped = result.get("skippedReason")
+            if isinstance(skipped, str) and command["action"] == "PLACE" and response.get("status") == "REJECTED":
+                self.write_log(skipped)
             actual[command["clientOrderId"]] = response
             self.commands.pop(command_id)
         for client_id, row in list(self.orders.items()):
@@ -427,7 +441,7 @@ class LiveEngine:
         for bar in new_bars:
             self.strategy.on_bar(bar)
             self.last_bar = bar.datetime
-        if fresh and self.spec["class"] is TestStrategy:
+        if fresh and (self.spec["class"] is TestStrategy or self.template_id == BTC_DRIFT):
             self.strategy.on_tick(tick)
         self.message = "策略正在监听实时模拟行情。"
 

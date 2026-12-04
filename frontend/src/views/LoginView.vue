@@ -100,7 +100,7 @@ onBeforeUnmount(() => window.clearInterval(timer))
           </div>
           <button class="login-submit" type="submit" :disabled="submitting || checking || !!remainingSeconds || !configured || !username.trim() || !password"><span>{{ submitting ? '正在登录…' : checking ? '正在连接…' : remainingSeconds ? '等待解锁' : '登录工作台' }}</span><span v-if="!submitting && !checking && !remainingSeconds" aria-hidden="true">→</span></button>
         </form>
-        <p class="login-help">账号由管理员管理。如需重置密码，请联系管理员。</p>
+        <p class="login-help">账号由管理员开通，忘记密码请联系管理员重置。</p>
       </section>
     </div>
   </main>

@@ -1,12 +1,13 @@
-import { allowedQuantBars, customQuantParameterValidation } from './quantBacktest.js'
+import { allowedQuantBars, customQuantParameterValidation, quantTemplateRetired } from './quantBacktest.js'
 import { isResearchInstrument } from './researchInstruments.js'
 
 export const quantLiveInstruments = ['BTC-USDT-SWAP', 'ETH-USDT-SWAP']
-export const liveStatusLabels = { STARTING: '正在启动', RUNNING: '运行中', RECOVERING: '重启核对中', STOPPING: '正在停止', STOPPED: '已停止', ERROR: '运行异常', FAILED: '启动失败', RECOVERY_REQUIRED: '等待恢复' }
+export const MAX_STRATEGY_LEVERAGE = 20
+export const liveStatusLabels = { STARTING: '正在启动', RUNNING: '运行中', RECOVERING: '重启核对中', STOPPING: '正在停止', FLATTENING: '正在平仓', STOPPED: '已停止', ERROR: '运行异常', FAILED: '启动失败', RECOVERY_REQUIRED: '等待恢复' }
 export const liveOrderStatusLabels = { SUBMITTING: '提交中', NOTTRADED: '未成交', PARTTRADED: '部分成交', ALLTRADED: '已成交', CANCELLED: '已撤单', REJECTED: '已拒绝' }
 
 export function activeLiveSession(session) {
-  return ['STARTING', 'RUNNING', 'RECOVERING', 'STOPPING'].includes(session?.status)
+  return ['STARTING', 'RUNNING', 'RECOVERING', 'STOPPING', 'FLATTENING'].includes(session?.status)
 }
 
 export function quantLiveReconciliation(session, current = true) {
@@ -55,9 +56,15 @@ function numeric(value) {
   return Number.isFinite(number) ? number : null
 }
 
-export function quantLiveValidation(template, form, parameters, instrument) {
+export function quantLeverageLimit(instrument) {
+  const exchangeLimit = numeric(instrument?.maxLeverage)
+  return exchangeLimit >= 1 ? Math.min(exchangeLimit, MAX_STRATEGY_LEVERAGE) : MAX_STRATEGY_LEVERAGE
+}
+
+export function quantLiveValidation(template, form, parameters, instrument, currentLeverage) {
   if (!template) return '正在读取策略模板。'
   if (!isResearchInstrument(form.instId)) return '请选择有效的 USDT 永续合约。'
+  if (quantTemplateRetired(template, form.instId, form.bar)) return '该策略已从 BTC 永续 4 小时下架，请选择其他策略或周期。'
   if (!allowedQuantBars(template).some(bar => bar.value === form.bar)) return '请选择该策略支持的 K 线周期。'
   const usesUsdt = Object.hasOwn(form, 'unitNotionalUsdt')
   const notional = numeric(form.unitNotionalUsdt)
@@ -68,6 +75,15 @@ export function quantLiveValidation(template, form, parameters, instrument) {
   if (!instrument) return '正在读取合约规格，请稍后重试连接。'
   if (instrument.instId !== form.instId) return '合约规格与所选品种不一致，请重新读取。'
   if (instrument.state && instrument.state !== 'live' || instrument.settleCcy && instrument.settleCcy !== 'USDT') return '所选合约暂不支持模拟交易。'
+  const maxLeverage = quantLeverageLimit(instrument)
+  if (form.leverage != null && form.leverage !== '') {
+    const leverage = numeric(form.leverage)
+    if (!(leverage >= 1 && leverage <= maxLeverage) || Number(leverage.toFixed(8)) !== leverage) {
+      return `逐仓杠杆需在 1 至 ${maxLeverage} 倍之间，最多保留 8 位小数。`
+    }
+  } else if (numeric(currentLeverage) > maxLeverage) {
+    return `当前逐仓杠杆为 ${currentLeverage} 倍，启动前请填写 1 至 ${maxLeverage} 倍。`
+  }
   const minSize = numeric(instrument.minSz)
   const lotSize = numeric(instrument.lotSz)
   if (!usesUsdt && minSize !== null && unitVolume < minSize) return `每策略单位数量至少为 ${minSize} 张。`
@@ -92,6 +108,7 @@ export function quantLivePayload(template, form, parameters, instrument) {
   return {
     templateId: template.id, instId: form.instId, bar: form.bar,
     ...(Object.hasOwn(form, 'unitNotionalUsdt') ? { unitNotionalUsdt: Number(form.unitNotionalUsdt) } : { unitVolume: Number(form.unitVolume) }), priceTick: Number(instrument.tickSz),
+    ...(form.leverage != null && form.leverage !== '' ? { leverage: Number(form.leverage) } : {}),
     parameters: Object.fromEntries((template.parameters || []).map(parameter => [parameter.key, parameter.type === 'boolean' ? parameters[parameter.key] : Number(parameters[parameter.key])])),
   }
 }
@@ -105,6 +122,7 @@ export function quantLiveVariableLabel(key) {
   return {
     inited: '预热完成', trading: '允许交易', pos: '策略持仓（单位）',
     fast_ma0: '当前快均线', fast_ma1: '前一根快均线', slow_ma0: '当前慢均线', slow_ma1: '前一根慢均线',
+    fast_ema: '当前快 EMA', slow_ema: '当前慢 EMA',
     atr_value: 'ATR 波动幅度', atr_ma: 'ATR 平均值', rsi_value: 'RSI 指标', rsi_buy: 'RSI 买入阈值', rsi_sell: 'RSI 卖出阈值',
     boll_up: '布林上轨', boll_down: '布林下轨', cci_value: 'CCI 指标',
     intra_trade_high: '持仓期间最高价', intra_trade_low: '持仓期间最低价', long_stop: '多头止损价', short_stop: '空头止损价',

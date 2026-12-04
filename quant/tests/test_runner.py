@@ -38,7 +38,7 @@ class RunnerTests(unittest.TestCase):
         catalog = templates()
         originals = [item for item in catalog["templates"] if item.get("origin", "vnpy") == "vnpy"]
         self.assertEqual(len(originals), 6)
-        self.assertEqual(len(catalog["templates"]), 11)
+        self.assertEqual(len(catalog["templates"]), 17)
         ma = catalog["templates"][0]
         self.assertEqual(ma["className"], "DoubleMaStrategy")
         self.assertEqual(ma["parameters"][0]["default"], DoubleMaStrategy.fast_window)
@@ -78,7 +78,10 @@ class RunnerTests(unittest.TestCase):
         rows = templates()["templates"]
         self.assertTrue(retired.isdisjoint({row["id"] for row in rows}))
         for row in rows:
-            bars = {"15m"} if row["id"] == "boll-channel" else {"15m", "1H", "4H"}
+            exceptions = {"boll-channel": {"15m", "4H"}, "trend-pullback": {"4H"},
+                          "rsi-trend-pullback": {"4H"}, "keltner-breakout": {"4H"}, "donchian-one": {"4H"},
+                          "btc-drift-15m": {"15m"}}
+            bars = exceptions.get(row["id"], {"15m", "1H", "4H"})
             self.assertEqual(set(row["allowedBars"]), bars)
             self.assertEqual(set(row["minimumBars"]), bars)
             self.assertEqual(set(row["warmupBars"]), bars)
@@ -92,6 +95,7 @@ class RunnerTests(unittest.TestCase):
 
     def test_original_parameter_relationships_are_validated(self):
         for key, bar, count, parameters in (
+            ("donchian-one", "4H", 300, {"entry_window": 20, "exit_window": 20}),
             ("atr-rsi", "15m", 1000, {"atr_length": 98, "atr_ma_length": 3}),
             ("test-strategy", "15m", 300, {"test_trigger": True}),
             ("test-strategy", "15m", 300, {"test_all_done": True}),
@@ -150,6 +154,33 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(len(engine.trades), 0)
         self.assertEqual(len(engine.limit_orders), 0)
         self.assertFalse(engine.strategy.trading)
+
+    def test_four_hour_ema_preset_uses_real_ema_with_separate_warmup(self):
+        import numpy as np
+        import talib
+        payload = request("ema-cross", "4H")
+        payload["parameters"] = {"fast_window": 20, "slow_window": 100}
+        spec, bars, settings = validate(payload)
+        count = warmup_count(spec, "4H")
+        warmup = bars[:count]
+        engine = DatasetEngine(warmup)
+        engine.set_parameters("BTC-USDT.LOCAL", bars[0].interval, bars[count].datetime,
+                              settings["rate"], 0, 1, 0.01, 100000, bars[-1].datetime)
+        engine.add_strategy(spec["class"], settings["parameters"])
+        engine.strategy.on_init()
+        prices = np.array([bar.close_price for bar in warmup])
+        self.assertAlmostEqual(engine.strategy.fast_ema, talib.EMA(prices, 20)[-1])
+        self.assertAlmostEqual(engine.strategy.slow_ema, talib.EMA(prices, 100)[-1])
+        self.assertFalse(engine.limit_orders)
+        result = run_backtest(payload)
+        self.assertEqual(result["data"]["warmupBars"], 200)
+        self.assertGreater(result["statistics"]["totalTradeCount"], 0)
+
+    def test_bollinger_preset_accepts_native_four_hour_candles(self):
+        payload = request("boll-channel", "4H", 400)
+        payload["parameters"] = {"boll_window": 20, "boll_dev": 2.2}
+        result = run_backtest(payload)
+        self.assertEqual(result["data"]["tradingBars"], 300)
 
     def test_next_bar_execution_and_repeatability(self):
         payload = request()

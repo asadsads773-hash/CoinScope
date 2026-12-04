@@ -71,6 +71,7 @@ services:
       SPRING_DATASOURCE_PASSWORD: ${MARKET_RESEARCH_DB_PASSWORD:?Set MARKET_RESEARCH_DB_PASSWORD in .env}
       AUTH_BOOTSTRAP_USERNAME: ${AUTH_BOOTSTRAP_USERNAME:-}
       AUTH_BOOTSTRAP_PASSWORD: ${AUTH_BOOTSTRAP_PASSWORD:-}
+      AUTH_GUEST_PASSWORD: ${AUTH_GUEST_PASSWORD:-}
       AUTH_COOKIE_SECURE: ${AUTH_COOKIE_SECURE:-false}
       # Share users and Cookie sessions with the trading API; research data stays separate.
       AUTH_DATASOURCE_URL: ${AUTH_DATASOURCE_URL:-jdbc:mysql://mysql:3306/${MYSQL_DATABASE:-stockvision}?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC}

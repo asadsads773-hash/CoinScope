@@ -150,6 +150,38 @@ class QuantRobustnessServiceTest {
         }
     }
 
+    @Test void candidateBatchLoadsHistoryOnceAndKeepsConfiguredParameters() {
+        ObjectNode input = mapper.createObjectNode().put("instId", BTC).put("bar", "15m").put("bars", 550)
+                .put("includeFunding", false).put("breakoutWindow", 14);
+        var cases = input.putArray("cases");
+        cases.addObject().put("templateId", "double-ma").putObject("parameters").put("fast_window", 12);
+        cases.addObject().put("templateId", "ema-cross").putObject("parameters").put("slow_window", 45);
+        var result = response();
+        var returned = result.putArray("cases");
+        for (int index = 0; index < 3; index++) returned.addObject();
+        when(runtime.candidates(any())).thenReturn(result);
+        assertEquals("database", service.compare(input).path("dataSource").asText());
+        verify(history).prepareRobustnessHistory(any());
+        var captured = ArgumentCaptor.forClass(JsonNode.class);
+        verify(runtime).candidates(captured.capture());
+        JsonNode request = captured.getValue();
+        assertEquals(14, request.path("breakoutWindow").asInt());
+        assertEquals(12, request.path("cases").get(0).path("parameters").path("fast_window").asInt());
+        assertEquals(45, request.path("cases").get(1).path("parameters").path("slow_window").asInt());
+        assertFalse(request.has("funding"));
+        verify(gateway, never()).fundingHistory(anyString(), anyLong(), anyLong());
+    }
+
+    @Test void candidateBatchRejectsTheRetiredScopeBeforeReadingHistory() {
+        var input = mapper.createObjectNode().put("instId", BTC).put("bar", "4H")
+                .put("bars", 600).put("includeFunding", false);
+        input.putArray("cases").addObject().put("templateId", "dual-thrust");
+        var error = assertThrows(ResponseStatusException.class, () -> service.compare(input));
+        assertEquals(422, error.getStatusCode().value());
+        assertTrue(error.getReason().contains("下架"));
+        verifyNoInteractions(history, gateway, runtime);
+    }
+
     private ObjectNode request() {
         return mapper.createObjectNode().put("templateId", "double-ma").put("instId", BTC).put("bar", "15m");
     }

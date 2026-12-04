@@ -5,6 +5,7 @@ import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.math.BigDecimal;
+import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
@@ -32,13 +33,42 @@ class QuantLiveRepositoryTest {
         assertFalse(sql.getAllValues().getLast().contains("active_key"), "Stopped fills must remain in the global ledger");
     }
 
-    @Test void activeMarkerUsesUniqueThirtyTwoCharacterSessionIdWithinExistingSchema() {
+    @Test void demoActiveMarkerAllowsDifferentTemplatesAndPeriodsInTheSameInstrument() {
         var session = session("STARTING"); repository.insert(session);
         var args = ArgumentCaptor.forClass(Object[].class);
         verify(jdbc).update(contains("INSERT INTO quant_live_session"), args.capture());
-        assertEquals(session.sessionId().replace("-", ""), args.getValue()[11]);
-        assertEquals(32, args.getValue()[11].toString().length());
-        assertNotEquals(session.instId(), args.getValue()[11]);
+        assertEquals(session.instId() + "|" + session.bar() + "|" + session.templateId(), args.getValue()[11]);
+    }
+
+    @Test void productionExecutionOwnsSeparateTablesAndLocksOneInstancePerInstrument() {
+        var real = new QuantLiveRepository(jdbc, json, mock(QuantLiveSchema.class), OkxTradingEnvironment.REAL);
+        var row = session("STARTING");
+        real.insert(row);
+        real.active();
+        real.recover(Instant.now());
+        var args = ArgumentCaptor.forClass(Object[].class);
+        verify(jdbc).update(contains("INSERT INTO quant_real_session"), args.capture());
+        assertEquals(row.instId(), args.getValue()[11]);
+        verify(jdbc).query(contains("FROM quant_real_session WHERE active_key"), any(RowMapper.class));
+        verify(jdbc, times(2)).update(contains("UPDATE quant_real_session"), any(Timestamp.class));
+    }
+
+    @Test void springWiresTheDefaultDemoAndNamedRealExecutorToTheirOwnRepositories() {
+        new org.springframework.boot.test.context.runner.ApplicationContextRunner()
+                .withUserConfiguration(QuantRealExecutionConfiguration.class, QuantLiveService.class,
+                        QuantLiveRepository.class, OKXDemoGateway.class, QuantLiveWorker.class)
+                .withBean(JdbcTemplate.class, () -> jdbc)
+                .withBean(ObjectMapper.class, () -> json)
+                .withBean(QuantLiveSchema.class, () -> mock(QuantLiveSchema.class))
+                .withBean(QuantTradingService.class, () -> mock(QuantTradingService.class))
+                .withBean(QuantServiceClient.class, () -> mock(QuantServiceClient.class))
+                .run(context -> {
+                    assertNull(context.getStartupFailure());
+                    assertSame(context.getBean("quantLiveService"), context.getBean(QuantLiveService.class));
+                    assertNotSame(context.getBean("quantRealLiveService"), context.getBean(QuantLiveService.class));
+                    verify(jdbc, times(2)).update(contains("UPDATE quant_live_session"), any(Timestamp.class));
+                    verify(jdbc, times(2)).update(contains("UPDATE quant_real_session"), any(Timestamp.class));
+                });
     }
     @Test void restartPreservesManualStopAndTerminalRowsWhileMarkingRunningForReconciliation() {
         var dataSource=new org.springframework.jdbc.datasource.DriverManagerDataSource("jdbc:h2:mem:recovery;MODE=MySQL;DB_CLOSE_DELAY=-1","sa","");

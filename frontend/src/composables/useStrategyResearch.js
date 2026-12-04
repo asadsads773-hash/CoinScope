@@ -3,7 +3,7 @@ import api from '../utils/api'
 import { validStrategyResearch } from '../utils/strategyResearch'
 import { isResearchInstrument } from '../utils/researchInstruments'
 
-export function useStrategyResearch(resolveSelection) {
+export function useStrategyResearch(resolveSelection, { refreshOnClose = false } = {}) {
   const data = ref(null)
   const loading = ref(false)
   const error = ref('')
@@ -21,7 +21,10 @@ export function useStrategyResearch(resolveSelection) {
   }
 
   function schedule() {
-    if (active && !disposed && document.visibilityState !== 'hidden') timer = window.setTimeout(() => { void refresh() }, 30000)
+    if (!active || disposed || document.visibilityState === 'hidden') return
+    const interval = { '15m': 900_000, '1H': 3_600_000, '4H': 14_400_000 }[selection().bar]
+    const delay = refreshOnClose && data.value && interval ? interval - Date.now() % interval + 3000 : 30_000
+    timer = window.setTimeout(() => { void refresh() }, delay)
   }
 
   async function refresh() {

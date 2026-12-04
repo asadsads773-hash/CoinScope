@@ -1,0 +1,131 @@
+{
+  "releaseId": "2026-11-24-600",
+  "bars": 600,
+  "screened": 16,
+  "capitalUsdt": 10000,
+  "feeRatePercent": 0.05,
+  "slippageBps": 2,
+  "targetNotionalUsdt": 100,
+  "selectionMarketDigest": "5e9be4546932ab09d651bf4b60bae2318b73859e6aa42edaaf34277d34fe5252",
+  "earlierMarketDigest": "79ec107aa8796da2c1cde40bf0afed423d890cfa41fbc11945cd68ec88527f31",
+  "presets": [
+    {
+      "id": "btc-4h-sma",
+      "instId": "BTC-USDT-SWAP",
+      "bar": "4H",
+      "templateId": "double-ma",
+      "name": "双均线（原版 SMA）",
+      "summary": "快线 20 · 慢线 99",
+      "exitRule": "反向均线交叉退出。没有独立价格止损。",
+      "historicalReview": "较早区间的 Maker 双倍成本回放累计盈利 39.43 USDT，日末最大回撤 46.22 USDT，其中一段亏损 6.96 USDT。继续观察。",
+      "parameters": {
+        "fast_window": 20,
+        "slow_window": 99
+      },
+      "warmupBars": 100,
+      "referenceUnitVolume": 0.15,
+      "windows": [
+        {
+          "bars": 600,
+          "start": "2026-01-28T08:00:00+00:00",
+          "end": "2026-05-08T08:00:00+00:00",
+          "netUsdt": 12.268729,
+          "stressUsdt": 11.703317,
+          "closedTrades": 4,
+          "stressDrawdownPct": 0.073688
+        },
+        {
+          "bars": 600,
+          "start": "2026-05-08T08:00:00+00:00",
+          "end": "2026-08-16T08:00:00+00:00",
+          "netUsdt": 11.512322,
+          "stressUsdt": 10.746365,
+          "closedTrades": 6,
+          "stressDrawdownPct": 0.134524
+        },
+        {
+          "bars": 600,
+          "start": "2026-08-16T08:00:00+00:00",
+          "end": "2026-11-24T08:00:00+00:00",
+          "netUsdt": 37.287545,
+          "stressUsdt": 36.305441,
+          "closedTrades": 5,
+          "stressDrawdownPct": 0.157295
+        }
+      ],
+      "continuous": {
+        "bars": 1800,
+        "start": "2026-01-28T08:00:00+00:00",
+        "end": "2026-11-24T08:00:00+00:00",
+        "netUsdt": 42.374874,
+        "stressUsdt": 40.384108,
+        "closedTrades": 17,
+        "stressDrawdownPct": 0.142221
+      }
+    },
+    {
+      "id": "xau-15m-dual-thrust",
+      "instId": "XAU-USDT-SWAP",
+      "bar": "15m",
+      "templateId": "dual-thrust",
+      "name": "Dual Thrust",
+      "summary": "上轨 K1 0.4 · 下轨 K2 0.6",
+      "exitRule": "触及对向轨道或到达模板规定的退出时间时平仓。",
+      "historicalReview": "选参前两个区间的 Maker 双倍成本回放均亏损。按两条假设成交路径分别加总，亏损 10.69 至 11.19 USDT。",
+      "parameters": {
+        "k1": 0.4,
+        "k2": 0.6,
+        "fixed_size": 1.0
+      },
+      "warmupBars": 192,
+      "referenceUnitVolume": 26.0,
+      "windows": [
+        {
+          "bars": 600,
+          "start": "2026-10-30T11:45:00+00:00",
+          "end": "2026-11-05T17:45:00+00:00",
+          "netUsdt": 2.073014,
+          "stressUsdt": 1.238529,
+          "closedTrades": 6,
+          "stressDrawdownPct": 0.011247
+        },
+        {
+          "bars": 600,
+          "start": "2026-11-05T17:45:00+00:00",
+          "end": "2026-11-11T23:45:00+00:00",
+          "netUsdt": 0.885088,
+          "stressUsdt": 0.337376,
+          "closedTrades": 4,
+          "stressDrawdownPct": 0.008891
+        },
+        {
+          "bars": 600,
+          "start": "2026-11-11T23:45:00+00:00",
+          "end": "2026-11-18T05:45:00+00:00",
+          "netUsdt": 1.05513,
+          "stressUsdt": 0.650261,
+          "closedTrades": 2,
+          "stressDrawdownPct": 0.011976
+        },
+        {
+          "bars": 600,
+          "start": "2026-11-18T05:45:00+00:00",
+          "end": "2026-11-24T11:45:00+00:00",
+          "netUsdt": 1.58867,
+          "stressUsdt": 1.31834,
+          "closedTrades": 2,
+          "stressDrawdownPct": 0.0
+        }
+      ],
+      "continuous": {
+        "bars": 2400,
+        "start": "2026-10-30T11:45:00+00:00",
+        "end": "2026-11-24T11:45:00+00:00",
+        "netUsdt": 5.700546,
+        "stressUsdt": 3.763592,
+        "closedTrades": 14,
+        "stressDrawdownPct": 0.015995
+      }
+    }
+  ]
+}

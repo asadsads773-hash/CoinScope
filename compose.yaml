@@ -95,6 +95,7 @@ services:
       SPRING_DATASOURCE_PASSWORD: ${MYSQL_PASSWORD:-stockvision_dev}
       AUTH_BOOTSTRAP_USERNAME: ${AUTH_BOOTSTRAP_USERNAME:-}
       AUTH_BOOTSTRAP_PASSWORD: ${AUTH_BOOTSTRAP_PASSWORD:-}
+      AUTH_GUEST_PASSWORD: ${AUTH_GUEST_PASSWORD:-}
       AUTH_COOKIE_SECURE: ${AUTH_COOKIE_SECURE:-false}
       AUTH_DATASOURCE_URL: ${AUTH_DATASOURCE_URL:-jdbc:mysql://mysql:3306/${MYSQL_DATABASE:-stockvision}?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC}
       AUTH_DATASOURCE_USERNAME: ${AUTH_DATASOURCE_USERNAME:-${MYSQL_USER:-stockvision}}
@@ -105,10 +106,15 @@ services:
       OKX_DEMO_SECRET_KEY: ${OKX_DEMO_SECRET_KEY:-}
       OKX_DEMO_PASSPHRASE: ${OKX_DEMO_PASSPHRASE:-}
       OKX_DEMO_HTTP_PROXY: ${OKX_DEMO_HTTP_PROXY:-}
+      OKX_REAL_API_KEY: ${OKX_REAL_API_KEY:-}
+      OKX_REAL_SECRET_KEY: ${OKX_REAL_SECRET_KEY:-}
+      OKX_REAL_PASSPHRASE: ${OKX_REAL_PASSPHRASE:-}
+      OKX_REAL_HTTP_PROXY: ${OKX_REAL_HTTP_PROXY:-}
       MARKET_STORAGE_ENABLED: ${MARKET_STORAGE_ENABLED:-true}
       CANDLE_HOT_DAYS: ${CANDLE_HOT_DAYS:-2}
       CANDLE_ARCHIVE_BATCH_SIZE: ${CANDLE_ARCHIVE_BATCH_SIZE:-1000}
       QUANT_SERVICE_URL: http://quant:8091
+      QUANT_FACTOR_SERVICE_URL: ${QUANT_FACTOR_SERVICE_URL:-http://quant:8091}
       PUBLIC_MARKET_SOURCE_URL: http://quant:8091
       PREDICTION_SERVICE_URL: http://ml-service:8000
       CLICKHOUSE_URL: http://clickhouse:8123
@@ -117,6 +123,12 @@ services:
       CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:?Set CLICKHOUSE_PASSWORD in .env}
     ports:
       - "127.0.0.1:8080:8080"
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "--show-error", "--max-time", "3", "http://127.0.0.1:8080/actuator/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
     depends_on:
       mysql:
         condition: service_healthy
@@ -141,7 +153,8 @@ services:
     ports:
       - "5173:5173"
     depends_on:
-      - backend
+      backend:
+        condition: service_healthy
     healthcheck:
       test: ["CMD", "node", "-e", "const http=require('http');const req=http.get('http://127.0.0.1:5173/',res=>{res.resume();process.exit(res.statusCode===200?0:1)});req.on('error',()=>process.exit(1));req.setTimeout(2000,()=>{req.destroy();process.exit(1)})"]
       interval: 30s

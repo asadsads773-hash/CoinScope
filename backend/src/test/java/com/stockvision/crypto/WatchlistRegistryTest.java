@@ -39,8 +39,16 @@ class WatchlistRegistryTest {
         when(jdbc.queryForObject(startsWith("SELECT revision"), eq(Long.class), eq(OWNER))).thenReturn(7L);
         when(jdbc.queryForObject(startsWith("SELECT COUNT"), eq(Long.class), eq(OWNER), anyString())).thenReturn(0L);
         when(jdbc.queryForList(anyString(), eq(String.class), eq(OWNER))).thenReturn(List.of("BTC-USDT"));
+        lenient().when(history.missingJobs(anyList())).thenAnswer(invocation -> invocation.getArgument(0));
         registry = new WatchlistRegistry(jdbc, new TransactionTemplate(manager), market, history, lifecycle,
                 Clock.fixed(Instant.parse("2026-10-14T12:30:00Z"), ZoneOffset.UTC));
+    }
+
+    @Test void watchlistSnapshotWithAllPeriodsAlreadyCreatedSkipsHistoryWritesAndLifecycleLocks() {
+        when(history.missingJobs(List.of("BTC-USDT"))).thenReturn(List.of());
+        assertEquals(List.of("BTC-USDT"), registry.snapshot(OWNER).instIds());
+        verify(history, never()).ensureJobs(anyList());
+        verifyNoInteractions(lifecycle);
     }
 
     @Test void providerFailureBeforeExplicitAddCannotAlterMembershipOrCreateHistoryTasks() {

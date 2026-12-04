@@ -50,6 +50,7 @@ coinscope:
   auth:
     bootstrap-username: ${AUTH_BOOTSTRAP_USERNAME:}
     bootstrap-password: ${AUTH_BOOTSTRAP_PASSWORD:}
+    guest-password: ${AUTH_GUEST_PASSWORD:}
     datasource:
       url: ${AUTH_DATASOURCE_URL:${spring.datasource.url}}
       username: ${AUTH_DATASOURCE_USERNAME:${spring.datasource.username}}
@@ -71,3 +72,28 @@ coinscope:
     base-url: ${OKX_API_BASE_URL:https://openapi.okx.com}
     http-proxy: ${OKX_HTTP_PROXY:}
     timeout: 8s
+  # 金十行情：官网无公开报价 REST，实时数据只能走交易侠 7201 自定义二进制网关。
+  # 网关鉴权只校验 gatewayKey。默认值是一枚公开游客 key（2026-11-25 实测可用），
+  # 上游游客注册/登录接口当前对新建账号返回 code 17，无法自动续期，失效时用
+  # JIN10_GATEWAY_KEY 覆盖，或恢复后由游客注册链路自动换取。
+  jin10:
+    enabled: ${JIN10_ENABLED:true}
+    heartbeat-interval: 25s
+    quote-stale-after: 90s
+    instruments: ${JIN10_INSTRUMENTS:XAUUSD.GOODS,XAGUSD.GOODS,USOIL.GOODS,DJI.INDEX,SPX.INDEX,NAS.INDEX,HSI.INDEX,DXY.NYF,EURUSD.NY$,USDJPY.NY$,GBPUSD.NY$,BTCUSD.RCT,ETHUSD.RCT}
+    gateway:
+      url: ${JIN10_GATEWAY_URL:wss://tm-qtg.jiaoyixia.com:7201}
+      fallback-urls: ${JIN10_GATEWAY_FALLBACK_URLS:ws://118.31.104.116:7201,ws://121.199.1.228:7201}
+      key: ${JIN10_GATEWAY_KEY:70d6d58e4681fb43cfd81535d523bd93}
+      guest-id: ${JIN10_GUEST_ID:0}
+      user-id: ${JIN10_USER_ID:0}
+      hardware-id: ${JIN10_HARDWARE_ID:}
+      app-version: ${JIN10_APP_VERSION:3288}
+      connect-timeout: 6s
+      max-reconnect-delay: 30s
+    auth:
+      base-url: ${JIN10_AUTH_BASE_URL:https://login.jiaoyixia.com}
+      register-enabled: ${JIN10_GUEST_REGISTER:true}
+      app-version: ${JIN10_AUTH_APP_VERSION:2.1.4}
+      timeout: 10s
+

@@ -33,7 +33,7 @@ function createMarket(api) {
   setActivePinia(createPinia())
   const { useMarketStore } = loadSource('stores/market.js', {
     defineStore, ref, api, isRemovedInstrument, isValidInstrument, normalizeInstId,
-    accountWatchlistKeys: () => ({ watchlist: 'coinscope.watchlist', pending: 'coinscope.watchlist.pending' }), claimLegacyWatchlist() {},
+    accountWatchlistKeys: () => ({ watchlist: 'coinscope.watchlist', pending: 'coinscope.watchlist.pending' }), claimLegacyWatchlist() {}, getCurrentUser: () => null,
     archiveError: ref(''), localStorage: { getItem: () => null, setItem() {} },
   }, ['useMarketStore'])
   return useMarketStore()
@@ -360,12 +360,13 @@ test('opening candle WebSocket aborts fallback and ignores its late response', a
 
 test('page routes load lazily and the removed market list redirects to the dashboard', async () => {
   let beforeEach
+  let user = { username: 'admin', canTrade: true }
   const { router } = loadSource('router/index.js', {
     createWebHistory: () => ({}), createRouter: options => ({ ...options, beforeEach(guard) { beforeEach = guard } }),
     isRemovedInstrument, normalizeInstId,
-    refreshSession: async () => ({ user: { username: 'admin' } }), safeReturnPath: value => value || '/',
+    refreshSession: async () => ({ user }), safeReturnPath: value => value || '/',
   }, ['router'])
-  assert.deepEqual(Array.from(router.routes, route => route.path), ['/login', '/', '/markets', '/markets/:instId', '/watchlist', '/market-research', '/paper-trading', '/quant-strategies', '/news', '/profile'])
+  assert.deepEqual(Array.from(router.routes, route => route.path), ['/login', '/', '/markets', '/markets/:instId', '/watchlist', '/market-research', '/paper-trading', '/quant-strategies', '/quant-real', '/quant-candidates', '/news', '/system/llm', '/profile'])
   const marketRoute = router.routes.find(route => route.path === '/markets')
   assert.equal(marketRoute.redirect.name, 'dashboard')
   assert.equal(marketRoute.component, undefined)
@@ -374,4 +375,13 @@ test('page routes load lazily and the removed market list redirects to the dashb
   assert.equal(retiredForecastRoute.component, undefined)
   assert.ok(router.routes.filter(route => !route.redirect).every(route => typeof route.component === 'function'))
   assert.equal((await beforeEach({ name: 'crypto-detail', params: { instId: 'SOL-USDT' } })).name, 'dashboard')
+  assert.equal(await beforeEach({ name: 'quant-real' }), undefined)
+  const aiRoute = router.routes.find(route => route.name === 'ai-connections')
+  assert.equal(await beforeEach(aiRoute), undefined)
+  user = { username: 'guest', readOnly: true, canTradeDemo: true }
+  const redirect = await beforeEach({ name: 'quant-real' })
+  assert.equal(redirect.name, 'quant-strategies')
+  assert.equal(redirect.replace, true)
+  assert.equal(await beforeEach({ name: 'quant-strategies' }), undefined)
+  assert.equal((await beforeEach(aiRoute)).name, 'dashboard')
 })

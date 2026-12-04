@@ -1,0 +1,15 @@
+{
+  "sources": [
+    "https://www.bls.gov/schedule/2026/",
+    "https://www.bls.gov/schedule/news_release/cpi.htm",
+    "https://www.federalreserve.gov/newsevents/2026-december.htm"
+  ],
+  "events": [
+    {"id":"NFP-2026-11","kind":"NFP","label":"美国非农","period":"2026-11","time":"2026-12-04T08:30:00-05:00"},
+    {"id":"FOMC-2026-12","kind":"FOMC","label":"美联储利率决议","period":"2026-12","time":"2026-12-09T14:00:00-05:00"},
+    {"id":"CPI-2026-11","kind":"CPI","label":"美国 CPI","period":"2026-11","time":"2026-12-10T08:30:00-05:00"},
+    {"id":"CPI-2026-12","kind":"CPI","label":"美国 CPI","period":"2026-12","time":"2027-01-13T08:30:00-05:00"},
+    {"id":"CPI-2027-01","kind":"CPI","label":"美国 CPI","period":"2027-01","time":"2027-02-11T08:30:00-05:00"},
+    {"id":"CPI-2027-02","kind":"CPI","label":"美国 CPI","period":"2027-02","time":"2027-03-10T08:30:00-05:00"}
+  ]
+}

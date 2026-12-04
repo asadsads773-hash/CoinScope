@@ -3,6 +3,7 @@ package com.stockvision.quant;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
@@ -15,16 +16,48 @@ import org.springframework.web.server.ResponseStatusException;
 public class QuantServiceClient {
     private final RestClient client;
     private final ObjectMapper mapper;
+    private RestClient drift;
+    private RestClient factor;
 
     public QuantServiceClient(@Qualifier("quantRestClient") RestClient client, ObjectMapper mapper) {
         this.client = client;
         this.mapper = mapper;
     }
 
-    public JsonNode templates() { return exchange("/templates", null); }
-    public JsonNode backtest(JsonNode request) { return exchange("/backtests", request); }
+    @Autowired(required = false)
+    void configureDrift(@Qualifier("quantDriftRestClient") RestClient drift) { this.drift = drift; }
+
+    @Autowired(required = false)
+    void configureFactor(@Qualifier("quantFactorRestClient") RestClient factor) { this.factor = factor; }
+
+    public JsonNode templates() {
+        var result = exchange("/templates", null);
+        if (drift == null || !result.path("templates").isArray()) return result;
+        for (JsonNode item : result.path("templates")) if (isDrift(item.path("id").asText())) return result;
+        try {
+            for (JsonNode item : exchange(drift, "/templates", null).path("templates")) {
+                if (isDrift(item.path("id").asText())) {
+                    var copy = (com.fasterxml.jackson.databind.node.ObjectNode) result.deepCopy();
+                    copy.withArray("templates").add(item);
+                    return copy;
+                }
+            }
+        } catch (ResponseStatusException ignored) {
+            // A separate demo runtime should not block the existing strategy catalog.
+        }
+        return result;
+    }
+    public JsonNode backtest(JsonNode request) { return strategyExchange("/backtests", request); }
     public JsonNode research(JsonNode request) { return exchange("/research", request); }
-    public JsonNode robustness(JsonNode request) { return exchange("/robustness", request); }
+    public JsonNode factorScan(JsonNode request) { return exchange(factor == null ? client : factor, "/factors/scan", request); }
+    public JsonNode robustness(JsonNode request) { return strategyExchange("/robustness", request); }
+    public JsonNode candidates(JsonNode request) {
+        for (JsonNode entry : request.path("cases")) {
+            if (isDrift(entry.path("templateId").asText())) return exchange(driftClient(), "/candidates", request);
+        }
+        return exchange("/candidates", request);
+    }
+    public JsonNode breakoutEvents(JsonNode request) { return exchange("/breakout-events", request); }
     public JsonNode liveState(String sessionId) {
         return exchange("/live/sessions/" + java.util.UUID.fromString(sessionId), null);
     }
@@ -33,12 +66,34 @@ public class QuantServiceClient {
         return exchange("/live/" + action, request);
     }
 
+    JsonNode liveDrift(String action, JsonNode request) {
+        return exchange(driftClient(), "/live/" + action, request);
+    }
+
+    JsonNode driftLiveState(String sessionId) {
+        return exchange(driftClient(), "/live/sessions/" + java.util.UUID.fromString(sessionId), null);
+    }
+
+    private static boolean isDrift(String template) { return QuantBacktestRequest.BTC_DRIFT.equals(template); }
+
+    private RestClient driftClient() {
+        return drift == null ? client : drift;
+    }
+
+    private JsonNode strategyExchange(String path, JsonNode request) {
+        return exchange(isDrift(request.path("templateId").asText()) ? driftClient() : client, path, request);
+    }
+
     private JsonNode exchange(String path, JsonNode request) {
+        return exchange(client, path, request);
+    }
+
+    private JsonNode exchange(RestClient transport, String path, JsonNode request) {
         try {
             byte[] body = request == null ? null : mapper.writeValueAsBytes(request);
             JsonNode response = request == null
-                    ? client.get().uri(path).retrieve().body(JsonNode.class)
-                    : client.post().uri(path).contentType(MediaType.APPLICATION_JSON)
+                    ? transport.get().uri(path).retrieve().body(JsonNode.class)
+                    : transport.post().uri(path).contentType(MediaType.APPLICATION_JSON)
                             .contentLength(body.length).body(body).retrieve().body(JsonNode.class);
             if (response == null || !response.isObject()) {
                 throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "量化服务返回了无效结果，请稍后重试。");

@@ -1,8 +1,125 @@
 """CoinScope project CTA templates; pinned upstream examples remain unmodified."""
-from vnpy_ctastrategy import CtaTemplate
+from collections import deque
+from vnpy_ctastrategy import ArrayManager, CtaTemplate
 from indicators import WARMUP_BARS, evaluate_indicators
 
 RISK_PARAMETERS = ["fixed_size", "target_volatility", "volatility_window", "max_position"]
+
+
+class EmaCrossStrategy(CtaTemplate):
+    """Trade the confirmed EMA direction with one strategy unit."""
+    author = "CoinScope"
+    fast_window = 20
+    slow_window = 60
+    fast_ema = None
+    slow_ema = None
+    parameters = ["fast_window", "slow_window"]
+    variables = ["fast_ema", "slow_ema"]
+
+    def on_init(self):
+        self.seed = deque(maxlen=self.slow_window)
+        self.pending = set()
+        self.signal = 0
+        self.load_bar(10)
+
+    def on_order(self, order):
+        if not order.is_active():
+            self.pending.discard(order.vt_orderid)
+
+    def on_bar(self, bar):
+        price = bar.close_price
+        if self.slow_ema is None:
+            self.seed.append(price)
+        self.fast_ema = self._advance(self.fast_ema, self.fast_window, price)
+        self.slow_ema = self._advance(self.slow_ema, self.slow_window, price)
+        if self.slow_ema is None or not self.trading:
+            return
+        direction = (self.fast_ema > self.slow_ema) - (self.fast_ema < self.slow_ema)
+        if direction:
+            self.signal = direction
+        if self.pending:
+            self.cancel_all()
+            return
+        if self.signal > 0:
+            if self.pos < 0:
+                self.pending.update(self.cover(price, -self.pos))
+            elif self.pos == 0:
+                self.pending.update(self.buy(price, 1))
+        elif self.signal < 0:
+            if self.pos > 0:
+                self.pending.update(self.sell(price, self.pos))
+            elif self.pos == 0:
+                self.pending.update(self.short(price, 1))
+        self.put_event()
+
+    def _advance(self, previous, window, price):
+        if previous is not None:
+            return previous + 2 / (window + 1) * (price - previous)
+        if len(self.seed) == window:
+            return sum(self.seed) / window
+        return None
+
+
+class TrendPullbackStrategy(CtaTemplate):
+    """Confirm a pullback in an established trend and hold at most one unit."""
+    author = "CoinScope"
+    fast_window = 20
+    slow_window = 60
+    atr_window = 14
+    trail_atr = 3
+    trail_anchor = None
+    trail_level = None
+    exiting = False
+    parameters = ["fast_window", "slow_window", "atr_window", "trail_atr"]
+    variables = ["trail_anchor", "trail_level", "exiting"]
+
+    def on_init(self):
+        self.am = ArrayManager(size=100)
+        self.pending = set()
+        self.last_bar = None
+        self.load_bar(10)
+
+    def on_order(self, order):
+        if not order.is_active():
+            self.pending.discard(order.vt_orderid)
+
+    def on_bar(self, bar):
+        if self.last_bar is not None and bar.datetime <= self.last_bar:
+            return
+        self.last_bar = bar.datetime
+        self.am.update_bar(bar)
+        if not self.am.inited or not self.trading:
+            return
+        fast = self.am.ema(self.fast_window, array=True)
+        slow = self.am.ema(self.slow_window, array=True)
+        atr = self.am.atr(self.atr_window)
+        price, prior_close = bar.close_price, self.am.close[-2]
+        if self.pos > 0:
+            self.trail_anchor = max(self.trail_anchor or price, price)
+            level = float(self.trail_anchor - self.trail_atr * atr)
+            self.trail_level = level if self.trail_level is None else max(self.trail_level, level)
+            self.exiting = self.exiting or bool(price <= slow[-1] or price <= self.trail_level)
+        elif self.pos < 0:
+            self.trail_anchor = min(self.trail_anchor or price, price)
+            level = float(self.trail_anchor + self.trail_atr * atr)
+            self.trail_level = level if self.trail_level is None else min(self.trail_level, level)
+            self.exiting = self.exiting or bool(price >= slow[-1] or price >= self.trail_level)
+        else:
+            self.trail_anchor = None
+            self.trail_level = None
+            self.exiting = False
+        if self.pending:
+            self.cancel_all()
+            return
+        if self.exiting:
+            exits = self.sell(price, self.pos) if self.pos > 0 else self.cover(price, -self.pos)
+            self.pending.update(exits)
+        elif not self.pos and atr > 0:
+            if fast[-1] > slow[-1] > slow[-2] and prior_close <= fast[-2] and price > fast[-1]:
+                self.pending.update(self.buy(price, 1))
+            elif fast[-1] < slow[-1] < slow[-2] and prior_close >= fast[-2] and price < fast[-1]:
+                self.pending.update(self.short(price, 1))
+        self.put_event()
 
 
 class VolatilityTargetStrategy(CtaTemplate):

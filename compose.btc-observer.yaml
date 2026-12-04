@@ -1,0 +1,40 @@
+name: coinscope-btc-observer
+
+services:
+  observer:
+    image: ${BTC_OBSERVER_IMAGE:-coinscope-btc-observer:20261127}
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 64
+    cpus: 0.4
+    mem_limit: 512m
+    environment:
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=32m
+      - /app/.vntrader:rw,noexec,nosuid,size=8m,uid=10001,gid=10001,mode=0700
+    volumes:
+      - observations:/observe
+    networks: [public-market]
+    healthcheck:
+      test: ["CMD", "python", "-m", "btc_observer", "--data-dir", "/observe", "--health-check"]
+      start_period: 60s
+      interval: 60s
+      timeout: 5s
+      retries: 3
+    logging:
+      driver: json-file
+      options:
+        max-size: "5m"
+        max-file: "2"
+
+networks:
+  public-market:
+    external: true
+    name: ${BTC_OBSERVER_MARKET_NETWORK:-real-time-quotes_market-research}
+
+volumes:
+  observations: {}

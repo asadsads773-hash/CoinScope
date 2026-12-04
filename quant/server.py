@@ -8,6 +8,9 @@ from runner import InputError, engine_info, run_backtest, templates
 from live import LiveRegistry
 from research import run_research
 from robustness import run_robustness
+from candidate_workbench import compare as run_candidates
+from factor_scan import scan as run_factor_scan
+from btc_breakout_events import from_project_history
 from public_sources import collect_public_source, PublicSourceError
 
 BUSY = BoundedSemaphore(1)
@@ -15,7 +18,35 @@ MAX_BODY = 2 * 1024 * 1024
 LIVE = LiveRegistry()
 
 
+class QuantHttpServer(ThreadingHTTPServer):
+    request_queue_size = 64
+
+    def __init__(self, address, handler, max_connections=32):
+        self.connections = BoundedSemaphore(max_connections)
+        super().__init__(address, handler)
+
+    def process_request(self, request, address):
+        if not self.connections.acquire(blocking=False):
+            self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request, address)
+        except BaseException:
+            self.connections.release()
+            raise
+
+    def process_request_thread(self, request, address):
+        try:
+            super().process_request_thread(request, address)
+        finally:
+            self.connections.release()
+
+
 class Handler(BaseHTTPRequestHandler):
+    # Close a connection when the peer stops sending or receiving data. This
+    # socket timeout does not interrupt strategy computation.
+    timeout = 5
+
     def reply(self, status, value):
         data = json.dumps(value, ensure_ascii=False, allow_nan=False).encode("utf-8")
         self.send_response(status)
@@ -45,7 +76,8 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(404, {"detail": "接口不存在。"})
 
     def do_POST(self):
-        if self.path not in ("/backtests", "/research", "/robustness", "/live/start", "/live/step", "/live/ack", "/live/stop"):
+        if self.path not in ("/backtests", "/research", "/robustness", "/candidates", "/breakout-events", "/factors/scan",
+                             "/live/start", "/live/step", "/live/ack", "/live/stop"):
             self.reply(404, {"detail": "接口不存在。"})
             return
         try:
@@ -55,10 +87,28 @@ class Handler(BaseHTTPRequestHandler):
         if length <= 0 or length > MAX_BODY:
             self.reply(400, {"detail": "策略请求大小无效。"})
             return
+        raw = self.rfile.read(length)
+        if len(raw) != length:
+            self.reply(400, {"detail": "策略请求正文不完整。"})
+            return
         try:
-            payload = json.loads(self.rfile.read(length), parse_constant=lambda value: (_ for _ in ()).throw(ValueError(value)))
+            payload = json.loads(raw, parse_constant=lambda value: (_ for _ in ()).throw(ValueError(value)))
         except (ValueError, UnicodeDecodeError):
             self.reply(400, {"detail": "请输入有效的 JSON 策略参数。"})
+            return
+        if self.path == "/breakout-events":
+            try:
+                self.reply(200, from_project_history(payload))
+            except (ValueError, OverflowError):
+                self.reply(422, {"detail": "BTC 突破事件需要时间对齐且连续的已收盘 4 小时与 15 分钟 K 线。"})
+            return
+        if self.path == "/factors/scan":
+            try:
+                report = run_factor_scan(payload)
+            except (ValueError, OverflowError) as error:
+                self.reply(422, {"detail": str(error)})
+                return
+            self.reply(200, report)
             return
         if self.path.startswith("/live/"):
             try:
@@ -74,7 +124,8 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(429, {"detail": "已有回测正在运行，请稍后重试。"})
             return
         try:
-            operation = {"/research": run_research, "/robustness": run_robustness, "/backtests": run_backtest}[self.path]
+            operation = {"/research": run_research, "/robustness": run_robustness, "/backtests": run_backtest,
+                         "/candidates": run_candidates}[self.path]
             self.reply(200, operation(payload))
         except InputError as error:
             self.reply(error.status, {"detail": str(error)})
@@ -86,4 +137,4 @@ class Handler(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
-    ThreadingHTTPServer(("0.0.0.0", 8091), Handler).serve_forever()
+    QuantHttpServer(("0.0.0.0", 8091), Handler).serve_forever()

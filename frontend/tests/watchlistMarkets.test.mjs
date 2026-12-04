@@ -70,7 +70,7 @@ function marketFixture(initial = saved, apiHandler) {
   const filename = new URL('../src/stores/market.js', import.meta.url)
   const source = readFileSync(filename, 'utf8').replace(/^import .*$/gm, '').replace('export const ', 'const ')
   const context = vm.createContext({ defineStore, ref, localStorage, api, archiveError: ref(''), isRemovedInstrument, isValidInstrument, normalizeInstId,
-    accountWatchlistKeys: () => ({ watchlist: 'coinscope.watchlist', pending: 'coinscope.watchlist.pending' }), claimLegacyWatchlist() {} })
+    accountWatchlistKeys: () => ({ watchlist: 'coinscope.watchlist', pending: 'coinscope.watchlist.pending' }), claimLegacyWatchlist() {}, getCurrentUser: () => null })
   vm.runInContext(`${source}\nglobalThis.market = useMarketStore()`, context)
   market = context.market
   const initialWrites = [...writes]

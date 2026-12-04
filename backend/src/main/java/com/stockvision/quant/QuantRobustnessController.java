@@ -20,6 +20,9 @@ public class QuantRobustnessController {
     @PostMapping("/robustness")
     public JsonNode robustness(@RequestBody JsonNode input) { return service.evaluate(input); }
 
+    @PostMapping("/candidates/run")
+    public JsonNode candidates(@RequestBody JsonNode input) { return service.compare(input); }
+
     @ExceptionHandler(HttpMessageNotReadableException.class)
     ProblemDetail malformedRequest(HttpMessageNotReadableException exception) {
         return ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, "稳健性验证请求 JSON 格式无效。");

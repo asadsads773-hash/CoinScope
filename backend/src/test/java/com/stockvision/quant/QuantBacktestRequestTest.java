@@ -39,7 +39,8 @@ class QuantBacktestRequestTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"boll-channel,15m,300", "dual-thrust,15m,400", "dual-thrust,1H,300", "dual-thrust,4H,300"})
+    @CsvSource({"boll-channel,15m,300", "boll-channel,4H,300", "ema-cross,4H,300",
+            "dual-thrust,15m,400", "dual-thrust,1H,300", "dual-thrust,4H,300"})
     void rejectsOneBarLessThanRequiredWarmupAndAcceptsExactMinimum(String template, String bar, int minimum) {
         ObjectNode input = base(template).put("bar", bar).put("bars", minimum - 1);
         assertEquals(400, assertThrows(ResponseStatusException.class,
@@ -79,6 +80,16 @@ class QuantBacktestRequestTest {
                 () -> QuantBacktestRequest.parse(input, mapper)).getStatusCode().value());
         input.withObject("parameters").put("fast_window", 2).put("slow_window", 3);
         assertEquals(2, QuantBacktestRequest.parse(input, mapper).payload().path("parameters").path("fast_window").asInt());
+    }
+
+    @Test void acceptsEma20And100WithoutExpandingOriginalSmaRange() {
+        ObjectNode input = base("ema-cross").put("bar", "4H");
+        input.putObject("parameters").put("fast_window", 20).put("slow_window", 100);
+        var parsed = QuantBacktestRequest.parse(input, mapper);
+        assertEquals(100, parsed.payload().path("parameters").path("slow_window").asInt());
+        assertEquals(200, QuantBacktestRequest.warmupBars(parsed.templateId(), parsed.bar()));
+        input.put("templateId", "double-ma");
+        assertThrows(ResponseStatusException.class, () -> QuantBacktestRequest.parse(input, mapper));
     }
 
     @Test void testStrategyOnlyAllowsIntegerTriggerAndRejectsRuntimeBooleanVariable() {

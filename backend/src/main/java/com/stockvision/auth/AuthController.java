@@ -125,7 +125,8 @@ public class AuthController {
 
     private UserState principal(Authentication authentication) {
         return authentication != null && authentication.getPrincipal() instanceof AuthPrincipal principal
-                ? new UserState(principal.username(), principal.accountId(), trading.canTrade(authentication)) : null;
+                ? new UserState(principal.username(), principal.accountId(), trading.canTrade(authentication),
+                        TradingAuthorization.isGuest(principal), trading.canTradeDemo(authentication)) : null;
     }
     @ExceptionHandler(HttpMessageNotReadableException.class)
     ProblemDetail malformedLogin() {
@@ -133,5 +134,5 @@ public class AuthController {
     }
     @JsonInclude(JsonInclude.Include.ALWAYS)
     public record SessionState(UserState user, String csrfToken, boolean configured, long loginRetryAfterSeconds, Instant loginUnlockAt) {}
-    public record UserState(String username, String accountId, boolean canTrade) {}
+    public record UserState(String username, String accountId, boolean canTrade, boolean readOnly, boolean canTradeDemo) {}
 }

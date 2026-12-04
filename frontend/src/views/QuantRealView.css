@@ -1,0 +1,79 @@
+.real-quant { display: grid; gap: 22px; min-width: 0; max-width: 1240px; }
+.real-quant-heading { display: flex; align-items: end; justify-content: space-between; gap: 16px; flex-wrap: wrap; border-bottom: 2px solid var(--ink); padding-bottom: 12px; }
+.real-quant h1, .real-quant h2, .real-quant h3, .real-quant p { margin: 0; }
+.real-quant h1 { font: 700 32px/1.2 var(--display); }
+.real-quant-heading p { margin-top: 7px; color: var(--muted); font-size: 13px; }
+.real-heading-actions, .real-apply-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.real-workbench { display: grid; grid-template-columns: minmax(210px, .8fr) minmax(0, 2.7fr); align-items: start; gap: 17px; }
+.real-presets { padding: 16px; display: grid; gap: 8px; border-top: 2px solid var(--ink); }
+.real-presets h2 { font: 650 16px/1.3 var(--display); }
+.real-presets > p { color: var(--muted); font-size: 12px; margin-bottom: 5px; }
+.real-preset { display: grid; gap: 6px; padding: 12px 11px; border: 1px solid var(--line); border-left: 3px solid transparent; border-radius: 4px; background: var(--surface); color: var(--ink); text-align: left; cursor: pointer; }
+.real-preset[aria-pressed='true'] { border-left-color: var(--accent); background: var(--accent-soft); }
+.real-preset > span:last-child { color: var(--muted); font-size: 12px; }
+.real-contract { font: 600 12px/1.4 var(--mono); overflow-wrap: anywhere; }
+.real-contract small { margin-left: 5px; font-size: inherit; color: var(--muted); }
+.real-evidence { min-width: 0; display: grid; gap: 14px; }
+.candidate-result { padding: 16px 20px; border-inline-start: 3px solid var(--accent); }
+.candidate-result h2 { font: 650 18px/1.4 var(--display); }
+.candidate-result p { margin-top: 8px; color: var(--muted); font-size: 13px; line-height: 1.65; }
+.candidate-baseline { min-width: 0; }
+.candidate-baseline .real-table-wrap { margin-top: 12px; }
+.candidate-baseline thead th { white-space: nowrap; }
+.candidate-fields, .candidate-template-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 160px), 1fr)); gap: 10px; margin-top: 12px; }
+.candidate-fields label { display: grid; gap: 5px; font-size: 12px; color: var(--muted); }
+.candidate-fields :is(select, input:not([type='checkbox'])), .candidate-actions input[type='number'] { width: 100%; min-height: 36px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 4px; background: var(--surface); color: var(--ink); }
+.candidate-template-field { margin: 16px 0; border: 1px solid var(--line); padding: 12px; min-width: 0; }
+.candidate-template-field legend { font-weight: 600; }
+.candidate-template-field small, .candidate-template-grid label { font-size: 12px; }
+.candidate-template-grid > div { min-width: 0; padding-bottom: 8px; }
+.candidate-template-grid .candidate-fields { grid-template-columns: 1fr; }
+.candidate-actions, .candidate-transfer { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.candidate-actions input[type='number'] { width: 68px; }
+.candidate-transfer { justify-content: end; margin-top: 6px; }
+.candidate-baseline td:last-child { white-space: normal; }
+.real-strategy { min-width: 0; padding: 20px; }
+.real-strategy-heading, .real-evidence-heading { display: flex; align-items: center; flex-wrap: wrap; justify-content: space-between; gap: 10px; }
+.real-strategy-heading h2 { margin-top: 5px; font: 650 24px/1.3 var(--display); }
+.real-strategy-heading p { color: var(--muted); }
+.real-summary { display: flex; flex-wrap: wrap; gap: 12px 28px; margin: 14px 0 0; padding: 12px 14px; background: var(--green-soft); border-inline-start: 3px solid var(--green); }
+.real-summary dt { color: var(--muted); font-size: 11px; }
+.real-summary dd { margin: 5px 0 0; font: 600 18px/1.35 var(--mono); }
+.real-summary small { font-size: 11px; }
+.real-selection { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 13px; margin-top: 16px; padding: 13px 0; border-block: 1px solid var(--line); }
+.real-selection > div { display: grid; gap: 5px; }
+.real-selection span { color: var(--muted); font-size: 12px; }
+.real-selection strong { font-size: 13px; line-height: 1.6; font-weight: 600; }
+.real-apply { display: grid; gap: 8px; margin-top: 14px; }
+.real-apply-actions a, .real-apply-actions button { min-height: 40px; }
+.real-raw { margin-top: 11px; color: var(--muted); font-size: 12px; }
+.real-raw summary { cursor: pointer; }
+.real-raw pre { margin: 8px 0 0; padding: 9px; background: var(--paper); color: var(--ink); overflow-x: auto; font: 12px/1.6 var(--mono); }
+.real-quant .real-copy-status { margin-top: 10px; color: var(--muted); font-size: 12px; }
+.real-evidence-heading { margin: 23px 0 8px; }
+.real-evidence-heading h3 { font: 650 15px/1.4 var(--display); }
+.real-evidence-heading span { color: var(--muted); font-size: 11px; }
+.real-table-wrap { overflow-x: auto; min-width: 0; }
+.real-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.real-table th, .real-table td { padding: 10px 7px; text-align: right; border-bottom: 1px solid var(--line); }
+.real-table th:first-child { text-align: left; }
+.real-table thead { color: var(--muted); }
+.real-table tbody th { font-weight: 500; min-width: 155px; }
+.real-table tbody td, .real-table tfoot td { white-space: nowrap; font-family: var(--mono); font-variant-numeric: tabular-nums; }
+.real-table tbody small { display: block; margin-top: 4px; color: var(--muted); font-size: 11px; }
+.real-table tfoot { background: var(--paper); font-weight: 650; }
+.real-positive { color: var(--green); }
+.real-quant .real-method { margin-top: 12px; color: var(--muted); font-size: 12px; line-height: 1.65; }
+.real-replay { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 14px; color: var(--muted); font-size: 12px; }
+@media (max-width: 780px) {
+  .real-quant h1 { font-size: 25px; }
+  .real-workbench { grid-template-columns: 1fr; }
+  .real-presets { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .real-presets h2, .real-presets > p { grid-column: 1/-1; }
+}
+@media (max-width: 460px) {
+  .real-strategy { padding: 13px; }
+  .real-selection { grid-template-columns: 1fr; }
+  .real-evidence-heading { align-items: start; }
+  .real-table th, .real-table td { padding: 8px 4px; }
+}

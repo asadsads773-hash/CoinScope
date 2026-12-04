@@ -25,6 +25,8 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.server.ResponseStatusException;
@@ -66,6 +68,7 @@ class QuantLiveServiceTest {
         when(gateway.configured()).thenReturn(true);
         when(gateway.connection()).thenAnswer(call -> snapshot.path("connection").deepCopy());
         when(gateway.state()).thenAnswer(call -> snapshot.deepCopy());
+        when(gateway.isolatedLeverage(anyString())).thenReturn(BigDecimal.valueOf(3));
         when(gateway.pendingOrders(anyString())).thenReturn(mapper.createArrayNode());
         when(gateway.instrument(anyString())).thenAnswer(call -> mapper.createObjectNode().put("instId", call.getArgument(0, String.class))
                 .put("state", "live").put("settleCcy", "USDT").put("ctType", "linear")
@@ -89,7 +92,7 @@ class QuantLiveServiceTest {
             }
             return null;
         }).when(repository).confirmFlat(anyString(), anyString(), anyList(), any());
-        when(repository.active()).thenAnswer(call -> stored.values().stream().filter(session -> Set.of("STARTING", "RUNNING", "RECOVERING", "STOPPING").contains(session.status())).toList());
+        when(repository.active()).thenAnswer(call -> stored.values().stream().filter(session -> Set.of("STARTING", "RUNNING", "RECOVERING", "STOPPING", "FLATTENING").contains(session.status())).toList());
         when(repository.sessions(anyString())).thenAnswer(call -> stored.values().stream().filter(session -> session.accountId().equals(call.getArgument(0))).toList());
         when(repository.instrumentSessions(anyString())).thenAnswer(call -> stored.values().stream().filter(session -> session.instId().equals(call.getArgument(0))).toList());
         when(repository.find(anyString(), anyString())).thenAnswer(call -> Optional.ofNullable(stored.get(call.getArgument(1))).filter(session -> session.accountId().equals(call.getArgument(0))));
@@ -128,6 +131,139 @@ class QuantLiveServiceTest {
         ResponseStatusException failure = assertThrows(ResponseStatusException.class, () -> service.start(OWNER, input()));
         assertEquals(503, failure.getStatusCode().value()); verifyNoInteractions(repository, history, runtime);
         verify(gateway, never()).place(any());
+    }
+
+    @Test void stopAndCloseCancelsExistingOrdersThenVerifiesBothPartialAndFinalFills() {
+        SessionData session = service.start(OWNER, input());
+        String symbol = session.instId();
+        String opening = UUID.randomUUID().toString();
+        ObjectNode original = mapper.createObjectNode().put("clientOrderId", opening).put("orderId", "open")
+                .put("instId", symbol).put("direction", "LONG").put("marginMode", "isolated")
+                .put("status", "PARTTRADED").put("volume", 3).put("traded", 2);
+        own.get(session.sessionId()).put(opening, original);
+        snapshot.withArray("orders").add(original);
+        setPosition(symbol, 2);
+        when(gateway.placeProtectiveClose(any())).thenAnswer(call -> {
+            JsonNode intent = call.getArgument(0);
+            assertEquals("CLOSE", intent.path("offset").asText());
+            assertEquals("SHORT", intent.path("direction").asText());
+            assertTrue(intent.path("exchangeReduceOnly").asBoolean());
+            int volume = intent.path("volume").asInt();
+            assertEquals(snapshot.path("positions").get(0).path("volume").asInt(), volume);
+            setPosition(symbol, volume - 1);
+            return ((ObjectNode) intent.deepCopy()).put("orderId", UUID.randomUUID().toString()).put("traded", 1)
+                    .put("marginMode", "isolated").put("status", volume > 1 ? "CANCELLED" : "ALLTRADED");
+        });
+
+        assertEquals("STOPPING", service.stopAndClose(OWNER, session.sessionId()).status());
+        service.poll();
+        assertEquals("FLATTENING", stored.get(session.sessionId()).status());
+        verify(gateway).cancel(symbol, opening);
+        verify(gateway, never()).placeProtectiveClose(any());
+        service.poll();
+        assertEquals("FLATTENING", stored.get(session.sessionId()).status());
+        service.stopAndClose(OWNER, session.sessionId());
+        service.poll();
+        verify(gateway).placeProtectiveClose(any());
+        clockTime = NOW.plusSeconds(16);
+        service.poll();
+        assertEquals("FLATTENING", stored.get(session.sessionId()).status());
+        service.poll();
+        assertEquals("STOPPED", stored.get(session.sessionId()).status());
+        verify(gateway, times(2)).placeProtectiveClose(any());
+        verify(runtime, never()).live(eq("step"), any());
+    }
+
+    @Test void stopAndCloseLeavesAnUnattributedPositionUntouched() {
+        SessionData session = service.start(OWNER, input());
+        setPosition(session.instId(), 2);
+        service.stopAndClose(OWNER, session.sessionId());
+        service.poll();
+        service.poll();
+        assertEquals("FLATTENING", stored.get(session.sessionId()).status());
+        verify(gateway, never()).placeProtectiveClose(any());
+    }
+
+    private void setPosition(String symbol, int contracts) {
+        snapshot.withArray("positions").removeAll();
+        if (contracts != 0) snapshot.withArray("positions").addObject().put("instId", symbol)
+                .put("marginMode", "isolated").put("volume", contracts);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"double-ma", "ema-cross", "boll-channel", "atr-rsi", "dual-thrust", "turtle-signal",
+            "adx-regime", "tsmom", "zscore-reversion", "supertrend", "squeeze"})
+    void realStartWarmsUpWithExplicitNotionalAndLeverageWithoutPlacingAnOrder(String templateId) {
+        ObjectNode request = realRequest().put("templateId", templateId);
+        QuantLiveService real = new QuantLiveService(repository, history, runtime, gateway, mapper,
+                Clock.fixed(NOW, ZoneOffset.UTC), OkxTradingEnvironment.REAL);
+        var result = real.start(OWNER, request);
+        assertEquals("RUNNING", result.status());
+        assertEquals(templateId, result.templateId());
+        assertEquals(0, new BigDecimal("0.16").compareTo(result.unitVolume()));
+        verify(runtime).live(eq("start"), any());
+        verify(gateway, never()).place(any());
+        verify(gateway, never()).setIsolatedLeverage(anyString(), any());
+    }
+
+    @Test void realExecutionRejectsTheDemoOrderTestBeforeAccessingTheGateway() {
+        ObjectNode request = realRequest().put("templateId", "test-strategy");
+        QuantLiveService real = new QuantLiveService(repository, history, runtime, gateway, mapper,
+                Clock.fixed(NOW, ZoneOffset.UTC), OkxTradingEnvironment.REAL);
+        clearInvocations(gateway);
+        var failure = assertThrows(ResponseStatusException.class, () -> real.start(OWNER, request));
+        assertEquals(HttpStatus.BAD_REQUEST, failure.getStatusCode());
+        assertEquals("委托测试策略仅支持模拟盘。", failure.getReason());
+        verifyNoInteractions(gateway, history, runtime, repository);
+    }
+
+    @Test void trendPullbackCannotStartInRealTradingDuringValidation() {
+        QuantLiveService real = new QuantLiveService(repository, history, runtime, gateway, mapper,
+                Clock.fixed(NOW, ZoneOffset.UTC), OkxTradingEnvironment.REAL);
+        var request = realRequest().put("templateId", "trend-pullback").put("bar", "4H");
+        clearInvocations(gateway);
+        var failure = assertThrows(ResponseStatusException.class, () -> real.start(OWNER, request));
+        assertEquals(HttpStatus.BAD_REQUEST, failure.getStatusCode());
+        assertEquals("趋势回踩策略处于模拟验证阶段。", failure.getReason());
+        verifyNoInteractions(gateway, history, runtime, repository);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"turtle-signal", "adx-regime"})
+    void realExecutionChecksTheMaximumPositionBeforeStarting(String templateId) {
+        ObjectNode request = realRequest().put("templateId", templateId);
+        if ("adx-regime".equals(templateId)) request.putObject("parameters").put("max_position", 4);
+        snapshot.withObject("account").put("available", 100);
+        QuantLiveService real = new QuantLiveService(repository, history, runtime, gateway, mapper,
+                Clock.fixed(NOW, ZoneOffset.UTC), OkxTradingEnvironment.REAL);
+        var failure = assertThrows(ResponseStatusException.class, () -> real.start(OWNER, request));
+        assertEquals(HttpStatus.CONFLICT, failure.getStatusCode());
+        assertTrue(failure.getReason().contains("策略最大仓位"));
+        verifyNoInteractions(history, runtime, repository);
+        verify(gateway, never()).place(any());
+        verify(gateway, never()).setIsolatedLeverage(anyString(), any());
+    }
+
+    @Test void realWarmupCannotExecuteAnUnexpectedOrderOrAdjustLeverage() {
+        ObjectNode request = realRequest().put("leverage", 2);
+        startResponse.withArray("intents").add(placeIntent());
+        QuantLiveService real = new QuantLiveService(repository, history, runtime, gateway, mapper,
+                Clock.fixed(NOW, ZoneOffset.UTC), OkxTradingEnvironment.REAL);
+        assertEquals(502, assertThrows(ResponseStatusException.class, () -> real.start(OWNER, request)).getStatusCode().value());
+        verify(gateway, never()).place(any());
+        verify(gateway, never()).setIsolatedLeverage(anyString(), any());
+    }
+
+    private ObjectNode realRequest() {
+        snapshot.withObject("connection").put("environment", "REAL").put("tradePermission", true);
+        snapshot.withObject("account").put("available", 300);
+        ObjectNode instrument = ((ObjectNode) gateway.instrument("BTC-USDT-SWAP")).put("ctVal", "0.01").put("ctValCcy", "BTC");
+        when(gateway.instrument("BTC-USDT-SWAP")).thenReturn(instrument);
+        ((ObjectNode) gateway.ticker("BTC-USDT-SWAP")).put("instId", "BTC-USDT-SWAP");
+        when(gateway.isolatedLeverage("BTC-USDT-SWAP")).thenReturn(BigDecimal.valueOf(3));
+        ObjectNode request = input().put("unitNotionalUsdt", 100).put("leverage", 3);
+        request.remove("unitVolume");
+        return request;
     }
     @Test void anotherAccountCannotStopOwnedSessionOrReachAnyExchangeCleanup() {
         SessionData started = service.start(OWNER, input());
@@ -534,6 +670,19 @@ class QuantLiveServiceTest {
         verify(runtime,never()).live(eq("step"),any());verify(gateway,never()).place(any());
         service.poll();verify(runtime).live(eq("step"),any());verify(runtime,times(1)).live(eq("start"),any());
     }
+    @Test void restartAcceptsLogDriftAndPersistsTheLivingLogWithoutOrders() {
+        Session s = recovering();
+        ObjectNode context = response().put("sessionId", s.sessionId());
+        ObjectNode living = (ObjectNode) s.runtime().deepCopy();
+        living.putArray("logs").add("diagnostic refreshed");
+        context.set("runtime", living);
+        when(runtime.liveState(s.sessionId())).thenReturn(context);
+        service.poll();
+        assertEquals("RUNNING", stored.get(s.sessionId()).status());
+        assertEquals(living, stored.get(s.sessionId()).runtime());
+        verify(runtime, never()).live(eq("step"), any());
+        verify(gateway, never()).place(any());
+    }
     @Test void legacyMinuteSessionIsStoppedWithoutReadingCandlesOrContinuingItsRuntime() {
         ObjectNode intent = placeIntent();
         startResponse.withArray("intents").add(intent);
@@ -819,7 +968,132 @@ class QuantLiveServiceTest {
         verify(runtime).live(eq("start"), payload.capture());
         assertEquals(0, new BigDecimal("0.16").compareTo(payload.getValue().path("unitVolume").decimalValue()));
         assertFalse(payload.getValue().has("unitNotionalUsdt"));
+        verify(gateway, times(2)).isolatedLeverage("BTC-USDT-SWAP");
+        verify(gateway, never()).setIsolatedLeverage(anyString(), any());
     }
+    @Test void confirmsNewIsolatedLeverageAfterWarmupAndBeforeSubmittingAnyOrder() {
+        String symbol = "BTC-USDT-SWAP";
+        when(gateway.isolatedLeverage(symbol)).thenReturn(BigDecimal.valueOf(3), BigDecimal.valueOf(2));
+        startResponse.withArray("intents").add(placeIntent());
+        assertEquals("RUNNING", service.start(OWNER, input().put("leverage", 2)).status());
+        var sequence = inOrder(runtime, gateway);
+        sequence.verify(runtime).live(eq("start"), argThat(payload -> !payload.has("leverage")));
+        sequence.verify(gateway).isolatedLeverage(symbol);
+        sequence.verify(gateway).setIsolatedLeverage(symbol, BigDecimal.valueOf(2));
+        sequence.verify(gateway, times(2)).isolatedLeverage(symbol);
+        sequence.verify(gateway).place(any());
+    }
+    @Test void inheritedLeverageOverTwentyBlocksStartupBeforeCreatingSession() {
+        when(gateway.isolatedLeverage("BTC-USDT-SWAP")).thenReturn(BigDecimal.valueOf(100));
+        ResponseStatusException error = assertThrows(ResponseStatusException.class, () -> service.start(OWNER, input()));
+        assertEquals(409, error.getStatusCode().value());
+        assertTrue(error.getReason().contains("100 倍"));
+        verify(repository, never()).insert(any());
+        verifyNoInteractions(runtime);
+        verify(gateway, never()).setIsolatedLeverage(anyString(), any());
+        verify(gateway, never()).place(any());
+    }
+    @Test void inheritedLeverageIsCheckedAgainAfterWarmup() {
+        when(gateway.isolatedLeverage("BTC-USDT-SWAP")).thenReturn(BigDecimal.valueOf(20), BigDecimal.valueOf(100));
+        assertEquals(409, assertThrows(ResponseStatusException.class, () -> service.start(OWNER, input())).getStatusCode().value());
+        verify(runtime, never()).live(eq("start"), any());
+        verify(gateway, never()).place(any());
+    }
+    @Test void rejectsUnsentOpenAndStillRoutesOwnedReduceOnlyClose() {
+        when(gateway.isolatedLeverage("BTC-USDT-SWAP")).thenReturn(BigDecimal.valueOf(20));
+        startResponse.withArray("intents").add(placeIntent());
+        SessionData started = service.start(OWNER, input());
+        ((ObjectNode) snapshot.path("orders").get(0)).put("status", "ALLTRADED").put("traded", 1);
+        snapshot.withArray("positions").addObject().put("instId", "BTC-USDT-SWAP").put("marginMode", "isolated").put("volume", 1);
+        ObjectNode opening = placeIntent();
+        ObjectNode closing = placeIntent().put("direction", "SHORT").put("offset", "CLOSE").put("price", 60010);
+        stepResponse.withArray("intents").add(opening).add(closing);
+        when(gateway.isolatedLeverage("BTC-USDT-SWAP")).thenReturn(BigDecimal.valueOf(100));
+        clearInvocations(gateway, runtime, repository);
+
+        service.poll();
+
+        verify(gateway).isolatedLeverage("BTC-USDT-SWAP");
+        verify(gateway).place(argThat(order -> order.path("clientOrderId").equals(closing.path("clientOrderId"))
+                && order.path("exchangeReduceOnly").asBoolean()));
+        verify(repository, never()).own(any(), eq(opening.path("clientOrderId").asText()), any());
+        verify(runtime).live(eq("ack"), argThat(payload -> {
+            JsonNode order = payload.path("feedback").get(0).path("order");
+            return order.path("clientOrderId").equals(opening.path("clientOrderId"))
+                    && "REJECTED".equals(order.path("status").asText()) && order.path("traded").asInt(-1) == 0;
+        }));
+        assertEquals("RUNNING", stored.get(started.sessionId()).status());
+        assertTrue(stored.get(started.sessionId()).message().contains("100 倍"));
+    }
+    @Test void unreadableLeverageRejectsOpenWithoutStoppingRunningSession() {
+        SessionData started = service.start(OWNER, input());
+        stepResponse.withArray("intents").add(placeIntent());
+        when(gateway.isolatedLeverage("BTC-USDT-SWAP")).thenThrow(new OkxTradingGateway.TransientReadException("逐仓杠杆暂不可用。"));
+
+        service.poll();
+
+        verify(gateway, never()).place(any());
+        verify(repository, never()).own(any(), anyString(), any());
+        assertEquals("RUNNING", stored.get(started.sessionId()).status());
+        assertTrue(stored.get(started.sessionId()).message().contains("已拦截新开仓"));
+    }
+    @Test void identicalLeverageDoesNotRewriteAccountSettings() {
+        when(gateway.isolatedLeverage("BTC-USDT-SWAP")).thenReturn(BigDecimal.valueOf(3));
+        assertEquals("RUNNING", service.start(OWNER, input().put("leverage", 3)).status());
+        verify(gateway, never()).setIsolatedLeverage(anyString(), any());
+    }
+    @Test void orderAppearingDuringWarmupBlocksLeverageChangeAndStrategyOrders() {
+        var empty = mapper.createArrayNode();
+        var pending = mapper.createArrayNode();
+        pending.add(placeIntent().put("orderId", "external-order").put("status", "NOTTRADED").put("marginMode", "isolated"));
+        when(gateway.pendingOrders("BTC-USDT-SWAP")).thenReturn(empty, empty, pending);
+        when(gateway.isolatedLeverage("BTC-USDT-SWAP")).thenReturn(BigDecimal.valueOf(3));
+        startResponse.withArray("intents").add(placeIntent());
+        assertEquals(409, assertThrows(ResponseStatusException.class,
+                () -> service.start(OWNER, input().put("leverage", 2))).getStatusCode().value());
+        verify(gateway, never()).setIsolatedLeverage(anyString(), any());
+        verify(gateway, never()).place(any());
+        verify(gateway, never()).cancel(anyString(), anyString());
+    }
+    @Test void unconfirmedAdjustmentCannotSubmitOrders() {
+        when(gateway.isolatedLeverage("BTC-USDT-SWAP")).thenReturn(BigDecimal.valueOf(3));
+        startResponse.withArray("intents").add(placeIntent());
+        assertEquals(502, assertThrows(ResponseStatusException.class,
+                () -> service.start(OWNER, input().put("leverage", 2))).getStatusCode().value());
+        verify(gateway).setIsolatedLeverage("BTC-USDT-SWAP", BigDecimal.valueOf(2));
+        verify(gateway, never()).place(any());
+    }
+    @ParameterizedTest
+    @ValueSource(strings = {"zscore-reversion", "adx-regime", "dual-thrust"})
+    void retiredBtcFourHourTemplateCannotCreateANewSession(String id) {
+        var selected = input().put("templateId", id);
+        var retired = assertThrows(ResponseStatusException.class,
+                () -> service.start(OWNER, selected.deepCopy().put("bar", "4H")));
+        assertEquals(422, retired.getStatusCode().value());
+        assertTrue(retired.getReason().contains("下架"));
+        verifyNoInteractions(repository, history, runtime, gateway);
+        assertDoesNotThrow(() -> QuantStrategyAvailability.requireSelectable(
+                QuantLiveRequest.parse(selected, mapper).history()));
+        assertDoesNotThrow(() -> QuantStrategyAvailability.requireSelectable(
+                QuantLiveRequest.parse(selected.put("instId", "XAU-USDT-SWAP").put("bar", "4H"), mapper).history()));
+    }
+
+    @Test void sameDemoContractRunsTwoTemplatesAndSkipsTheOppositeOpening() {
+        startResponse.withArray("intents").add(placeIntent());
+        var longRun = service.start(OWNER, input());
+        startResponse.withArray("intents").removeAll().add(placeIntent().put("direction", "SHORT").put("price", 60010));
+        var shortRun = service.start(OWNER, input().put("templateId", "ema-cross"));
+        assertEquals("RUNNING", longRun.status());
+        assertEquals("RUNNING", shortRun.status());
+        assertNotEquals(longRun.sessionId(), shortRun.sessionId());
+        verify(gateway, times(1)).place(any());
+        verify(runtime).live(eq("ack"), argThat(body -> body.path("sessionId").asText().equals(shortRun.sessionId())
+                && body.path("feedback").get(0).path("skippedReason").asText().contains("反向")));
+        assertEquals(400, assertThrows(ResponseStatusException.class, () -> service.start(OWNER,
+                input().put("templateId", "rsi-trend-pullback"))).getStatusCode().value());
+        assertEquals(409, assertThrows(ResponseStatusException.class, () -> service.start(OWNER, input())).getStatusCode().value());
+    }
+
     private ObjectNode input() { return mapper.createObjectNode().put("templateId", "double-ma").put("instId", "BTC-USDT-SWAP").put("bar", "15m").put("unitVolume", 1).put("priceTick", new BigDecimal("0.1")); }
     private ObjectNode response() { ObjectNode result = mapper.createObjectNode().put("status", "RUNNING"); result.putArray("intents"); result.putObject("runtime").putObject("variables").put("pos", 0); return result; }
     private ObjectNode placeIntent() { return mapper.createObjectNode().put("commandId", UUID.randomUUID().toString()).put("clientOrderId", UUID.randomUUID().toString()).put("instId", "BTC-USDT-SWAP").put("action", "PLACE").put("direction", "LONG").put("offset", "OPEN").put("type", "LIMIT").put("volume", 1).put("price", 59990); }

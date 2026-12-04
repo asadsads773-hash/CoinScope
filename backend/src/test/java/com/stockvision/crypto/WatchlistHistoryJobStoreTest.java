@@ -18,6 +18,8 @@ import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
+import org.springframework.jdbc.datasource.embedded.EmbeddedDatabaseBuilder;
+import org.springframework.jdbc.datasource.embedded.EmbeddedDatabaseType;
 
 class WatchlistHistoryJobStoreTest {
     private JdbcTemplate jdbc;
@@ -71,6 +73,39 @@ class WatchlistHistoryJobStoreTest {
         assertNull(store.activeJob("BTC-USDT", "1m"));
         assertNull(store.activeJob("BTC-USDT", "5m"));
         verifyNoInteractions(jdbc);
+    }
+
+    @Test void findsDueWorkBeyondTheOldBatchAndKeepsLiveBeforeBackfill() {
+        var database = new EmbeddedDatabaseBuilder().setType(EmbeddedDatabaseType.H2).generateUniqueName(true).build();
+        try {
+            var realJdbc = new JdbcTemplate(database);
+            var realStore = new WatchlistHistoryJobStore(realJdbc, true, lifecycle, Clock.systemUTC());
+            realStore.initialize();
+            realJdbc.execute("CREATE TABLE market_watchlist_item (inst_id VARCHAR(40), active BOOLEAN)");
+            var completed = IntStream.range(0, 800).mapToObj(i -> new Object[]{"DONE" + i, true}).toList();
+            realJdbc.batchUpdate("INSERT INTO market_watchlist_item VALUES (?,?)", completed);
+            realJdbc.batchUpdate("""
+                    INSERT INTO market_watchlist_history_job(inst_id,bar,backfill_complete,next_live_at)
+                    VALUES (?,'4H',?,2000)
+                    """, completed);
+            realJdbc.update("INSERT INTO market_watchlist_item VALUES ('BACKFILL',TRUE),('LIVE',TRUE),('RETRY',TRUE),('INACTIVE',FALSE)");
+            realJdbc.update("""
+                    INSERT INTO market_watchlist_history_job(inst_id,bar,backfill_complete,next_live_at,last_attempt,retry_at)
+                    VALUES ('BACKFILL','4H',FALSE,2000,1,0),('LIVE','4H',TRUE,900,2,0),
+                           ('RETRY','4H',TRUE,500,0,1100),('INACTIVE','4H',TRUE,100,0,0),('LIVE','1m',FALSE,0,0,0)
+                    """);
+            assertEquals("LIVE", realStore.nextJob(1000).instId());
+            assertEquals("4H", realStore.nextJob(1000).bar());
+            realJdbc.update("UPDATE market_watchlist_history_job SET next_live_at=2000 WHERE inst_id='LIVE'");
+            assertEquals("BACKFILL", realStore.nextJob(1000).instId());
+            realJdbc.update("UPDATE market_watchlist_history_job SET backfill_complete=TRUE WHERE inst_id='BACKFILL'");
+            assertNull(realStore.nextJob(1000));
+            assertEquals(List.of("LIVE", "MISSING"), realStore.missingJobs(List.of("LIVE", "MISSING")));
+            realJdbc.update("INSERT INTO market_watchlist_history_job(inst_id,bar) VALUES ('LIVE','15m'),('LIVE','1H'),('LIVE','1D')");
+            assertEquals(List.of("MISSING"), realStore.missingJobs(List.of("LIVE", "MISSING")));
+        } finally {
+            database.shutdown();
+        }
     }
 
     @SuppressWarnings("unchecked")

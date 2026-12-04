@@ -13,6 +13,11 @@ export function allowedQuantBars(template) {
   return quantBars.filter(bar => !template?.allowedBars || template.allowedBars.includes(bar.value))
 }
 
+export function quantTemplateRetired(template, instId, bar) {
+  return Array.isArray(template?.retiredFor)
+    && template.retiredFor.some(scope => scope?.instId === instId && scope.bar === bar)
+}
+
 export function quantTemplateGroups(templates) {
   const groups = [
     { label: '趋势跟随', ids: ['double-ma', 'atr-rsi'] },
@@ -43,6 +48,7 @@ export function quantParameterGroups(template) {
 
 export function customQuantParameterValidation(template, parameters) {
   if (template?.origin !== 'coinscope') return ''
+  if (template.id === 'donchian-one' && Number(parameters.exit_window) >= Number(parameters.entry_window)) return '离场通道周期必须小于入场通道周期。'
   if (template.id === 'adx-regime' && Number(parameters.adx_lower) >= Number(parameters.adx_upper)) return '震荡 ADX 阈值需小于趋势 ADX 阈值。'
   if (['adx-regime', 'zscore-reversion'].includes(template.id) && Number(parameters.exit_z) >= Number(parameters.entry_z)) return '离场 Z-score 阈值需小于入场阈值。'
   return ''
@@ -71,6 +77,10 @@ export function quantValidation(template, form, parameters) {
   if (!(size >= 0.000001 && size <= 100)) return '合约乘数需为 0.000001 至 100。'
   const priceTick = numeric(form.priceTick)
   if (!(priceTick >= 0.00000001 && priceTick <= 10000)) return '最小价格变动需为 0.00000001 至 10,000 USDT。'
+  return quantTemplateParametersValidation(template, parameters)
+}
+
+export function quantTemplateParametersValidation(template, parameters) {
   for (const parameter of template.parameters || []) {
     if (parameter.type === 'boolean') {
       if (typeof parameters[parameter.key] !== 'boolean') return `${parameter.label || parameter.key}需选择开启或关闭。`

@@ -1,0 +1,28 @@
+name: coinscope-btc-drift
+services:
+  runtime:
+    image: ${BTC_DRIFT_IMAGE:-coinscope-btc-drift:latest}
+    build:
+      context: .
+      dockerfile: quant/Dockerfile
+    restart: unless-stopped
+    environment:
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+    networks:
+      project:
+        aliases: [quant-drift]
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8091/health', timeout=3)"]
+      interval: 20s
+      timeout: 5s
+      retries: 3
+    logging:
+      driver: json-file
+      options:
+        max-size: 5m
+        max-file: "2"
+networks:
+  project:
+    external: true
+    name: ${BTC_DRIFT_NETWORK:-real-time-quotes_default}

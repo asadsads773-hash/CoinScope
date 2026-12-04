@@ -12,7 +12,7 @@ export default defineConfig({
       output: {
         manualChunks(id) {
           if (id.includes('/node_modules/echarts/')) return 'charts'
-          if (id.includes('/node_modules/')) return 'vendor'
+          if (id.includes('/node_modules/zrender/')) return 'chart-renderer'
         },
       },
     },
@@ -26,6 +26,7 @@ export default defineConfig({
     },
     proxy: {
       '/api/quant/research': { target: researchTarget, changeOrigin: true },
+      '^/api/quant/factors/scan(\\?|$)': { target: researchTarget, changeOrigin: true },
       '^/api/quant/live/instruments/': { target: researchTarget, changeOrigin: true },
       '^/api/crypto/watchlist(/|\\?|$)': { target: researchTarget, changeOrigin: true },
       '^/api/crypto/[^/]+/(candle-outlook|order-flow|advanced-metrics|history(/page)?)(\\?|$)': {

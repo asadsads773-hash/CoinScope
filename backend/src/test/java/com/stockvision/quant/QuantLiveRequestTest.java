@@ -1,6 +1,7 @@
 package com.stockvision.quant;
 
 import static org.junit.jupiter.api.Assertions.*;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.math.BigDecimal;
@@ -71,6 +72,19 @@ class QuantLiveRequestTest {
         for (String amount : List.of("0", "-1", "100000001", "0.000000001"))
             assertThrows(ResponseStatusException.class, () -> QuantLiveRequest.parse(value.deepCopy().put("unitNotionalUsdt", new BigDecimal(amount)), mapper));
         assertThrows(ResponseStatusException.class, () -> QuantLiveRequest.parse(value.deepCopy().put("unitNotionalUsdt", "100"), mapper));
+    }
+    @Test void leverageIsOptionalAndStaysOutsideTheRuntimeParameters() {
+        assertNull(QuantLiveRequest.parse(input(), mapper).leverage());
+        QuantLiveRequest parsed = QuantLiveRequest.parse(input().put("leverage", new BigDecimal("2.5")), mapper);
+        assertEquals(new BigDecimal("2.5"), parsed.leverage());
+        assertFalse(parsed.history().payload().has("leverage"));
+        assertEquals(0, BigDecimal.valueOf(20).compareTo(QuantLiveRequest.parse(input().put("leverage", 20), mapper).leverage()));
+        for (JsonNode value : List.of(mapper.getNodeFactory().numberNode(new BigDecimal("0.5")),
+                mapper.getNodeFactory().numberNode(new BigDecimal("20.01")),
+                mapper.getNodeFactory().textNode("3"), mapper.getNodeFactory().nullNode())) {
+            ObjectNode request = input(); request.set("leverage", value);
+            assertThrows(ResponseStatusException.class, () -> QuantLiveRequest.parse(request, mapper));
+        }
     }
     private ObjectNode input() { return mapper.createObjectNode().put("templateId", "double-ma").put("instId", "BTC-USDT-SWAP").put("bar", "15m").put("unitVolume", 1).put("priceTick", new BigDecimal("0.1")); }
 }

@@ -5,7 +5,7 @@
 .robustness-heading { display: flex; align-items: center; gap: 11px; min-width: 0; }
 .robustness-heading > svg { width: 19px; height: 19px; color: var(--green); }
 .robustness-heading strong { display: block; font: 600 14px/1.5 var(--display); }
-.robustness-heading small { display: block; margin-top: 3px; color: var(--faint); font-size: 10px; }
+.robustness-heading small { display: block; margin-top: 3px; color: var(--faint); font-size: 11px; }
 .robustness-toggle-end { display: flex; align-items: center; gap: 10px; }
 .robustness-toggle-end > svg { width: 14px; height: 14px; flex-shrink: 0; color: var(--faint); }
 .robustness-status { font-size: 10px; }
@@ -14,7 +14,7 @@
 .robustness-selection { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 12px; margin: 13px 0 15px; }
 .robustness-selection strong { font-size: 12px; font-weight: 600; }
 .robustness-selection span { color: var(--faint); font: 10px/1.7 var(--mono); overflow-wrap: anywhere; }
-.robustness-cost-inputs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.robustness-cost-inputs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .robustness-cost-inputs label { min-width: 0; }
 .robustness-cost-inputs label > span { display: flex; justify-content: space-between; gap: 6px; margin-bottom: 7px; color: var(--muted); font-size: 11px; }
 .robustness-cost-inputs small { color: var(--faint); font: 10px var(--mono); }

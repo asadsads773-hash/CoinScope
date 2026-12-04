@@ -37,6 +37,26 @@ class QuantTradingServiceTest {
         when(client.backtest(any())).thenReturn(mapper.createObjectNode().put("runId", "test-run"));
     }
 
+    @Test void catalogPublishesRetirementOnlyForTheThreeBtcFourHourSelections() {
+        var catalog = mapper.createObjectNode();
+        var templates = catalog.putArray("templates");
+        for (String id : List.of("zscore-reversion", "adx-regime", "dual-thrust", "double-ma")) {
+            templates.addObject().put("id", id).putArray("allowedBars").add("15m").add("4H");
+        }
+        when(client.templates()).thenReturn(catalog);
+        var output = service.templates().path("templates");
+        assertEquals(4, output.size());
+        for (int index = 0; index < 3; index++) {
+            var template = output.get(index);
+            assertEquals(2, template.path("allowedBars").size());
+            assertEquals(1, template.path("retiredFor").size());
+            assertEquals("BTC-USDT-SWAP", template.path("retiredFor").get(0).path("instId").asText());
+            assertEquals("4H", template.path("retiredFor").get(0).path("bar").asText());
+        }
+        assertFalse(output.get(3).has("retiredFor"));
+        assertFalse(templates.get(0).has("retiredFor"));
+    }
+
     @Test void freshDatabaseHistoryDoesNotUsePublicApiAndSendsNumericConfirmedCandles() throws Exception {
         when(market.getQuantHistoryPage("BTC-USDT", "15m", null, 300, "database"))
                 .thenReturn(page(candles(LAST, 300), "database", true));
@@ -90,6 +110,25 @@ class QuantTradingServiceTest {
                 .thenReturn(page(candles(LAST, 300), "api", true));
         assertEquals("api", service.backtest(request(300)).path("dataSource").asText());
         verify(client).backtest(any());
+    }
+
+    @Test void eventWindowMatchesExactClosedTimestampsAndFillsDatabaseGaps() {
+        long start = LAST - 301 * 900_000L;
+        long end = LAST + 900_000L;
+        long middle = end - 300 * 900_000L;
+        var recent = candles(LAST, 300);
+        var gap = new ArrayList<>(recent);
+        gap.set(100, candle(Instant.parse(recent.get(100).datetime()).toEpochMilli(), false));
+        when(market.getQuantHistoryPage("BTC-USDT", "15m", end, 300, "database"))
+                .thenReturn(page(gap, "database", true));
+        when(market.getQuantHistoryPage("BTC-USDT", "15m", end, 300, "auto"))
+                .thenReturn(page(recent, "api", true));
+        when(market.getQuantHistoryPage("BTC-USDT", "15m", middle, 2, "database"))
+                .thenReturn(page(candles(middle - 900_000L, 2), "database", true));
+
+        var window = service.confirmedWindow("BTC-USDT", "15m", start, end);
+        assertEquals(candles(LAST, 302), window);
+        verifyNoInteractions(client);
     }
 
     @Test void repairsGapAtPageBoundaryUsingPublicHistory() throws Exception {
@@ -147,7 +186,7 @@ class QuantTradingServiceTest {
                 "{\"templateId\":\"double-ma\",\"instId\":\"BTC-USDT\",\"priceTick\":0}",
                 "{\"templateId\":\"double-ma\",\"instId\":\"BTC-USDT\",\"parameters\":[]}",
                 "{\"templateId\":\"double-ma\",\"instId\":\"BTC-USDT\",\"code\":\"import os\"}",
-                "{\"templateId\":\"boll-channel\",\"instId\":\"BTC-USDT\",\"bar\":\"4H\"}",
+                "{\"templateId\":\"boll-channel\",\"instId\":\"BTC-USDT\",\"bar\":\"1H\"}",
                 "{\"templateId\":\"boll-channel\",\"instId\":\"BTC-USDT\",\"bar\":\"1m\",\"bars\":1800}"
         };
         for (String json : invalid) {

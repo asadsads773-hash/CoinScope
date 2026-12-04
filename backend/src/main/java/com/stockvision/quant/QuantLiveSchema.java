@@ -9,7 +9,12 @@ class QuantLiveSchema {
     private final JdbcTemplate jdbc;
     QuantLiveSchema(JdbcTemplate jdbc) { this.jdbc = jdbc; }
     @PostConstruct void initialize() {
-        jdbc.execute("""
+        createTables(OkxTradingEnvironment.DEMO);
+        createTables(OkxTradingEnvironment.REAL);
+        migrateDemoSchema();
+    }
+    private void createTables(OkxTradingEnvironment environment) {
+        jdbc.execute(environment.tableSql("""
             CREATE TABLE IF NOT EXISTS quant_live_session (
                 session_id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
                 account_id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
@@ -23,8 +28,8 @@ class QuantLiveSchema {
                 message VARCHAR(1200) NOT NULL, runtime_json LONGTEXT NOT NULL, flat_reconciled_at TIMESTAMP(6) NULL,
                 UNIQUE KEY quant_live_active (active_key), INDEX quant_live_account (account_id, created_at)
             ) ENGINE=InnoDB
-            """);
-        jdbc.execute("""
+            """));
+        jdbc.execute(environment.tableSql("""
             CREATE TABLE IF NOT EXISTS quant_live_order (
                 session_id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
                 account_id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
@@ -35,7 +40,9 @@ class QuantLiveSchema {
                 UNIQUE KEY quant_live_owned_client (client_order_id),
                 FOREIGN KEY (session_id) REFERENCES quant_live_session(session_id)
             ) ENGINE=InnoDB
-            """);
+            """));
+    }
+    private void migrateDemoSchema() {
         Integer attempts = jdbc.queryForObject("""
             SELECT COUNT(*) FROM information_schema.columns WHERE table_schema=DATABASE()
               AND table_name='quant_live_order' AND column_name='last_attempt_at'

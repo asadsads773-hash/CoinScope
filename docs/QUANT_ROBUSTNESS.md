@@ -71,7 +71,30 @@
 
 响应包含全区间及各段的时间、净收益、压力收益、日末最大回撤、成交与平仓次数、成本、末仓及退出成本，以及完整参数、公开合约规格、引擎版本、`methodVersion` 和输入摘要 `inputDigest`。相同输入可复算；摘要用于识别数据和假设，不替代源码版本记录。页面结果仅保存在当前页面内存。
 
+## Maker 成交压力回放
+
+常规撮合允许触价即成交、开盘价格改善和停止单直接成交。实盘使用 Maker 挂单。用 `quant/maker_stress.py` 离线比较三种撮合结果，输入为发给 Python 量化服务的稳健性请求，包含 `instrument` 合约规格和 `candles` 已确认行情。三种撮合共用同一输入、同一策略和同一成本设定。
+
+下面在项目根目录使用已有的量化运行镜像和输入快照，关闭容器网络，将源码和工件以只读方式挂载。
+
+```powershell
+$quantRoot = (Get-Location).Path
+docker run --rm --network none `
+  --mount "type=bind,source=$quantRoot/quant,target=/workspace/quant,readonly" `
+  --mount "type=bind,source=$quantRoot/output/quant-takeover-20261126,target=/results,readonly" `
+  -w /workspace/quant -e PYTHONPATH=/opt/upstream:/workspace/quant `
+  --entrypoint python real-time-quotes-quant:latest -m maker_stress /results/btc-earlier-input.json
+```
+
+回放分别模拟开高低收与开低高收，用已知路径点加减一档近似盘口。成交量为零的 K 线不撮合，价格穿过挂单一档后按委托价成交。停止单触发后先产生限价单，只有后续路径能促成成交。该实验检验结果对两种假设成交顺序的敏感性。历史盘口、排队、真实资金费、保证金和强平仍需独立数据验证。
+
 ## 验证边界与后续工作
+
+离线复算工具保留了 BTC-USDT-SWAP 4H 固定参数横向复测。三段各 168 根已收盘 K 线，从空仓独立回放。以 100 USDT 为单位目标名义金额，常规和压力交易成本分别假设为单边 7 和 14 bps。资金费按实际历史结算费率、结算时点已有的持仓和标记价 K 线开盘价估算。期末净收益含盯市盈亏及预计退出成本，完整平仓笔数来自回放实际成交。
+
+使用现有量化 Python 环境运行 `python quant/candidate_baseline.py public-btc.json baseline.json` 可从发布保留的公开数据快照重算，并用报告里的 `inputSha256` 核对输入。离线报告记录两种成交路径每段的较低净收益和较大回撤。模拟盘前向观察要求三段都盈利，累计至少 20 笔完整平仓且最近一段至少 5 笔。
+
+网页的 [候选策略复测](QUANT_FUSION.md) 使用项目当前模板、实际合约规格与已收盘行情，支持选择参数、按需计入历史资金费和下载当次报告。
 
 固定参数时间分段不会消除之前人工看过这些数据、反复调参带来的选择偏差。真正的样本外或滚动训练验证还需要事前锁定参数选择流程、记录全部试验，并保留未参与选择的数据。当前功能未自动寻优、未训练机器学习模型、未声明实现 DSR。
 

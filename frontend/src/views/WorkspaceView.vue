@@ -6,7 +6,7 @@ import { authSession } from '../utils/authSession.js'
 
 const route = useRoute()
 const content = computed(() => ({
-  profile: { eyebrow: 'YOUR ACCOUNT · 个人中心', title: '账号', description: `当前登录账号：${authSession.value.user?.username || ''}`, icon: 'settings', next: '账号由管理员管理。如需重置密码，请联系管理员；离开公用设备前，请退出登录。' },
+  profile: { eyebrow: 'YOUR ACCOUNT · 个人中心', title: '账号', description: `当前登录账号：${authSession.value.user?.username || ''}`, icon: 'settings', next: '账号由管理员开通，忘记密码请联系管理员重置。离开公用设备前请退出登录。' },
 }[route.meta.section]))
 </script>
 

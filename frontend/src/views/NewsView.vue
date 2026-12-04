@@ -10,7 +10,7 @@ import MarketNews from '../components/MarketNews.vue'
     </section>
 
     <section class="section-block" aria-label="金十快讯列表">
-      <MarketNews :limit="30" title="最新快讯" />
+      <MarketNews :limit="30" title="最新快讯" show-observation />
     </section>
   </div>
 </template>

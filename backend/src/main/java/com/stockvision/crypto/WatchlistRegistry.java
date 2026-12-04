@@ -66,6 +66,10 @@ public class WatchlistRegistry {
         })));
     }
 
+    public List<String> instrumentIds(String rawOwner) {
+        return active(owner(rawOwner));
+    }
+
     /** Legacy local lists can seed missing rows, but cannot revive a server-side deletion. */
     public Snapshot migrate(String rawOwner, List<String> rawInstIds) {
         String owner = owner(rawOwner);
@@ -152,8 +156,9 @@ public class WatchlistRegistry {
 
     private Snapshot withHistory(Core core) {
         // The membership snapshot may already be stale. Recheck under the same gates as removal.
-        if (!core.instIds().isEmpty()) lifecycle.withLocks(core.instIds(), () -> {
-            var eligible = core.instIds().stream().filter(id -> lifecycle.phase(id) == Phase.ACTIVE && lifecycle.hasActiveWatchers(id)).toList();
+        var missing = history.missingJobs(core.instIds());
+        if (!missing.isEmpty()) lifecycle.withLocks(missing, () -> {
+            var eligible = missing.stream().filter(id -> lifecycle.phase(id) == Phase.ACTIVE && lifecycle.hasActiveWatchers(id)).toList();
             history.ensureJobs(eligible);
             return null;
         });

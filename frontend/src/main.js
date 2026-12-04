@@ -5,6 +5,7 @@ import router from './router'
 import { installChunkRecovery } from './utils/chunkRecovery.js'
 import { installSessionSync } from './utils/authSession.js'
 import './style.css'
+import './terminal-design.css'
 
 installSessionSync()
 installChunkRecovery(router)

@@ -1,0 +1,126 @@
+{
+  "version": 1,
+  "bars": 3000,
+  "trainingBars": 1800,
+  "minFourHourTrainHalf": 4,
+  "minFourHourLater": 6,
+  "fee4hBps": [
+    7,
+    14
+  ],
+  "fourHour": {
+    "rsi-trend-pullback": {
+      "parameters": {
+        "ema_window": 96,
+        "rsi_window": 10,
+        "lower_rsi": 38,
+        "exit_rsi": 66
+      },
+      "unitNotionalUsdt": 30
+    },
+    "keltner-breakout": {
+      "parameters": {
+        "ema_window": 72,
+        "atr_window": 14,
+        "band_atr": 2.3
+      },
+      "unitNotionalUsdt": 30
+    },
+    "donchian-one": {
+      "parameters": {
+        "entry_window": 60,
+        "exit_window": 24
+      },
+      "unitNotionalUsdt": 30
+    },
+    "double-ma": {
+      "parameters": {
+        "fast_window": 28,
+        "slow_window": 55
+      },
+      "unitNotionalUsdt": 30
+    },
+    "supertrend": {
+      "parameters": {
+        "atr_window": 6,
+        "atr_multiplier": 4.3,
+        "fixed_size": 1,
+        "target_volatility": 0,
+        "volatility_window": 20,
+        "max_position": 1
+      },
+      "unitNotionalUsdt": 30
+    },
+    "ema-cross": {
+      "parameters": {
+        "fast_window": 22,
+        "slow_window": 65
+      },
+      "unitNotionalUsdt": 30
+    },
+    "trend-pullback": {
+      "parameters": {
+        "fast_window": 26,
+        "slow_window": 75,
+        "atr_window": 26,
+        "trail_atr": 2.1
+      },
+      "unitNotionalUsdt": 30
+    },
+    "atr-rsi": {
+      "parameters": {
+        "atr_length": 14,
+        "atr_ma_length": 10,
+        "rsi_length": 14,
+        "rsi_entry": 30,
+        "trailing_percent": 2.0,
+        "fixed_size": 1
+      },
+      "unitNotionalUsdt": 30
+    },
+    "tsmom": {
+      "parameters": {
+        "momentum_window": 52,
+        "momentum_threshold": 0,
+        "fixed_size": 1,
+        "target_volatility": 0,
+        "volatility_window": 20,
+        "max_position": 1
+      },
+      "unitNotionalUsdt": 30
+    },
+    "squeeze": {
+      "parameters": {
+        "squeeze_window": 40,
+        "atr_window": 20,
+        "boll_dev": 2,
+        "kc_multiplier": 2.5,
+        "fixed_size": 1,
+        "target_volatility": 0,
+        "volatility_window": 20,
+        "max_position": 1
+      },
+      "unitNotionalUsdt": 30
+    },
+    "boll-channel": {
+      "parameters": {
+        "boll_window": 20,
+        "boll_dev": 2.2,
+        "cci_window": 10,
+        "atr_window": 30,
+        "sl_multiplier": 5.2,
+        "fixed_size": 1
+      },
+      "unitNotionalUsdt": 30
+    },
+    "turtle-signal": {
+      "parameters": {
+        "entry_window": 65,
+        "exit_window": 10,
+        "atr_window": 32,
+        "fixed_size": 1
+      },
+      "unitNotionalUsdt": 7.5
+    }
+  }
+}

@@ -4,12 +4,23 @@ import { readFile, stat } from 'node:fs/promises'
 import { resolve, relative, extname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createHash } from 'node:crypto'
-import { gzipSync } from 'node:zlib'
+import { promisify } from 'node:util'
+import { gzip } from 'node:zlib'
 import { createOkxWebSocketProxy } from './config/okxWebSocketProxy.js'
 
 const mime = { '.html':'text/html; charset=utf-8', '.js':'text/javascript; charset=utf-8', '.css':'text/css; charset=utf-8', '.svg':'image/svg+xml', '.png':'image/png', '.ico':'image/x-icon', '.woff2':'font/woff2', '.json':'application/json' }
-const researchPath = path => /^\/api\/quant\/research(?:\?|$)|^\/api\/quant\/live\/instruments\/|^\/api\/crypto\/watchlist(?:\/|\?|$)|^\/api\/crypto\/[^/]+\/(?:candle-outlook|order-flow|advanced-metrics|history(?:\/page)?)(?:\?|$)/.test(path)
+const researchPath = path => /^\/api\/quant\/(?:research|factors\/scan)(?:\?|$)|^\/api\/quant\/live\/instruments\/|^\/api\/crypto\/watchlist(?:\/|\?|$)|^\/api\/crypto\/[^/]+\/(?:candle-outlook|order-flow|advanced-metrics|history(?:\/page)?)(?:\?|$)/.test(path)
 const contentSecurityPolicy = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' wss:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'"
+const compress = promisify(gzip)
+
+async function readAsset(filename) {
+  const data = await readFile(filename)
+  return {
+    data,
+    gzip: data.length >= 1024 ? await compress(data) : null,
+    etag: 'W/"' + createHash('sha256').update(data).digest('hex') + '"',
+  }
+}
 
 /** Static production assets, streaming authenticated API proxy and public market WS. */
 export function createProductionServer({
@@ -79,12 +90,16 @@ export function createProductionServer({
         }
         filename = resolve(root, 'index.html')
       }
-      let asset = assets.get(filename)
-      if (!asset) {
-        const data = await readFile(filename)
-        asset = { data, gzip:data.length >= 1024 ? gzipSync(data) : null, etag:'W/"'+createHash('sha256').update(data).digest('hex')+'"' }
-        assets.set(filename, asset)
+      const immutable = pathname.startsWith('/assets/')
+      let assetRequest = assets.get(filename)
+      if (!assetRequest) {
+        assetRequest = readAsset(filename)
+        if (immutable) {
+          assets.set(filename, assetRequest)
+          assetRequest.catch(() => assets.delete(filename))
+        }
       }
+      const asset = await assetRequest
       const compressed = asset.gzip && (request.headers['accept-encoding'] || '').split(',').some(item => {
         const [name, ...parameters] = item.trim().split(';')
         const quality = parameters.find(value => value.trim().startsWith('q='))
@@ -93,7 +108,7 @@ export function createProductionServer({
       const body = compressed ? asset.gzip : asset.data
       const headers = {
         'Content-Type':mime[extname(filename)] || 'application/octet-stream',
-        'Cache-Control':pathname.startsWith('/assets/') ? 'public, max-age=31536000, immutable' : 'no-cache',
+        'Cache-Control':immutable ? 'public, max-age=31536000, immutable' : 'no-cache',
         'ETag':asset.etag, 'Vary':'Accept-Encoding', 'X-Content-Type-Options':'nosniff',
         ...(compressed ? { 'Content-Encoding':'gzip' } : {}),
       }

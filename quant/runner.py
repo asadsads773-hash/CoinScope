@@ -18,9 +18,12 @@ from vnpy_ctastrategy.strategies.atr_rsi_strategy import AtrRsiStrategy
 from vnpy_ctastrategy.strategies.dual_thrust_strategy import DualThrustStrategy
 from vnpy_ctastrategy.strategies.test_strategy import TestStrategy
 from vnpy_ctastrategy.strategies.turtle_signal_strategy import TurtleSignalStrategy
-from strategies import AdxRegimeStrategy, TsmomStrategy, ZscoreReversionStrategy, SupertrendStrategy, SqueezeStrategy
+from strategies import (AdxRegimeStrategy, EmaCrossStrategy, TsmomStrategy, ZscoreReversionStrategy,
+                        SupertrendStrategy, SqueezeStrategy, TrendPullbackStrategy)
 from indicators import BOUNDS as INDICATOR_BOUNDS, INTERVAL_SECONDS as INTERVALS, WARMUP_BARS, _evaluate_validated_indicators
 from instruments import valid_spot
+from parallel_demo_strategies import DonchianOneStrategy, KeltnerBreakoutStrategy, RsiTrendPullbackStrategy
+from btc_drift_strategy import BtcDriftStrategy, TEMPLATE as BTC_DRIFT
 
 CTA_COMMIT = "7a8768de9784dda35a7b261a7ade1dbfbff50919"
 SYMBOLS = {"BTC-USDT", "ETH-USDT", "XAUT-USDT"}
@@ -43,12 +46,23 @@ SPECS = {
             "slow_window": ("慢均线周期", "integer", 3, 99, 1),
         },
     },
+    "ema-cross": {
+        "class": EmaCrossStrategy, "name": "EMA 双均线策略", "category": "趋势跟随",
+        "description": "按已收盘 K 线的快慢 EMA 方向交易，每次最多持有 1 个策略单位。",
+        "origin": "coinscope", "sourceUrl": "", "allowedBars": list(INTERVALS),
+        "minimumBars": {bar: 300 for bar in INTERVALS},
+        "warmupBars": {bar: 200 for bar in INTERVALS},
+        "fields": {
+            "fast_window": ("快 EMA 周期", "integer", 2, 119, 1),
+            "slow_window": ("慢 EMA 周期", "integer", 3, 120, 1),
+        },
+    },
     "boll-channel": {
         "class": BollChannelStrategy, "name": "布林通道策略",
         "category": "通道突破",
-        "description": "15 分钟布林通道突破配合 CCI 过滤，使用 ATR 移动止损。",
-        "file": "boll_channel_strategy.py", "allowedBars": ["15m"],
-        "minimumBars": {"15m": 300},
+        "description": "按所选周期的布林通道突破配合 CCI 过滤，使用 ATR 移动止损。",
+        "file": "boll_channel_strategy.py", "allowedBars": ["15m", "4H"],
+        "minimumBars": {"15m": 300, "4H": 300},
         "fields": {
             "boll_window": ("布林周期", "integer", 2, 99, 1),
             "boll_dev": ("布林标准差倍数", "number", 0.1, 10, 0.1),
@@ -110,6 +124,50 @@ SPECS = {
     },
 }
 
+SPECS["trend-pullback"] = {
+    "class": TrendPullbackStrategy, "name": "趋势回踩策略", "category": "趋势跟随",
+    "origin": "coinscope", "sourceUrl": "", "paperOnly": True,
+    "description": "顺 4 小时趋势等待均线回踩后的收盘确认，持仓最多一单位。",
+    "allowedBars": ["4H"], "minimumBars": {"4H": 300}, "warmupBars": {"4H": 120},
+    "fields": {
+        "fast_window": ("快 EMA 周期", "integer", 2, 98, 1),
+        "slow_window": ("慢 EMA 周期", "integer", 3, 99, 1),
+        "atr_window": ("ATR 周期", "integer", 2, 50, 1),
+        "trail_atr": ("跟踪退出 ATR 倍数", "number", 1, 8, .1),
+    },
+    "notes": ["按已收盘 K 线判断，不加仓。跌破慢均线或跟踪线时提交平仓委托，成交以回执为准。"],
+}
+
+for strategy_id, cls, name, note, fields in (
+    ("rsi-trend-pullback", RsiTrendPullbackStrategy, "顺势 RSI 回撤", "EMA 判断方向，RSI 回穿入场阈值后开仓。",
+     {"ema_window": ("EMA 周期", "integer", 2, 150, 1), "rsi_window": ("RSI 周期", "integer", 2, 50, 1),
+      "lower_rsi": ("多头入场 RSI", "integer", 1, 49, 1), "exit_rsi": ("多头离场 RSI", "integer", 51, 99, 1)}),
+    ("keltner-breakout", KeltnerBreakoutStrategy, "肯特纳通道突破", "收盘越过前一根通道边界开仓，回穿中线平仓。",
+     {"ema_window": ("EMA 周期", "integer", 2, 150, 1), "atr_window": ("ATR 周期", "integer", 2, 100, 1),
+      "band_atr": ("通道 ATR 倍数", "number", .1, 10, .1)}),
+    ("donchian-one", DonchianOneStrategy, "唐奇安单仓突破", "收盘突破前序入场通道开仓，反穿较短通道平仓。",
+     {"entry_window": ("入场通道周期", "integer", 3, 150, 1), "exit_window": ("离场通道周期", "integer", 2, 149, 1)}),
+):
+    SPECS[strategy_id] = {"class": cls, "name": name, "description": note, "category": "趋势跟随",
+                          "origin": "coinscope", "sourceUrl": "", "paperOnly": True, "allowedBars": ["4H"],
+                          "minimumBars": {"4H": 300}, "warmupBars": {"4H": 200}, "fields": fields}
+
+
+SPECS[BTC_DRIFT] = {
+    "class": BtcDriftStrategy, "name": "BTC 双向趋势动量", "category": "趋势跟随",
+    "origin": "coinscope", "sourceUrl": "", "paperOnly": True, "allowedBars": ["15m"],
+    "minimumBars": {"15m": 480}, "warmupBars": {"15m": 384},
+    "description": "只读 15 分钟 K 线，以较长趋势定方向，较短动量回到同向后尝试开仓。",
+    "fields": {
+        "trend_window": ("趋势周期", "integer", 48, 192, 1),
+        "stop_atr": ("初始止损 ATR 倍数", "number", 1, 5, .05),
+        "reward_ratio": ("止盈 R 倍数", "number", 1, 10, .25),
+        "hold_bars": ("最长持仓 K 线", "integer", 16, 384, 1),
+    },
+    "notes": ["仅 BTC 永续模拟盘可启动。等待已收盘信号，在下一根开盘窗口尝试成交。",
+              "按实际成交价计算目标。止盈、止损、跟踪与超时退出由后台监控。"],
+}
+
 CUSTOM_CLASSES = {
     "adx-regime": (AdxRegimeStrategy, "ADX 市场状态路由", "市场状态", "P0", "ADX 滞回识别趋势或区间，分别路由至时序动量或 Z-score 均值回归。"),
     "tsmom": (TsmomStrategy, "时序动量策略", "趋势跟随", "P0", "按历史收益方向持仓，波动率目标控制策略单位数量。"),
@@ -169,6 +227,7 @@ def templates():
                       "allowedBars": spec["allowedBars"], "minimumBars": spec["minimumBars"],
                       "warmupBars": {bar: warmup_count(spec, bar) for bar in spec["allowedBars"]},
                       "origin": spec.get("origin", "vnpy"), "priority": spec.get("priority", ""),
+                      **({"paperOnly": True} if spec.get("paperOnly") else {}),
                       "sourceUrl": spec.get("sourceUrl") if "sourceUrl" in spec else f"https://github.com/vnpy/vnpy_ctastrategy/blob/{CTA_COMMIT}/vnpy_ctastrategy/strategies/{spec['file']}"})
     return {"engine": engine_info(), "templates": items,
             "rules": {"maxBars": 3000, "symbols": sorted(SYMBOLS), "model": "双向虚拟合约回测",
@@ -199,6 +258,8 @@ def validate(payload, allowed_symbols=valid_spot):
         raise InputError("请选择支持的策略模板。")
     symbol, bar = payload.get("instId"), payload.get("bar")
     accepted_symbol = allowed_symbols(symbol) if callable(allowed_symbols) else symbol in allowed_symbols
+    if payload["templateId"] == BTC_DRIFT and symbol not in ("BTC-USDT","BTC-USDT-SWAP"):
+        raise InputError("该策略只支持 BTC。")
     if not accepted_symbol or bar not in spec["allowedBars"]:
         raise InputError("该策略不支持所选交易品种或 K 线周期。")
     count = number(payload.get("bars"), "K 线根数", spec["minimumBars"][bar], 3000, True)
@@ -218,6 +279,8 @@ def validate(payload, allowed_symbols=valid_spot):
         raise InputError("ADX 区间阈值必须小于趋势阈值。")
     if "exit_z" in parameters and parameters["exit_z"] >= parameters["entry_z"]:
         raise InputError("Z-score 离场阈值必须小于入场阈值。")
+    if spec["class"] is DonchianOneStrategy and parameters["exit_window"] >= parameters["entry_window"]:
+        raise InputError("离场通道周期必须小于入场通道周期。")
     rows = payload.get("candles")
     if not isinstance(rows, list) or len(rows) != count:
         raise InputError("历史 K 线数量不足，请缩短回测范围后重试。", 422)
@@ -281,12 +344,11 @@ def _run_validated(payload, spec, bars, settings, count, engine_factory=DatasetE
                           rate=settings["rate"], slippage=settings["slippage"], size=settings["size"],
                           pricetick=settings["priceTick"], capital=settings["capital"], annual_days=365)
     engine.add_strategy(spec["class"], settings["parameters"])
-    if spec.get("origin") == "coinscope":
+    if payload["templateId"] in CUSTOM_CLASSES:
         engine.strategy.coinscope_bar = payload["bar"]
         engine.strategy.indicator_evaluator = _evaluate_validated_indicators
     if spec["class"] is BollChannelStrategy:
-        # Data is already 15-minute OHLC. Dispatch its original 15-minute callback
-        # instead of aggregating a second time; keep upstream strategy source intact.
+        # Dispatch already aggregated OHLC directly, for both supported periods.
         engine.strategy.on_bar = engine.strategy.on_15min_bar
     elif spec["class"] is TestStrategy:
         # Upstream TestStrategy is tick-only. An explicit order-flow demonstration
@@ -337,7 +399,7 @@ def _run_validated(payload, spec, bars, settings, count, engine_factory=DatasetE
                "direction": trade.direction.name, "offset": trade.offset.name,
                "price": float(trade.price), "volume": float(trade.volume)} for trade in engine.trades.values()]
     warnings = []
-    if spec.get("origin") == "coinscope":
+    if payload["templateId"] in CUSTOM_CLASSES:
         warnings.append("CoinScope 自定义策略：目标波动率仅缩放策略持仓单位，不代表账户权益风险预算；反向信号先平仓后在后续 K 线开仓。")
     if spec["class"] is TestStrategy:
         warnings.append("委托流程演示使用已收盘 K 线派生的测试 Tick 和模拟报价范围，不是真实 Tick 回测。")

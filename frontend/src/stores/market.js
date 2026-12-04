@@ -41,10 +41,11 @@ function checkWatchlistAddition(saved, instId) {
 }
 
 export const useMarketStore = defineStore('market', () => {
+  const readOnly = getCurrentUser()?.readOnly === true
   const storageKeys = accountWatchlistKeys()
   const watchlistKey = storageKeys.watchlist
   const pendingWatchlistKey = storageKeys.pending
-  const watchlist = ref(readWatchlist(storageKeys))
+  const watchlist = ref(readOnly ? [...initialWatchlist, 'BTC-USDT-SWAP', 'ETH-USDT-SWAP'] : readWatchlist(storageKeys))
   const watchlistSyncError = ref('')
   const watchlistSyncing = ref(false)
   const watchlistHistory = ref(null)
@@ -106,7 +107,7 @@ export const useMarketStore = defineStore('market', () => {
   }
 
   function syncSavedWatchlist() {
-    if (watchlistDisposed || typeof window === 'undefined') return Promise.resolve(false)
+    if (readOnly || watchlistDisposed || typeof window === 'undefined') return Promise.resolve(false)
     // Polls and focus events share the current work. Only an actual local edit
     // schedules another pass; otherwise slow/failed requests bypass retry delay.
     if (watchlistRequest) return watchlistRequest
@@ -188,6 +189,7 @@ export const useMarketStore = defineStore('market', () => {
   }
 
   function syncWatchlist() {
+    if (readOnly) return
     try { watchlist.value = storedWatchlist(storageKeys).filter(isValidInstrument) } catch { /* Preserve the last readable list. */ }
   }
 
@@ -200,7 +202,7 @@ export const useMarketStore = defineStore('market', () => {
     watchlist.value = next.filter(isValidInstrument)
   }
 
-  if (typeof window !== 'undefined') {
+  if (!readOnly && typeof window !== 'undefined') {
     const refreshSaved = () => { syncWatchlist(); void syncSavedWatchlist() }
     const onStorage = event => {
       if (![watchlistKey, pendingWatchlistKey, null].includes(event.key)) return
@@ -337,6 +339,7 @@ export const useMarketStore = defineStore('market', () => {
   }
 
   async function addInstrument(rawInstId) {
+    if (readOnly) throw new Error('访客账号仅可浏览。')
     const instId = normalizeInstId(rawInstId)
     if (isRemovedInstrument(instId)) throw new Error('该交易对已移出行情范围。')
     if (!isValidInstrument(instId)) throw new Error('请输入有效品种，例如 BTC、QQQ 或 XAUT。')
@@ -356,10 +359,11 @@ export const useMarketStore = defineStore('market', () => {
   }
 
   function removeInstruments(instIds) {
+    if (readOnly) return
     const removed = new Set(instIds.map(normalizeInstId))
     updateWatchlist(saved => saved.filter(item => !removed.has(item)))
     if (typeof window !== 'undefined') { enqueueWatchlist([...removed].filter(isValidInstrument), 'remove'); void syncSavedWatchlist() }
   }
 
-  return { watchlist, watchlistSyncError, watchlistSyncing, watchlistHistory, tickers, streamCandles, fundingRates, turnovers, metricErrors, loading, error, lastUpdated, feedMode, fetchTickers, applyStreamTicker, applyStreamCandle, applyRestCandles, commitStreamUpdate, addInstrument, removeInstrument, removeInstruments, syncWatchlist, syncSavedWatchlist }
+  return { readOnly, watchlist, watchlistSyncError, watchlistSyncing, watchlistHistory, tickers, streamCandles, fundingRates, turnovers, metricErrors, loading, error, lastUpdated, feedMode, fetchTickers, applyStreamTicker, applyStreamCandle, applyRestCandles, commitStreamUpdate, addInstrument, removeInstrument, removeInstruments, syncWatchlist, syncSavedWatchlist }
 })

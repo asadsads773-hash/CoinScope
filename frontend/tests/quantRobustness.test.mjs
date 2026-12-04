@@ -46,11 +46,20 @@ test('zero-cost, missing contract multiplier, flow-test and excessively long war
   chosen.instrument.ctVal = 0.01
   chosen.template.warmupBars['15m'] = 2880
   chosen.form.bar = '15m'
-  assert.match(robustness.robustnessValidation(chosen, costs()), /不足 100 根/)
+  assert.match(robustness.robustnessValidation(chosen, costs()), /每段至少 100 根/)
   chosen.form.bar = '4H'
   assert.equal(robustness.robustnessValidation(chosen, costs()), '')
   chosen.template.id = 'test-strategy'
   assert.match(robustness.robustnessValidation(chosen, costs()), /仅用于检查交易流程/)
+})
+
+test('shorter histories remain explicit and change request identity', () => {
+  const chosen = selection()
+  const inputs = { ...costs(), bars: 400 }
+  assert.equal(robustness.robustnessValidation(chosen, inputs), '')
+  assert.equal(robustness.robustnessPayload(chosen, inputs).bars, 400)
+  assert.notEqual(robustness.robustnessIdentity(chosen, inputs), robustness.robustnessIdentity(chosen, costs()))
+  assert.match(robustness.robustnessValidation(chosen, { ...inputs, bars: 399 }), /400 至 3,000/)
 })
 
 test('results reject missing or mismatched identities, costs and malformed time segments', () => {

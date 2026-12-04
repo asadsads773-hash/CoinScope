@@ -120,7 +120,7 @@ async function toggleWatchlist() {
     <template v-else>
     <section class="detail-hero">
       <div class="detail-name"><div><h1>{{ instrumentLabel(instId) }} <small>{{ instrumentName }}</small></h1><p>{{ ticker?.baseCcy || instId.split('-')[0] }} <span>/</span> {{ ticker?.quoteCcy || instId.split('-')[1] }} <span>·</span> {{ marketType }}</p></div></div>
-      <button :class="['outline-action', { saved: inWatchlist }]" :disabled="watchBusy" :aria-busy="watchBusy" :aria-pressed="inWatchlist" @click="toggleWatchlist"><AppIcon name="star" />{{ watchBusy ? '保存中…' : inWatchlist ? '移出自选' : '加入自选' }}</button>
+      <button v-if="!market.readOnly" :class="['outline-action', { saved: inWatchlist }]" :disabled="watchBusy" :aria-busy="watchBusy" :aria-pressed="inWatchlist" @click="toggleWatchlist"><AppIcon name="star" />{{ watchBusy ? '保存中…' : inWatchlist ? '移出自选' : '加入自选' }}</button>
     </section>
     <div v-if="actionError" class="notice error-notice detail-action-notice" role="alert"><span>{{ actionError }}</span><button :disabled="watchBusy" @click="toggleWatchlist">重试</button></div>
     <div v-else-if="actionFeedback" class="detail-action-notice form-feedback" role="status">{{ actionFeedback }}</div>

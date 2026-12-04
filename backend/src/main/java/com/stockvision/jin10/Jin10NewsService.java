@@ -1,6 +1,8 @@
 package com.stockvision.jin10;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
 import java.io.ByteArrayOutputStream;
@@ -10,7 +12,9 @@ import java.net.http.HttpClient;
 import java.net.http.WebSocket;
 import java.nio.ByteBuffer;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
@@ -20,6 +24,7 @@ import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -37,6 +42,7 @@ final class Jin10NewsService {
 
     private final ObjectMapper mapper;
     private final boolean enabled;
+    private final QqqNewsShadowStore shadow;
     private final HttpClient http = HttpClient.newBuilder().connectTimeout(CONNECT_TIMEOUT).build();
     private final Jin10NewsFeed feed = new Jin10NewsFeed();
     private final ScheduledExecutorService worker = Executors.newSingleThreadScheduledExecutor(
@@ -45,10 +51,18 @@ final class Jin10NewsService {
     private final Semaphore streamSlots = new Semaphore(48);
     private Connection current;
     private int retry;
+    private JsonNode shadowContext;
 
-    Jin10NewsService(ObjectMapper mapper, @Value("${coinscope.jin10.news.enabled:true}") boolean enabled) {
+    @Autowired
+    Jin10NewsService(ObjectMapper mapper, @Value("${coinscope.jin10.news.enabled:true}") boolean enabled,
+                     QqqNewsShadowStore shadow) {
         this.mapper = mapper;
         this.enabled = enabled;
+        this.shadow = shadow;
+    }
+
+    Jin10NewsService(ObjectMapper mapper, boolean enabled) {
+        this(mapper, enabled, null);
     }
 
     @PostConstruct
@@ -87,7 +101,11 @@ final class Jin10NewsService {
     }
 
     private SseEmitter.SseEventBuilder feedEvent(int limit) {
-        return SseEmitter.event().name("feed").data(news(limit));
+        var snapshot = news(limit);
+        if (shadowContext == null) return SseEmitter.event().name("feed").data(snapshot);
+        ObjectNode event = mapper.valueToTree(snapshot);
+        event.set("observation", shadowContext);
+        return SseEmitter.event().name("feed").data(event);
     }
 
     private void send(SseEmitter client, SseEmitter.SseEventBuilder event) {
@@ -106,6 +124,13 @@ final class Jin10NewsService {
         Connection connection = current;
         if (connection != null && System.nanoTime() - connection.lastFrame > FRAME_TIMEOUT.toNanos()) {
             disconnect(connection, "upstream heartbeat timed out");
+        }
+        if (shadow != null) {
+            JsonNode latest = shadow.context();
+            if (!Objects.equals(shadowContext, latest)) {
+                shadowContext = latest;
+                publish();
+            }
         }
         listeners.keySet().forEach(client -> send(client, SseEmitter.event().comment("ping")));
     }
@@ -132,6 +157,7 @@ final class Jin10NewsService {
         if (current != connection) return;
         current = null;
         if (connection.socket != null) connection.socket.abort();
+        if (shadow != null && connection.ready) shadow.disconnected(Instant.now());
         if (feed.connected(false)) publish();
         if (worker.isShutdown()) return;
         long delay = Math.min(30L, 1L << Math.min(retry++, 5));
@@ -165,10 +191,19 @@ final class Jin10NewsService {
                 if (feed.connected(true)) publish();
             }
             case Jin10FlashProtocol.HISTORY -> {
-                if (connection.ready && feed.history(message)) publish();
+                if (connection.ready) {
+                    if (shadow != null) {
+                        var received = Instant.now();
+                        message.data().forEach(row -> shadow.acceptNews(row, true, received));
+                    }
+                    if (feed.history(message)) publish();
+                }
             }
             case Jin10FlashProtocol.FLASH, Jin10FlashProtocol.CALENDAR -> {
-                if (connection.ready && feed.event(message.data())) publish();
+                if (connection.ready) {
+                    if (shadow != null) shadow.acceptNews(message.data(), false, Instant.now());
+                    if (feed.event(message.data())) publish();
+                }
             }
             default -> { }
         }

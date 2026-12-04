@@ -36,7 +36,7 @@ function serverFixture(initial = []) {
   return { saved, requests, api: { get: (url, config) => request('GET', url, config), post: (url, body) => request('POST', url, body), delete: url => request('DELETE', url) }, offline: value => { offline = value } }
 }
 
-function browserFixture(server, initial = [], sharedStorage, storageOverrides = {}) {
+function browserFixture(server, initial = [], sharedStorage, storageOverrides = {}, readOnly = false) {
   setActivePinia(createPinia())
   const values = sharedStorage || new Map([['coinscope.watchlist', JSON.stringify(initial)]])
   const handlers = new Map()
@@ -46,9 +46,10 @@ function browserFixture(server, initial = [], sharedStorage, storageOverrides = 
     setTimeout: (callback, delay) => { const id = ++timerId; timers.set(id, { callback, delay }); return id }, clearTimeout: id => timers.delete(id) }
   const document = { visibilityState: 'visible', addEventListener() {}, removeEventListener() {} }
   const localStorage = { getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value), ...storageOverrides }
+  const user = { accountId: 'test-account', readOnly }
   const context = vm.createContext({ defineStore, onScopeDispose, ref, AbortController, window, document, localStorage, api: server.api, archiveError: ref(''), isRemovedInstrument, isValidInstrument, normalizeInstId,
     accountWatchlistKeys: () => ({ accountId: 'test-account', watchlist: 'coinscope.watchlist', pending: 'coinscope.watchlist.pending' }), claimLegacyWatchlist() {},
-    refreshSession: async () => ({ user: { accountId: 'test-account' } }), getCurrentUser: () => ({ accountId: 'test-account' }), expireSession() {} })
+    refreshSession: async () => ({ user }), getCurrentUser: () => user, expireSession() {} })
   vm.runInContext(`${source}\nglobalThis.market = useMarketStore()`, context)
   return { market: context.market, values, handlers, timers, dispose: () => context.market.$dispose(),
     runTimer(delay) {
@@ -57,6 +58,27 @@ function browserFixture(server, initial = [], sharedStorage, storageOverrides = 
       timers.delete(entry[0]); entry[1].callback()
     } }
 }
+
+test('guest watchlist shows fixed instruments and never migrates, reads, or changes favourites', async () => {
+  const server = serverFixture(['XAUT-USDT'])
+  const saved = new Map([['coinscope.watchlist', '["DOGE-USDT"]']])
+  const browser = browserFixture(server, [], saved, {
+    setItem() { assert.fail('guest cannot write watchlist storage') },
+  }, true)
+  try {
+    const expected = ['BTC-USDT', 'ETH-USDT', 'BTC-USDT-SWAP', 'ETH-USDT-SWAP']
+    assert.deepEqual(Array.from(browser.market.watchlist), expected)
+    assert.equal(await browser.market.syncSavedWatchlist(), false)
+    browser.market.syncWatchlist()
+    await assert.rejects(browser.market.addInstrument('XAUT-USDT'), /仅可浏览/)
+    browser.market.removeInstrument('BTC-USDT')
+    assert.deepEqual(Array.from(browser.market.watchlist), expected)
+    assert.equal(saved.get('coinscope.watchlist'), '["DOGE-USDT"]')
+    assert.equal(server.requests.length, 0)
+    assert.equal(await browser.market.fetchTickers(), true)
+    assert.ok(browser.market.tickers['BTC-USDT'])
+  } finally { browser.dispose() }
+})
 
 test('polling and focus share slow in-flight sync without scheduling endless immediate passes', async () => {
   const server = serverFixture(['BTC-USDT'])

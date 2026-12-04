@@ -7,6 +7,15 @@ const form = { instId: 'BTC-USDT-SWAP', bar: '15m', unitVolume: 1 }
 const parameters = { fast_window: 10, slow_window: 20 }
 const instrument = { instId: form.instId, minSz: 0.01, lotSz: 0.01, tickSz: 0.1, ctVal: 0.01, ctValCcy: 'BTC' }
 
+test('retired template metadata blocks new selection only for the exact contract and timeframe', () => {
+  const scoped = { id: 'dual-thrust', allowedBars: ['15m', '4H'], parameters: [],
+    retiredFor: [{ instId: form.instId, bar: '4H' }] }
+  assert.match(quantLiveValidation(scoped, { ...form, bar: '4H' }, {}, instrument), /已从 BTC 永续 4 小时下架/)
+  assert.equal(quantLiveValidation(scoped, form, {}, instrument), '')
+  const other = { ...form, instId: 'XAU-USDT-SWAP', bar: '4H' }
+  assert.equal(quantLiveValidation(scoped, other, {}, { ...instrument, instId: other.instId }), '')
+})
+
 const reconciledAt = '2026-11-06T06:10:00Z'
 function checkedSession(status = 'EXTERNAL_CHANGE', values = {}) {
   return { status: 'RUNNING', positionUnits: 1, reconciliation: {
@@ -154,4 +163,22 @@ test('USDT input sends notional only and leaves exchange rounding to the server'
   assert.equal(Object.hasOwn(payload, 'unitVolume'), false)
   for (const value of ['', null, true, 0, -1, Infinity, 100000001, 0.000000001])
     assert.notEqual(quantLiveValidation(template, { ...amountForm, unitNotionalUsdt: value }, parameters, instrument), '')
+})
+
+test('isolated leverage is sent only when entered and respects the selected contract limit', () => {
+  const spec = { ...instrument, maxLeverage: 10 }
+  assert.equal(Object.hasOwn(quantLivePayload(template, { ...form, leverage: '' }, parameters, spec), 'leverage'), false)
+  assert.equal(quantLiveValidation(template, { ...form, leverage: 2.5 }, parameters, spec), '')
+  assert.equal(quantLivePayload(template, { ...form, leverage: 2.5 }, parameters, spec).leverage, 2.5)
+  for (const leverage of [0, 0.5, 10.01, Infinity, true, 2.000000001]) {
+    assert.match(quantLiveValidation(template, { ...form, leverage }, parameters, spec), /逐仓杠杆/)
+  }
+})
+
+test('strategy leverage is capped at twenty and cannot inherit a known higher value', () => {
+  const spec = { ...instrument, maxLeverage: 100 }
+  assert.equal(quantLiveValidation(template, { ...form, leverage: 20 }, parameters, spec, 100), '')
+  assert.equal(quantLiveValidation(template, { ...form, leverage: '' }, parameters, spec, 20), '')
+  assert.match(quantLiveValidation(template, { ...form, leverage: 20.01 }, parameters, spec), /1 至 20 倍/)
+  assert.match(quantLiveValidation(template, { ...form, leverage: '' }, parameters, spec, 100), /当前逐仓杠杆为 100 倍/)
 })

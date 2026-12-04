@@ -143,7 +143,7 @@ final class Jin10NewsFeed {
         }
     }
 
-    private static String plainText(String html) {
+    static String plainText(String html) {
         String text = html.replaceAll("(?is)<(script|style)\\b[^>]*>.*?</\\1\\s*>", "")
                 .replaceAll("(?i)<br\\b[^>]*>|</(?:p|div|li|h[1-6])\\s*>", "\n")
                 .replaceAll("(?is)<!--.*?-->|</?[a-z][a-z0-9:-]*(?:\\s[^<>]*)?\\s*/?>", "");

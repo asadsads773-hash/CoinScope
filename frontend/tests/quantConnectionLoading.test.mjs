@@ -5,18 +5,22 @@ import test from 'node:test'
 import { computed, reactive, ref } from 'vue'
 import * as quantLive from '../src/utils/quantLive.js'
 import * as quantBacktest from '../src/utils/quantBacktest.js'
+import * as quantTuning from '../src/utils/quantTuning.js'
+import * as quantSelection from '../src/utils/quantSelection.js'
 
 const script = readFileSync(new URL('../src/views/QuantStrategiesView.vue', import.meta.url), 'utf8')
   .match(/<script setup>([\s\S]*?)<\/script>/)[1].replace(/^import .*$/gm, '')
 
-function fixture(canTrade = true) {
+function fixture(canTrade = true, readOnly = false, canTradeDemo = false) {
   const requests = [], delays = []
-  const user = reactive({ canTrade })
+  const user = reactive({ canTrade, readOnly, canTradeDemo })
   const document = { visibilityState: 'visible' }
   const context = vm.createContext({
-    ref, reactive, computed, AbortController, ...quantLive, ...quantBacktest,
+    ref, reactive, computed, AbortController, ...quantLive, ...quantBacktest, ...quantTuning, ...quantSelection,
     useWatchlistPerpetuals: () => ({ options: ref([]), status: ref(''), unavailable: ref(false), retry() {} }),
+    useStrategyResearch: () => ({ data: ref(null), loading: ref(false), error: ref('') }),
     useMarketStore: () => ({ watchlist: [] }), paperAccountHeaders: () => ({ 'X-Test-Account': 'test-only' }),
+    useRoute: () => ({ query: {} }), defineProps: () => ({ real: false }),
     getCurrentUser: () => user,
     watch() {}, onMounted() {}, onBeforeUnmount() {}, document,
     window: { clearTimeout() {}, setTimeout(callback, delay) { delays.push(delay); return delays.length } },
@@ -30,12 +34,27 @@ function fixture(canTrade = true) {
   })
   vm.runInContext(`${script}\nglobalThis.view = { loadState, stateLoading, stateError, liveState,
     connectionActionLabel, connectionPanelTitle, connectionPanelDescription, connectionHint, canStart,
-    startStrategy, stopStrategy };`, context)
+    startStrategy, stopStrategy, confirmFlatPosition, sessions, account };`, context)
   return { view: context.view, requests, delays, document, user }
 }
 
 const unavailable = () => ({ response: { data: { detail: '账户连接暂不可用，请稍后重试。' } } })
 const unconfigured = () => ({ sessions: [], instruments: [], connection: { configured: false, connected: false }, pollSeconds: 5 })
+
+test('guests with demo permission read and poll the shared simulation account', async () => {
+  const f = fixture(false, true, true)
+  const pending = f.view.loadState()
+  const session = { sessionId: 'main-strategy', status: 'RUNNING' }
+  f.requests[0].resolve({ ...unconfigured(), sessions: [session],
+    connection: { configured: true, connected: true, posMode: 'net_mode' },
+    exchange: { account: { equity: 1234 } } })
+  await pending
+  assert.equal(f.view.account.value.equity, 1234)
+  assert.equal(f.view.sessions.value[0].sessionId, 'main-strategy')
+  assert.equal(f.view.connectionActionLabel.value, '刷新模拟盘')
+  assert.equal(f.view.canStart.value, false)
+  assert.equal(f.delays.at(-1), 5000)
+})
 
 test('initial connection, failed reads and unconfigured accounts have distinct visible states', async () => {
   const f = fixture()

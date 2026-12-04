@@ -125,9 +125,9 @@ const tone = value => typeof value !== 'number' ? '' : value > 0 ? 'positive' : 
   <section v-else class="panel quant-market-metrics" aria-label="公开市场指标支持范围">
     <header class="qmm-heading"><div><span class="qmm-eyebrow">持仓 · 资金 · 成交</span><h2>{{ coin }} 市场指标</h2><p class="qmm-heading-scope">{{ instId }} · 当前公开指标适配范围为 BTC、ETH</p></div></header>
     <div class="qmm-grid">
-      <article class="qmm-card"><div class="qmm-label"><h3>持仓与资金指标</h3><span>OI · Funding · Long / Short</span></div><p class="qmm-warning">该品种尚未接入这些指标，暂不展示数值。</p></article>
+      <article class="qmm-card"><div class="qmm-label"><h3>持仓与资金指标</h3><span>OI · Funding · Long / Short</span></div><p class="qmm-warning">该品种尚未接入这些指标。</p></article>
       <article class="qmm-card"><div class="qmm-label"><h3>成交与盘口指标</h3><span>CVD · Basis · OBI · Volume</span></div><p class="qmm-warning">该品种的公开统计口径尚未适配。上方策略研究仍可使用实际 K 线。</p></article>
-      <article class="qmm-card"><div class="qmm-label"><h3>期权与跨交易所指标</h3><span>Options · Leverage · Liquidations</span></div><p class="qmm-warning">当前数据来源未覆盖该品种，不使用其他品种的数据代替。</p></article>
+      <article class="qmm-card"><div class="qmm-label"><h3>期权与跨交易所指标</h3><span>Options · Leverage · Liquidations</span></div><p class="qmm-warning">当前数据来源未覆盖该品种。</p></article>
     </div>
   </section>
 </template>

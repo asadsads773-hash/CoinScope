@@ -6,6 +6,7 @@ import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -53,12 +54,26 @@ public class WatchlistHistoryJobStore {
         String values = String.join(",", Collections.nCopies(selected.size() * BARS.size(), "(?,?)"));
         jdbc.update("INSERT IGNORE INTO market_watchlist_history_job(inst_id,bar) VALUES " + values, arguments.toArray());
     }
-    public List<Job> activeJobs() {
+    public List<String> missingJobs(List<String> instIds) {
+        if (instIds.isEmpty()) return List.of();
+        String placeholders = String.join(",", Collections.nCopies(instIds.size(), "?"));
+        var complete = new HashSet<>(jdbc.queryForList("""
+            SELECT j.inst_id FROM market_watchlist_history_job j
+            WHERE j.inst_id IN (%s) AND %s
+            GROUP BY j.inst_id HAVING COUNT(*) = %d
+            """.formatted(placeholders, BAR_FILTER, BARS.size()), String.class, instIds.toArray()));
+        return instIds.stream().filter(id -> !complete.contains(id)).toList();
+    }
+    public Job nextJob(long now) {
+        // Apply eligibility before LIMIT. Completed and delayed jobs must never hide due work.
         return readJobs("""
             SELECT j.* FROM market_watchlist_history_job j
-            WHERE %s AND EXISTS (SELECT 1 FROM market_watchlist_item w WHERE w.inst_id=j.inst_id AND w.active=TRUE)
-            ORDER BY j.last_attempt,j.inst_id,j.bar LIMIT 768
-            """.formatted(BAR_FILTER));
+            WHERE %s AND j.retry_at<=?
+            AND (j.backfill_complete=FALSE OR j.live_cursor IS NOT NULL OR j.next_live_at<=?)
+            AND EXISTS (SELECT 1 FROM market_watchlist_item w WHERE w.inst_id=j.inst_id AND w.active=TRUE)
+            ORDER BY CASE WHEN j.live_cursor IS NOT NULL OR j.next_live_at<=? THEN 0 ELSE 1 END,
+                j.last_attempt,j.inst_id,j.bar LIMIT 1
+            """.formatted(BAR_FILTER), now, now, now).stream().findFirst().orElse(null);
     }
     public Job activeJob(String instId, String bar) {
         if (!BARS.contains(bar)) return null;

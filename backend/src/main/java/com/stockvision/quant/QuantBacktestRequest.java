@@ -12,6 +12,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 /** Validated JSON surface: built-in CTA templates and public spot symbols. */
 record QuantBacktestRequest(String templateId, String instId, String bar, int bars, ObjectNode payload) {
+    static final String BTC_DRIFT = "btc-drift-15m";
     private static final Set<String> FIELDS = Set.of("templateId", "instId", "bar", "bars", "capital", "rate",
             "slippage", "size", "priceTick", "parameters");
     private static final Map<String, Long> INTERVALS = Map.of("15m", 900_000L,
@@ -20,6 +21,26 @@ record QuantBacktestRequest(String templateId, String instId, String bar, int ba
     private static final Map<String, Parameter> DOUBLE_MA = Map.of(
             "fast_window", new Parameter("10", "2", "98", true),
             "slow_window", new Parameter("20", "3", "99", true));
+    private static final Map<String, Parameter> EMA_CROSS = Map.of(
+            "fast_window", new Parameter("20", "2", "119", true),
+            "slow_window", new Parameter("60", "3", "120", true));
+    private static final Map<String, Parameter> TREND_PULLBACK = Map.of(
+            "fast_window", new Parameter("20", "2", "98", true),
+            "slow_window", new Parameter("60", "3", "99", true),
+            "atr_window", new Parameter("14", "2", "50", true),
+            "trail_atr", new Parameter("3", "1", "8", false));
+    private static final Map<String, Parameter> RSI_TREND_PULLBACK = Map.of(
+            "ema_window", new Parameter("96", "2", "150", true),
+            "rsi_window", new Parameter("10", "2", "50", true),
+            "lower_rsi", new Parameter("38", "1", "49", true),
+            "exit_rsi", new Parameter("66", "51", "99", true));
+    private static final Map<String, Parameter> KELTNER_BREAKOUT = Map.of(
+            "ema_window", new Parameter("72", "2", "150", true),
+            "atr_window", new Parameter("14", "2", "100", true),
+            "band_atr", new Parameter("2.3", "0.1", "10", false));
+    private static final Map<String, Parameter> DONCHIAN_ONE = Map.of(
+            "entry_window", new Parameter("60", "3", "150", true),
+            "exit_window", new Parameter("24", "2", "149", true));
     private static final Map<String, Parameter> BOLL_CHANNEL = Map.of(
             "boll_window", new Parameter("18", "2", "99", true),
             "boll_dev", new Parameter("3.4", "0.1", "10", false),
@@ -75,9 +96,20 @@ record QuantBacktestRequest(String templateId, String instId, String bar, int ba
             "boll_dev", new Parameter("2", "0.1", "10", false),
             "kc_multiplier", new Parameter("1.5", "0.1", "10", false)));
     private static final Map<String, Integer> ALL_BARS = Map.of("15m", 300, "1H", 300, "4H", 300);
+    private static final Map<String, Parameter> DRIFT = Map.of(
+            "trend_window", new Parameter("96", "48", "192", true),
+            "stop_atr", new Parameter("2.75", "1", "5", false),
+            "reward_ratio", new Parameter("5", "1", "10", false),
+            "hold_bars", new Parameter("192", "16", "384", true));
     private static final Map<String, TemplateSpec> TEMPLATES = Map.ofEntries(
+            Map.entry(BTC_DRIFT, new TemplateSpec(DRIFT, Map.of("15m", 480))),
             Map.entry("double-ma", new TemplateSpec(DOUBLE_MA, ALL_BARS)),
-            Map.entry("boll-channel", new TemplateSpec(BOLL_CHANNEL, Map.of("15m", 300))),
+            Map.entry("ema-cross", new TemplateSpec(EMA_CROSS, ALL_BARS)),
+            Map.entry("trend-pullback", new TemplateSpec(TREND_PULLBACK, Map.of("4H", 300))),
+            Map.entry("rsi-trend-pullback", new TemplateSpec(RSI_TREND_PULLBACK, Map.of("4H", 300))),
+            Map.entry("keltner-breakout", new TemplateSpec(KELTNER_BREAKOUT, Map.of("4H", 300))),
+            Map.entry("donchian-one", new TemplateSpec(DONCHIAN_ONE, Map.of("4H", 300))),
+            Map.entry("boll-channel", new TemplateSpec(BOLL_CHANNEL, Map.of("15m", 300, "4H", 300))),
             Map.entry("atr-rsi", new TemplateSpec(ATR_RSI, ALL_BARS)),
             Map.entry("dual-thrust", new TemplateSpec(DUAL_THRUST, Map.of("15m", 400, "1H", 300, "4H", 300))),
             Map.entry("test-strategy", new TemplateSpec(TEST_STRATEGY, ALL_BARS)),
@@ -96,6 +128,9 @@ record QuantBacktestRequest(String templateId, String instId, String bar, int ba
         return template != null && bar != null && template.minimumBars().containsKey(bar);
     }
     static boolean customTemplate(String templateId) { return CUSTOM_TEMPLATES.contains(templateId); }
+    static boolean paperOnly(String templateId) {
+        return Set.of("test-strategy", "trend-pullback", "rsi-trend-pullback", "keltner-breakout", "donchian-one", BTC_DRIFT).contains(templateId);
+    }
 
     private static Map<String, Parameter> custom(Map<String, Parameter> strategy) {
         Map<String, Parameter> parameters = new LinkedHashMap<>(VOLATILITY_TARGET);
@@ -111,7 +146,10 @@ record QuantBacktestRequest(String templateId, String instId, String bar, int ba
     static int warmupBars(String templateId, String bar) {
         if (customTemplate(templateId)) return 120;
         return switch (templateId) {
+            case BTC_DRIFT -> 384;
             case "test-strategy" -> 0;
+            case "ema-cross", "rsi-trend-pullback", "keltner-breakout", "donchian-one" -> 200;
+            case "trend-pullback" -> 120;
             case "dual-thrust" -> "15m".equals(bar) ? 192 : 100;
             default -> 100;
         };
@@ -129,6 +167,7 @@ record QuantBacktestRequest(String templateId, String instId, String bar, int ba
         if (!QuantInstruments.spot(symbol)) {
             throw invalid("回测需要有效的 OKX USDT 现货品种，且有连续已收盘行情。");
         }
+        if (BTC_DRIFT.equals(template) && !"BTC-USDT".equals(symbol)) throw invalid("此策略仅提供 BTC 行情。");
         String bar = text(input, "bar", "15m");
         if (!INTERVALS.containsKey(bar)) throw invalid("周期仅支持 15m、1H、4H。");
         Integer minimumBars = spec.minimumBars().get(bar);
@@ -167,7 +206,7 @@ record QuantBacktestRequest(String templateId, String instId, String bar, int ba
                 throw invalid(key + " 必须是整数。");
             }
         });
-        if (template.equals("double-ma")
+        if (Set.of("double-ma", "ema-cross", "trend-pullback").contains(template)
                 && result.path("fast_window").decimalValue()
                 .compareTo(result.path("slow_window").decimalValue()) >= 0) {
             throw invalid("快均线周期必须小于慢均线周期。");
@@ -183,6 +222,10 @@ record QuantBacktestRequest(String templateId, String instId, String bar, int ba
         if (template.equals("adx-regime")
                 && result.path("adx_lower").decimalValue().compareTo(result.path("adx_upper").decimalValue()) >= 0) {
             throw invalid("ADX 震荡阈值必须小于趋势阈值。");
+        }
+        if (template.equals("donchian-one")
+                && result.path("exit_window").asInt() >= result.path("entry_window").asInt()) {
+            throw invalid("离场通道周期必须小于入场通道周期。");
         }
         return result;
     }

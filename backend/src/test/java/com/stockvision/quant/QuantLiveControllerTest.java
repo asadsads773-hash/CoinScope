@@ -18,6 +18,7 @@ class QuantLiveControllerTest {
     @BeforeEach void setUp() { service = mock(QuantLiveService.class); mvc = MockMvcBuilders.standaloneSetup(new QuantLiveController(service)).setControllerAdvice(new ApiExceptionHandler()).build(); }
     @Test void allLiveEndpointsRequireTheOwnerHeader() throws Exception {
         mvc.perform(get("/api/quant/live/state")).andExpect(status().isBadRequest()).andExpect(jsonPath("$.detail").value("缺少 X-Paper-Account 模拟账户 UUID。"));
+        mvc.perform(get("/api/quant/live/leverage/BTC-USDT-SWAP")).andExpect(status().isBadRequest());
         mvc.perform(post("/api/quant/live/sessions").contentType("application/json").content("{}" )).andExpect(status().isBadRequest());
         mvc.perform(post("/api/quant/live/sessions/00000000-0000-0000-0000-000000000000/stop")).andExpect(status().isBadRequest());
         verifyNoInteractions(service);

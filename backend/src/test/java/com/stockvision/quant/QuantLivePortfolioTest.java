@@ -84,7 +84,7 @@ class QuantLivePortfolioTest {
         assertEquals(List.of("b-open"), clients(projectedB.path("orders")));
         assertEquals("a-fill", projectedA.path("trades").get(0).path("tradeId").asText());
         assertEquals("b-fill", projectedB.path("trades").get(0).path("tradeId").asText());
-        assertDoesNotThrow(() -> portfolio.requireManaged(book, true));
+        assertConflict(() -> portfolio.requireManaged(book, true));
         assertNotEquals(a.accountId(), b.accountId());
     }
 
@@ -129,7 +129,7 @@ class QuantLivePortfolioTest {
         own(stopped, order("stopped-open", "SHORT", "0.4", "0.4", "ALLTRADED"), null);
         var book = portfolio.refresh(SYMBOL, snapshot("0.6"));
         decimal("0.6", book.managed()); decimal("-0.4", book.own(stopped));
-        assertDoesNotThrow(() -> portfolio.requireManaged(book, true));
+        assertConflict(() -> portfolio.requireManaged(book, true));
         assertThrows(com.stockvision.common.TransientReadException.class, () -> portfolio.requireExclusive(book, a));
     }
 
@@ -141,6 +141,30 @@ class QuantLivePortfolioTest {
         assertFalse(route(a, intent("open-short", "SHORT", "OPEN", "0.25"), book).path("exchangeReduceOnly").asBoolean());
         assertConflict(() -> route(a, intent("over-close", "SHORT", "CLOSE", "2.01"), book));
         assertConflict(() -> route(a, intent("wrong-side", "LONG", "CLOSE", "0.1"), book));
+    }
+
+    @Test void demoLetsAnotherTemplateStartAndCloseItsOwnPositionWithoutOffsettingASibling() {
+        Session a = session("owner-a", "RUNNING"), b = session("owner-b", "RUNNING");
+        own(a, order("a-open", "LONG", "1", "1", "ALLTRADED"), null);
+        own(b, order("b-open", "LONG", "2", "2", "ALLTRADED"), null);
+        var book = portfolio.refresh(SYMBOL, snapshot("3"));
+        assertDoesNotThrow(() -> portfolio.requireManaged(book, true));
+        assertDoesNotThrow(() -> portfolio.requireStart(book, "ema-cross", a.bar()));
+        assertConflict(() -> portfolio.requireStart(book, a.templateId(), a.bar()));
+        assertTrue(portfolio.conflictsWithDemoOpening(book, intent("new-short", "SHORT", "OPEN", "1")));
+        assertFalse(portfolio.conflictsWithDemoOpening(book, intent("new-long", "LONG", "OPEN", "1")));
+        assertFalse(portfolio.conflictsWithDemoOpening(book, intent("close-1", "SHORT", "CLOSE", "1")));
+        assertTrue(route(a, intent("close-1", "SHORT", "CLOSE", "1"), book).path("exchangeReduceOnly").asBoolean());
+        assertConflict(() -> route(a, intent("close-2", "SHORT", "CLOSE", "1.01"), book));
+    }
+
+    @Test void opposingPendingOpeningBlocksEvenBeforeAnyPositionFills() {
+        Session a = session("owner-a", "RUNNING");
+        var pending = order("short-pending", "SHORT", "1", "0", "NOTTRADED").put("reduceOnly", false);
+        own(a, pending, null);
+        var book = portfolio.refresh(SYMBOL, snapshot("0", pending));
+        assertTrue(portfolio.conflictsWithDemoOpening(book, intent("new-long", "LONG", "OPEN", "1")));
+        assertFalse(portfolio.conflictsWithDemoOpening(book, intent("new-short", "SHORT", "OPEN", "1")));
     }
 
     @Test void sharedLegacyStrategiesMustPauseNewOrders() {

@@ -12,7 +12,9 @@ import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
+import org.springframework.security.core.Authentication;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.web.SecurityFilterChain;
@@ -26,6 +28,18 @@ import java.util.List;
 
 @Configuration(proxyBeanMethods = false)
 public class AuthSecurityConfiguration {
+    // Guests may read the market and published strategy data. New APIs need an explicit opt-in.
+    private static final String[] GUEST_READS = {
+        "/api/crypto/tickers", "/api/crypto/instrument-availability",
+        "/api/crypto/*/ticker", "/api/crypto/*/history", "/api/crypto/*/history/page",
+        "/api/crypto/*/funding-rate", "/api/crypto/*/turnover", "/api/crypto/*/long-short-ratio",
+        "/api/crypto/*/basis", "/api/crypto/*/order-book-imbalance", "/api/crypto/*/volume",
+        "/api/crypto/*/candle-outlook", "/api/crypto/*/advanced-metrics", "/api/crypto/*/open-interest",
+        "/api/crypto/*/order-flow", "/api/crypto/*/options-metrics", "/api/crypto/*/technical-outlook",
+        "/api/quant/templates", "/api/quant/research", "/api/quant/breakout-events/btc-4h",
+        "/api/jin10/news", "/api/jin10/news/stream"
+    };
+
     @Bean PasswordEncoder passwordEncoder() { return new BCryptPasswordEncoder(12); }
     @Bean CsrfTokenRepository csrfTokenRepository() { return new HttpSessionCsrfTokenRepository(); }
     @Bean SecurityContextRepository securityContextRepository() { return new HttpSessionSecurityContextRepository(); }
@@ -34,25 +48,53 @@ public class AuthSecurityConfiguration {
         return input -> {
             var principal = store.authenticate(input.getName(), (String) input.getCredentials())
                     .orElseThrow(() -> new BadCredentialsException("账号或密码错误。"));
-            var authorities = trading.canTrade(principal)
-                    ? List.of(new SimpleGrantedAuthority("ROLE_USER"), new SimpleGrantedAuthority("ROLE_TRADE"))
-                    : List.of(new SimpleGrantedAuthority("ROLE_USER"));
+            List<SimpleGrantedAuthority> authorities;
+            if (TradingAuthorization.isGuest(principal)) authorities = List.of(new SimpleGrantedAuthority("ROLE_GUEST"));
+            else if (trading.canTrade(principal)) authorities = List.of(new SimpleGrantedAuthority("ROLE_USER"), new SimpleGrantedAuthority("ROLE_TRADE"));
+            else authorities = List.of(new SimpleGrantedAuthority("ROLE_USER"));
             return UsernamePasswordAuthenticationToken.authenticated(principal, null, authorities);
         };
     }
 
     @Bean SecurityFilterChain securityFilterChain(HttpSecurity http, CsrfTokenRepository csrf,
-            SecurityContextRepository contexts, ObjectMapper mapper, TradingAuthorization trading) throws Exception {
+            SecurityContextRepository contexts, ObjectMapper mapper, TradingAuthorization trading, AuthStore store) throws Exception {
         return http
                 .headers(headers -> headers.contentSecurityPolicy(csp -> csp.policyDirectives("default-src 'none'; frame-ancestors 'none'")))
                 .authorizeHttpRequests(auth -> auth
-                        .requestMatchers("/api/auth/session", "/api/auth/login", "/actuator/health", "/error").permitAll()
+                        .requestMatchers("/actuator/health").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/api/auth/session").permitAll()
+                        .requestMatchers(HttpMethod.POST, "/api/auth/login").permitAll()
+                        .requestMatchers("/error").permitAll()
+                        .requestMatchers(HttpMethod.POST, "/api/auth/logout").authenticated()
+                        .requestMatchers(HttpMethod.GET, GUEST_READS).authenticated()
+                        .requestMatchers("/api/quant/btc-monthly-review/settings", "/api/quant/btc-monthly-review/run",
+                                "/api/system/llm", "/api/system/llm/**")
+                                .access((authentication, context) -> new AuthorizationDecision(trading.canTrade(authentication.get())))
                         .requestMatchers(HttpMethod.GET, "/api/quant/live/instruments/*").authenticated()
-                        .requestMatchers(HttpMethod.GET, "/api/jin10/news", "/api/jin10/news/stream").authenticated()
+                        .requestMatchers(HttpMethod.GET, TradingAuthorization.LIVE_STATE_PATH, TradingAuthorization.LIVE_WATCHLIST_PATH,
+                                "/api/quant/live/income", "/api/quant/live/strategy-income", "/api/quant/live/leverage/*")
+                                .access((authentication, context) ->
+                                new AuthorizationDecision(trading.canTradeDemo(authentication.get())))
+                        .requestMatchers(HttpMethod.POST, "/api/quant/live/sessions", "/api/quant/live/sessions/*/stop",
+                                "/api/quant/live/sessions/*/stop-and-close",
+                                "/api/quant/live/reconciliation/*/confirm-flat").access((authentication, context) ->
+                                new AuthorizationDecision(trading.canTradeDemo(authentication.get())))
+                        .requestMatchers(HttpMethod.POST, "/api/quant/backtests", "/api/quant/robustness",
+                                "/api/quant/candidates/run", "/api/quant/factors/scan").access((authentication, context) ->
+                                new AuthorizationDecision(regularAccount(authentication.get()).isGranted()
+                                        || trading.canTradeDemo(authentication.get())))
+                        .requestMatchers(HttpMethod.GET, "/api/quant/real/account", TradingAuthorization.REAL_STATE_PATH,
+                                "/api/quant/real/income", "/api/quant/real/strategy-income")
+                                .access((authentication, context) -> new AuthorizationDecision(trading.canTrade(authentication.get())))
+                        .requestMatchers(HttpMethod.POST, "/api/quant/real/sessions", "/api/quant/real/sessions/*/stop",
+                                "/api/quant/real/sessions/*/stop-and-close",
+                                "/api/quant/real/reconciliation/*/confirm-flat").access((authentication, context) ->
+                                new AuthorizationDecision(trading.canTrade(authentication.get())))
+                        .requestMatchers("/api/quant/real/**").denyAll()
                         // Evaluate current configuration even for JDBC sessions created before trading roles existed.
                         .requestMatchers("/api/quant/live/**").access((authentication, context) ->
                                 new AuthorizationDecision(trading.canTrade(authentication.get())))
-                        .requestMatchers("/api/**").authenticated()
+                        .requestMatchers("/api/**").access((authentication, context) -> regularAccount(authentication.get()))
                         .anyRequest().denyAll())
                 .csrf(config -> config.csrfTokenRepository(csrf).csrfTokenRequestHandler(new CsrfTokenRequestAttributeHandler()))
                 .securityContext(config -> config.securityContextRepository(contexts))
@@ -65,9 +107,18 @@ public class AuthSecurityConfiguration {
                         })
                         .accessDeniedHandler((request, response, error) -> {
                             response.setStatus(403); response.setContentType(MediaType.APPLICATION_PROBLEM_JSON_VALUE);
-                            mapper.writeValue(response.getOutputStream(), ProblemDetail.forStatusAndDetail(HttpStatus.FORBIDDEN, "请求校验失败，请刷新页面后重试。"));
+                            var authentication = SecurityContextHolder.getContext().getAuthentication();
+                            String detail = authentication != null && authentication.getPrincipal() instanceof AuthPrincipal principal
+                                    && TradingAuthorization.isGuest(principal)
+                                    ? "访客仅有模拟盘量化操作权限。" : "请求校验失败，请刷新页面后重试。";
+                            mapper.writeValue(response.getOutputStream(), ProblemDetail.forStatusAndDetail(HttpStatus.FORBIDDEN, detail));
                         }))
-                .addFilterAfter(new AccountIdentityFilter(), AuthorizationFilter.class)
+                .addFilterAfter(new AccountIdentityFilter(store), AuthorizationFilter.class)
                 .build();
+    }
+
+    private static AuthorizationDecision regularAccount(Authentication authentication) {
+        return new AuthorizationDecision(authentication.isAuthenticated()
+                && authentication.getPrincipal() instanceof AuthPrincipal principal && !TradingAuthorization.isGuest(principal));
     }
 }

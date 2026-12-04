@@ -18,18 +18,29 @@ import org.springframework.web.server.ResponseStatusException;
 /** Durable strategy sub-ledgers over one exchange net account; no broker positions are assigned to a sibling. */
 final class QuantLivePortfolio {
     private final QuantLiveRepository repository;
-    private final OKXDemoGateway gateway;
+    private final OkxTradingGateway gateway;
+    private final OkxTradingEnvironment environment;
     private final ObjectMapper mapper;
     private final Clock clock;
 
     QuantLivePortfolio(QuantLiveRepository repository, OKXDemoGateway gateway, ObjectMapper mapper, Clock clock) {
+        this(repository, gateway, mapper, clock, OkxTradingEnvironment.DEMO);
+    }
+
+    QuantLivePortfolio(QuantLiveRepository repository, OkxTradingGateway gateway, ObjectMapper mapper, Clock clock,
+                       OkxTradingEnvironment environment) {
         this.repository = repository; this.gateway = gateway; this.mapper = mapper; this.clock = clock;
+        this.environment = environment;
     }
     record Book(String symbol, ObjectNode snapshot, List<Session> sessions, Map<String, BigDecimal> positions,
                 Set<String> clients, BigDecimal actual, BigDecimal managed, boolean exchangeFlat,
                 boolean incompatibleMargin, boolean uncertain, Set<String> absent) {
         BigDecimal own(Session session) { return positions.getOrDefault(session.sessionId(), BigDecimal.ZERO); }
         BigDecimal difference() { return actual.subtract(managed); }
+        boolean hasOpposingPositions() {
+            return positions.values().stream()
+                    .anyMatch(position -> position.signum() != 0 && position.signum() != actual.signum());
+        }
         boolean holdsOwnership(Session session) {
             return !Set.of("STOPPED", "ERROR").contains(session.status()) || own(session).signum() != 0;
         }
@@ -63,7 +74,9 @@ final class QuantLivePortfolio {
                 clients.add(link.clientOrderId());
                 JsonNode order = byClient.get(link.clientOrderId());
                 if (order == null && (link.order() == null || open(link.order()))) {
-                    try { order = gateway.order(symbol, link.clientOrderId()); }
+try { order = link.order() != null && link.order().path("eventChild").asBoolean()
+                            ? gateway.eventChild(symbol, link.order().path("orderId").asText(), link.clientOrderId())
+                            : gateway.order(symbol, link.clientOrderId()); }
                     catch (ResponseStatusException exception) {
                         if (exception.getStatusCode().value() != 404) throw exception;
                         boolean grace = link.lastAttemptAt() == null || clock.instant().isBefore(link.lastAttemptAt().plusSeconds(10));
@@ -115,6 +128,11 @@ final class QuantLivePortfolio {
             if (!starting) throw new com.stockvision.common.TransientReadException("OKX 净仓与成交账本尚未一致，等待核对外部持仓；不会自动接管或平仓。");
             throw conflict("此品种的 OKX 净仓与策略成交账本不一致，请先核对外部持仓。");
         }
+        if (environment == OkxTradingEnvironment.DEMO && book.hasOpposingPositions()) {
+            String message = "模拟策略账本含相反方向的持仓，等待核对后继续交易。";
+            if (starting) throw conflict(message);
+            throw new com.stockvision.common.TransientReadException(message);
+        }
         if (book.uncertain()) {
             if (!starting) throw new com.stockvision.common.TransientReadException("策略委托结果尚未确认，等待交易所核对。");
             throw conflict("此品种仍有结果待确认的策略委托，请等待核对完成后重试。");
@@ -132,13 +150,46 @@ final class QuantLivePortfolio {
         }
     }
 
+    void requireStart(Book book, String templateId, String bar) {
+        if (environment == OkxTradingEnvironment.REAL) {
+            requireExclusive(book, null);
+            if (book.hasOpenOrders()) throw conflict("此合约仍有未完成委托，请等待核对。");
+            return;
+        }
+        if (book.sessions().stream().anyMatch(session -> session.templateId().equals(templateId)
+                && session.bar().equals(bar) && book.holdsOwnership(session))) {
+            throw conflict("此合约和周期已有同一模板的模拟实例或该模板留仓。");
+        }
+    }
+
+    void requireExecutionAccess(Book book, Session session) {
+        if (environment == OkxTradingEnvironment.REAL) requireExclusive(book, session);
+    }
+
+    boolean hasBlockingCloseOrders(Book book, Session session) {
+        if (environment == OkxTradingEnvironment.REAL) return book.hasOpenOrders();
+        return repository.links(session).stream().map(QuantLiveRepository.Owned::order)
+                .anyMatch(order -> order != null && open(order));
+    }
+
+    boolean conflictsWithDemoOpening(Book book, JsonNode intent) {
+        if (environment != OkxTradingEnvironment.DEMO || !"OPEN".equals(intent.path("offset").asText())) return false;
+        String direction = intent.path("direction").asText();
+        int side = "LONG".equals(direction) ? 1 : -1;
+        if (book.positions().values().stream().anyMatch(position -> position.signum() == -side)) return true;
+        for (JsonNode order : book.snapshot().path("orders")) {
+            if (open(order) && !order.path("reduceOnly").asBoolean() && !direction.equals(order.path("direction").asText())) return true;
+        }
+        return false;
+    }
+
     ObjectNode project(Session session, Book book) {
         ObjectNode result = book.snapshot().deepCopy();
         // Keep external discrepancies visible to the runtime's existing repeated-mismatch check.
         BigDecimal observed = book.own(session).add(book.difference());
         ArrayNode positions = mapper.createArrayNode();
         positions.addObject().put("instId", session.instId()).put("posSide", "net").put("volume", observed)
-                .put("available", observed.abs()).put("gatewayName", "OKX_DEMO");
+                .put("available", observed.abs()).put("gatewayName", environment.gatewayName());
         result.set("positions", positions);
         ArrayNode orders = mapper.createArrayNode();
         int terminal = 0;

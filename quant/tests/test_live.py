@@ -95,7 +95,7 @@ class LiveTests(unittest.TestCase):
     def test_supported_templates_use_original_classes_and_warmup_never_places_orders(self):
         for key, spec in SPECS.items():
             with self.subTest(template=key):
-                engine, _ = make_engine(key)
+                engine, _ = make_engine(key, spec["allowedBars"][0])
                 self.assertIs(type(engine.strategy), spec["class"])
                 self.assertEqual(engine.get_engine_type(), EngineType.LIVE)
                 self.assertTrue(engine.strategy.inited)

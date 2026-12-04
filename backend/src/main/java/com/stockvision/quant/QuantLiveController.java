@@ -16,10 +16,16 @@ public class QuantLiveController {
     public QuantLiveModels.State state(@RequestHeader("X-Paper-Account") String accountId) { return service.state(accountId); }
     @GetMapping("/instruments/{instId}")
     public JsonNode instrument(@PathVariable String instId) { return service.instrument(instId); }
+    @GetMapping("/leverage/{instId}")
+    public JsonNode leverage(@RequestHeader("X-Paper-Account") String accountId, @PathVariable String instId) { return service.leverage(accountId, instId); }
     @PostMapping("/sessions")
     public QuantLiveModels.SessionData start(@RequestHeader("X-Paper-Account") String accountId, @RequestBody JsonNode input) { return service.start(accountId, input); }
     @PostMapping("/sessions/{sessionId}/stop")
     public QuantLiveModels.SessionData stop(@RequestHeader("X-Paper-Account") String accountId, @PathVariable String sessionId) { return service.stop(accountId, sessionId); }
+    @PostMapping("/sessions/{sessionId}/stop-and-close")
+    public QuantLiveModels.SessionData stopAndClose(@RequestHeader("X-Paper-Account") String accountId, @PathVariable String sessionId) {
+        return service.stopAndClose(accountId, sessionId);
+    }
     @PostMapping("/reconciliation/{instId}/confirm-flat")
     public QuantLiveModels.ReconciliationData confirmFlat(@RequestHeader("X-Paper-Account") String accountId, @PathVariable String instId) {
         return service.confirmFlat(accountId, instId);

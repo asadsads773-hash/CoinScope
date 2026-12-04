@@ -41,4 +41,34 @@ class QuantIncomeServiceTest {
         when(gateway.incomeBills(anyLong(),anyLong(),any())).thenAnswer(call->{int offset=call.getArgument(2)==null?0:Integer.parseInt(call.getArgument(2));var rows=mapper.createArrayNode();for(int i=1;i<=100;i++)rows.add(bill(""+(offset+i),"2","3","1","0"));return rows;});
         var result=service.income();assertFalse(result.path("complete").asBoolean());assertTrue(result.path("netRealizedPnl").isNull());
     }
+    @Test void accountsWithMoreThanFiveHundredBillsStillReconcile() {
+        when(gateway.incomeBills(anyLong(), anyLong(), any())).thenAnswer(call -> {
+            String cursor = call.getArgument(2);
+            int offset = cursor == null ? 0 : Integer.parseInt(cursor);
+            var rows = mapper.createArrayNode();
+            if (offset == 600) return rows.add(bill("601", "8", "173", "-5", "0"));
+            for (int index = 1; index <= 100; index++) rows.add(bill(Integer.toString(offset + index), "2", "3", "1", "-0.1"));
+            return rows;
+        });
+        var result = service.income();
+        assertTrue(result.path("complete").asBoolean());
+        assertEquals(601, result.path("billCount").asInt());
+        assertEquals(535, result.path("netRealizedPnl").asDouble());
+        verify(gateway, times(7)).incomeBills(anyLong(), anyLong(), any());
+    }
+    @Test void realIncomeKeepsItsOwnGatewayLedgerCacheAndScope() {
+        var realGateway = mock(OkxTradingGateway.class);
+        var realRepository = mock(QuantLiveRepository.class);
+        var real = new QuantIncomeService(realGateway, mapper, Clock.fixed(now, ZoneOffset.UTC), realRepository,
+                OkxTradingEnvironment.REAL);
+        when(realGateway.incomeBills(anyLong(), anyLong(), isNull())).thenReturn(mapper.createArrayNode()
+                .add(bill("2", "8", "173", "-3", "0").put("instId", "BTC-USDT-SWAP").put("mgnMode", "isolated")));
+        when(realGateway.state()).thenReturn(mapper.createObjectNode());
+        assertEquals("REAL", real.income().path("environment").asText());
+        assertEquals(-3, real.income().path("netRealizedPnl").asDouble());
+        assertEquals("REAL_STRATEGIES_7D", real.strategyIncome().path("scope").asText());
+        verify(realRepository).incomeSessions();
+        verify(realGateway, times(1)).incomeBills(anyLong(), anyLong(), isNull());
+        verifyNoInteractions(gateway);
+    }
 }

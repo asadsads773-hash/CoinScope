@@ -1,13 +1,25 @@
 <script setup>
-import { computed, reactive, ref } from 'vue'
+import { computed, reactive, ref, watch } from 'vue'
 import AppIcon from './AppIcon.vue'
 import { useQuantRobustness } from '../composables/useQuantRobustness'
-import { robustnessAssessmentLabels, robustnessCostBps, robustnessDate, robustnessPercent } from '../utils/quantRobustness'
+import { robustnessAssessmentLabels, robustnessBars, robustnessCostBps, robustnessDate, robustnessPercent } from '../utils/quantRobustness'
 
-const props = defineProps({ template: Object, form: { type: Object, required: true }, parameters: { type: Object, required: true }, instrument: Object })
+const props = defineProps({ template: Object, form: { type: Object, required: true }, parameters: { type: Object, required: true }, instrument: Object, initialSettings: Object })
 const open = ref(false)
-const costs = reactive({ capital: 100000, ratePercent: 0.05, slippageBps: 2 })
-const { data, loading, error, validation, run } = useQuantRobustness(() => ({ template: props.template, form: props.form, parameters: props.parameters, instrument: props.instrument }), costs)
+const customVolume = ref(null)
+watch(() => props.form.instId, () => { customVolume.value = null }, { flush: 'sync' })
+const unitVolume = computed({
+  get: () => customVolume.value ?? props.initialSettings?.unitVolume ?? props.instrument?.minSz ?? '',
+  set: value => { customVolume.value = value },
+})
+const costs = reactive({ bars: props.initialSettings?.bars ?? robustnessBars, capital: props.initialSettings?.capital ?? 100000,
+  ratePercent: props.initialSettings?.ratePercent ?? 0.05, slippageBps: props.initialSettings?.slippageBps ?? 2 })
+const { data, loading, error, validation, run } = useQuantRobustness(() => ({
+  template: props.template,
+  form: { instId: props.form.instId, bar: props.form.bar, unitVolume: unitVolume.value },
+  parameters: props.parameters,
+  instrument: props.instrument,
+}), costs)
 const rows = computed(() => data.value ? [{ ...data.value.baseline, label: '全区间', key: 'baseline' }, ...data.value.segments.map(item => ({ ...item, label: `时间段 ${item.number}`, key: item.number }))] : [])
 const hasCostDiagnostics = computed(() => rows.value.length > 0 && rows.value.every(row => row.costDiagnostics))
 const assessmentLabel = computed(() => robustnessAssessmentLabels[data.value?.assessment?.status] || '验证当前参数')
@@ -23,9 +35,11 @@ const drawdown = value => robustnessPercent(Math.abs(value))
       <span class="robustness-toggle-end"><span v-if="data" :class="['robustness-status', `assessment-${data.assessment.status.toLowerCase()}`]">{{ assessmentLabel }}</span><AppIcon :name="open ? 'arrowUp' : 'arrowDown'" /></span>
     </button>
     <div v-if="open" id="quant-robustness-body" class="robustness-body">
-      <p class="robustness-method">使用最近 3,000 根已收盘 K 线，以当前固定参数检查全区间和连续三个时间段。各段独立从空仓开始，只用此前 K 线预热。</p>
-      <p class="robustness-selection"><strong>{{ template?.name || '等待策略模板' }}</strong><span>{{ form.instId }} · {{ form.bar }} · 每单位 {{ form.unitVolume }} 张</span></p>
+      <p class="robustness-method">使用最近已收盘 K 线，以当前固定参数检查全区间和连续三个时间段。各段独立从空仓开始，只用此前 K 线预热。</p>
+      <p class="robustness-selection"><strong>{{ template?.name || '等待策略模板' }}</strong><span>{{ form.instId }} · {{ form.bar }}</span></p>
       <div class="robustness-cost-inputs">
+        <label><span>验证每单位数量 <small>张</small></span><input v-model="unitVolume" aria-label="验证每单位合约张数" type="number" :min="instrument?.minSz" max="100" :step="instrument?.lotSz || 'any'" /></label>
+        <label><span>验证 K 线数量 <small>根</small></span><input v-model="costs.bars" aria-label="验证 K 线数量" type="number" min="300" :max="robustnessBars" step="1" /></label>
         <label><span>验证资金 <small>USDT</small></span><input v-model="costs.capital" aria-label="验证资金" type="number" min="10000" max="100000000" step="any" /></label>
         <label><span>单边手续费 <small>%</small></span><input v-model="costs.ratePercent" aria-label="验证单边手续费百分比" type="number" min="0.0001" max="1" step="0.0001" /></label>
         <label><span>单边滑点 <small>bps</small></span><input v-model="costs.slippageBps" aria-label="验证单边滑点bps" type="number" min="0.01" max="100" step="0.01" /></label>

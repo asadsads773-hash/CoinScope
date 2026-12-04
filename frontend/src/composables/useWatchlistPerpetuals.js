@@ -31,6 +31,6 @@ export function useWatchlistPerpetuals(market, lookup = fetchInstrumentAvailabil
 
   const status = computed(() => checking.value || market.watchlistSyncing ? '正在同步自选品种…'
     : unavailable.value ? '暂时无法确认自选合约，请重试。'
-    : !options.value.length ? '自选中没有可用的 USDT 永续合约，请先添加自选。' : '')
+    : !options.value.length ? (market.readOnly ? '暂无可用的 USDT 永续合约。' : '自选中没有可用的 USDT 永续合约，请先添加自选。') : '')
   return { options, status, unavailable, retry: () => { retry.value++ } }
 }

@@ -48,7 +48,7 @@ function updateSelection(instrument = instId.value) {
     <section class="panel market-research-controls" aria-label="选择市场研究范围">
       <label for="market-research-instrument"><span>研究永续合约</span><select id="market-research-instrument" v-model="instId" :disabled="!instruments.length"><option v-if="!instId" disabled value="">请选择自选合约</option><option v-for="item in instruments" :key="item.instId" :value="item.instId">{{ item.label }}</option></select></label>
       <label for="market-research-bar"><span>研究 K 线周期</span><select id="market-research-bar" v-model="bar" @change="updateSelection(requestedInstId || instId)"><option v-for="item in bars" :key="item.value" :value="item.value">{{ item.label }}</option></select></label>
-      <p v-if="instrumentStatus" role="status">{{ instrumentStatus }} <button v-if="instrumentsUnavailable" type="button" class="outline-action" @click="retryInstruments">重试</button><RouterLink v-else-if="!market.watchlistSyncing && !instruments.length" :to="{ name: 'watchlist' }">管理自选</RouterLink></p>
+      <p v-if="instrumentStatus" role="status">{{ instrumentStatus }} <button v-if="instrumentsUnavailable" type="button" class="outline-action" @click="retryInstruments">重试</button><RouterLink v-else-if="!market.readOnly && !market.watchlistSyncing && !instruments.length" :to="{ name: 'watchlist' }">管理自选</RouterLink></p>
       <p v-else-if="!instId" role="status">这个合约不在可研究的自选中，请选择一个自选合约。</p>
       <p v-else>只显示自选中有可用永续合约的品种；信号使用已收盘 K 线。</p>
     </section>

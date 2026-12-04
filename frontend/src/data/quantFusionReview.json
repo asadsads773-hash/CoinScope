@@ -1,0 +1,349 @@
+{
+  "schemaVersion": 1,
+  "experiment": {
+    "id": "btc-4h-double-ma-breakout-v1",
+    "method": "retrospective-matched-comparison",
+    "entryFilterBars": 20,
+    "sources": {
+      "abu": "https://github.com/bbfamily/abu/blob/8a48f0c583737f2ce54f1130bb68616b1699b29c/abupy/FactorBuyBu/ABuFactorBuyBreak.py",
+      "qbot": "https://github.com/UFund-Me/Qbot/tree/f0425ae4ae8bd02b79656b8f7039f4cd6874095e",
+      "vnpy": "https://github.com/vnpy/vnpy_ctastrategy/tree/7a8768de9784dda35a7b261a7ade1dbfbff50919"
+    }
+  },
+  "runs": [
+    {
+      "instId": "BTC-USDT-SWAP",
+      "bar": "4H",
+      "from": "2026-09-05T04:00:00+00:00",
+      "to": "2026-11-28T04:00:00+00:00",
+      "asOf": "2026-11-28T06:09:57.138000+00:00",
+      "windowBars": 168,
+      "targetNotionalUsdt": 100,
+      "baseCostBps": 7,
+      "stressCostBps": 14,
+      "fundingEvents": 252,
+      "engine": {
+        "name": "vn.py CTA",
+        "version": "4.5.0",
+        "ctaVersion": "1.5.0",
+        "ctaCommit": "7a8768de9784dda35a7b261a7ade1dbfbff50919"
+      },
+      "inputSha256": "e71ba10d7e479f0b8beb9921b6cbe25f5affd5e9bd20d6549df854f05c41fa63",
+      "scenarios": [
+        {
+          "templateId": "double-ma",
+          "name": "双均线对照组",
+          "parameters": {
+            "fast_window": 20,
+            "slow_window": 99
+          },
+          "windows": [
+            {
+              "from": "2026-09-05T04:00:00+00:00",
+              "to": "2026-10-03T04:00:00+00:00",
+              "paths": {
+                "highFirst": {
+                  "contracts": 0.12,
+                  "base": {
+                    "netUsdt": -0.209923,
+                    "fundingUsdt": -0.000417,
+                    "costUsdt": 0.273347,
+                    "drawdownUsdt": 8.211775,
+                    "closedTrades": 1,
+                    "fills": 3
+                  },
+                  "stress": {
+                    "netUsdt": -0.48327,
+                    "fundingUsdt": -0.000417,
+                    "costUsdt": 0.546694,
+                    "drawdownUsdt": 8.348426,
+                    "closedTrades": 1,
+                    "fills": 3
+                  }
+                },
+                "lowFirst": {
+                  "contracts": 0.12,
+                  "base": {
+                    "netUsdt": -0.209923,
+                    "fundingUsdt": -0.000417,
+                    "costUsdt": 0.273347,
+                    "drawdownUsdt": 8.211775,
+                    "closedTrades": 1,
+                    "fills": 3
+                  },
+                  "stress": {
+                    "netUsdt": -0.48327,
+                    "fundingUsdt": -0.000417,
+                    "costUsdt": 0.546694,
+                    "drawdownUsdt": 8.348426,
+                    "closedTrades": 1,
+                    "fills": 3
+                  }
+                }
+              },
+              "stressNetUsdt": -0.48327,
+              "closedTrades": 1,
+              "drawdownUsdt": 8.348426
+            },
+            {
+              "from": "2026-10-03T04:00:00+00:00",
+              "to": "2026-10-31T04:00:00+00:00",
+              "paths": {
+                "highFirst": {
+                  "contracts": 0.11,
+                  "base": {
+                    "netUsdt": 3.117616,
+                    "fundingUsdt": 0.318766,
+                    "costUsdt": 0.37245,
+                    "drawdownUsdt": 3.97494,
+                    "closedTrades": 2,
+                    "fills": 5
+                  },
+                  "stress": {
+                    "netUsdt": 2.745166,
+                    "fundingUsdt": 0.318766,
+                    "costUsdt": 0.7449,
+                    "drawdownUsdt": 3.97494,
+                    "closedTrades": 2,
+                    "fills": 5
+                  }
+                },
+                "lowFirst": {
+                  "contracts": 0.11,
+                  "base": {
+                    "netUsdt": 3.117616,
+                    "fundingUsdt": 0.318766,
+                    "costUsdt": 0.37245,
+                    "drawdownUsdt": 3.97494,
+                    "closedTrades": 2,
+                    "fills": 5
+                  },
+                  "stress": {
+                    "netUsdt": 2.745166,
+                    "fundingUsdt": 0.318766,
+                    "costUsdt": 0.7449,
+                    "drawdownUsdt": 3.97494,
+                    "closedTrades": 2,
+                    "fills": 5
+                  }
+                }
+              },
+              "stressNetUsdt": 2.745166,
+              "closedTrades": 2,
+              "drawdownUsdt": 3.97494
+            },
+            {
+              "from": "2026-10-31T04:00:00+00:00",
+              "to": "2026-11-28T04:00:00+00:00",
+              "paths": {
+                "highFirst": {
+                  "contracts": 0.12,
+                  "base": {
+                    "netUsdt": 0.0,
+                    "fundingUsdt": 0.0,
+                    "costUsdt": 0.0,
+                    "drawdownUsdt": 0.0,
+                    "closedTrades": 0,
+                    "fills": 0
+                  },
+                  "stress": {
+                    "netUsdt": 0.0,
+                    "fundingUsdt": 0.0,
+                    "costUsdt": 0.0,
+                    "drawdownUsdt": 0.0,
+                    "closedTrades": 0,
+                    "fills": 0
+                  }
+                },
+                "lowFirst": {
+                  "contracts": 0.12,
+                  "base": {
+                    "netUsdt": 0.0,
+                    "fundingUsdt": 0.0,
+                    "costUsdt": 0.0,
+                    "drawdownUsdt": 0.0,
+                    "closedTrades": 0,
+                    "fills": 0
+                  },
+                  "stress": {
+                    "netUsdt": 0.0,
+                    "fundingUsdt": 0.0,
+                    "costUsdt": 0.0,
+                    "drawdownUsdt": 0.0,
+                    "closedTrades": 0,
+                    "fills": 0
+                  }
+                }
+              },
+              "stressNetUsdt": 0.0,
+              "closedTrades": 0,
+              "drawdownUsdt": 0.0
+            }
+          ],
+          "positiveWindows": 1,
+          "closedTrades": 3,
+          "stressNetUsdt": 2.261896,
+          "drawdownUsdt": 8.348426,
+          "paperEligible": false
+        },
+        {
+          "templateId": "breakout-filter",
+          "name": "加入突破因子的实验组",
+          "parameters": {
+            "fast_window": 20,
+            "slow_window": 99
+          },
+          "windows": [
+            {
+              "from": "2026-09-05T04:00:00+00:00",
+              "to": "2026-10-03T04:00:00+00:00",
+              "paths": {
+                "highFirst": {
+                  "contracts": 0.12,
+                  "base": {
+                    "netUsdt": -3.889011,
+                    "fundingUsdt": 0.167574,
+                    "costUsdt": 0.133905,
+                    "drawdownUsdt": 7.136291,
+                    "closedTrades": 1,
+                    "fills": 2
+                  },
+                  "stress": {
+                    "netUsdt": -4.022916,
+                    "fundingUsdt": 0.167574,
+                    "costUsdt": 0.26781,
+                    "drawdownUsdt": 7.136291,
+                    "closedTrades": 1,
+                    "fills": 2
+                  }
+                },
+                "lowFirst": {
+                  "contracts": 0.12,
+                  "base": {
+                    "netUsdt": -3.889011,
+                    "fundingUsdt": 0.167574,
+                    "costUsdt": 0.133905,
+                    "drawdownUsdt": 7.136291,
+                    "closedTrades": 1,
+                    "fills": 2
+                  },
+                  "stress": {
+                    "netUsdt": -4.022916,
+                    "fundingUsdt": 0.167574,
+                    "costUsdt": 0.26781,
+                    "drawdownUsdt": 7.136291,
+                    "closedTrades": 1,
+                    "fills": 2
+                  }
+                }
+              },
+              "stressNetUsdt": -4.022916,
+              "closedTrades": 1,
+              "drawdownUsdt": 7.136291
+            },
+            {
+              "from": "2026-10-03T04:00:00+00:00",
+              "to": "2026-10-31T04:00:00+00:00",
+              "paths": {
+                "highFirst": {
+                  "contracts": 0.11,
+                  "base": {
+                    "netUsdt": 3.802999,
+                    "fundingUsdt": 0.327692,
+                    "costUsdt": 0.247093,
+                    "drawdownUsdt": 3.97494,
+                    "closedTrades": 1,
+                    "fills": 3
+                  },
+                  "stress": {
+                    "netUsdt": 3.555906,
+                    "fundingUsdt": 0.327692,
+                    "costUsdt": 0.494186,
+                    "drawdownUsdt": 3.97494,
+                    "closedTrades": 1,
+                    "fills": 3
+                  }
+                },
+                "lowFirst": {
+                  "contracts": 0.11,
+                  "base": {
+                    "netUsdt": 3.802999,
+                    "fundingUsdt": 0.327692,
+                    "costUsdt": 0.247093,
+                    "drawdownUsdt": 3.97494,
+                    "closedTrades": 1,
+                    "fills": 3
+                  },
+                  "stress": {
+                    "netUsdt": 3.555906,
+                    "fundingUsdt": 0.327692,
+                    "costUsdt": 0.494186,
+                    "drawdownUsdt": 3.97494,
+                    "closedTrades": 1,
+                    "fills": 3
+                  }
+                }
+              },
+              "stressNetUsdt": 3.555906,
+              "closedTrades": 1,
+              "drawdownUsdt": 3.97494
+            },
+            {
+              "from": "2026-10-31T04:00:00+00:00",
+              "to": "2026-11-28T04:00:00+00:00",
+              "paths": {
+                "highFirst": {
+                  "contracts": 0.12,
+                  "base": {
+                    "netUsdt": 0.0,
+                    "fundingUsdt": 0.0,
+                    "costUsdt": 0.0,
+                    "drawdownUsdt": 0.0,
+                    "closedTrades": 0,
+                    "fills": 0
+                  },
+                  "stress": {
+                    "netUsdt": 0.0,
+                    "fundingUsdt": 0.0,
+                    "costUsdt": 0.0,
+                    "drawdownUsdt": 0.0,
+                    "closedTrades": 0,
+                    "fills": 0
+                  }
+                },
+                "lowFirst": {
+                  "contracts": 0.12,
+                  "base": {
+                    "netUsdt": 0.0,
+                    "fundingUsdt": 0.0,
+                    "costUsdt": 0.0,
+                    "drawdownUsdt": 0.0,
+                    "closedTrades": 0,
+                    "fills": 0
+                  },
+                  "stress": {
+                    "netUsdt": 0.0,
+                    "fundingUsdt": 0.0,
+                    "costUsdt": 0.0,
+                    "drawdownUsdt": 0.0,
+                    "closedTrades": 0,
+                    "fills": 0
+                  }
+                }
+              },
+              "stressNetUsdt": 0.0,
+              "closedTrades": 0,
+              "drawdownUsdt": 0.0
+            }
+          ],
+          "positiveWindows": 1,
+          "closedTrades": 2,
+          "stressNetUsdt": -0.46701,
+          "drawdownUsdt": 7.136291,
+          "paperEligible": false
+        }
+      ],
+      "stressDeltaUsdt": -2.728906
+    }
+  ]
+}

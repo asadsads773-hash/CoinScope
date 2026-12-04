@@ -1,0 +1,52 @@
+{
+  "asOf": "2026-11-27T16:05:13.347000+00:00",
+  "historicalAuditAsOf": "2026-11-26T04:21:32.748000+00:00",
+  "referenceNominalUsdt": 100,
+  "stressBpsPerSide": 14,
+  "adverseHoldingBpsPer8h": 1,
+  "criteria": {
+    "minHistoricalWindows": 3,
+    "minHistoricalClosures": 20,
+    "minForwardClosures": 5
+  },
+  "candidates": [
+    {
+      "presetId": "btc-4h-sma",
+      "qualified": false,
+      "history": {
+        "windows": 4,
+        "positiveWindows": 3,
+        "closedTrades": 13,
+        "stressPnlUsdt": 39.900282,
+        "maxSingleWindowBarCloseDrawdownUsdt": 15.612718
+      },
+      "forward": {
+        "from": "2026-11-24T08:00:00+00:00",
+        "to": "2026-11-27T16:00:00+00:00",
+        "bars": 20,
+        "closedTrades": 0,
+        "stressPnlUsdt": 0.0,
+        "drawdownUsdt": 0.0
+      }
+    },
+    {
+      "presetId": "xau-15m-dual-thrust",
+      "qualified": false,
+      "history": {
+        "windows": 8,
+        "positiveWindows": 0,
+        "closedTrades": 28,
+        "stressPnlUsdt": -24.87899,
+        "maxSingleWindowBarCloseDrawdownUsdt": 7.041937
+      },
+      "forward": {
+        "from": "2026-11-24T11:45:00+00:00",
+        "to": "2026-11-27T16:00:00+00:00",
+        "bars": 305,
+        "closedTrades": 1,
+        "stressPnlUsdt": -1.134573,
+        "drawdownUsdt": 2.458125
+      }
+    }
+  ]
+}
