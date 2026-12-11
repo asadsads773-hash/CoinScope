@@ -2,7 +2,7 @@
 
 一个现货与永续合约行情工作台，包含 Vue 3 前端、Spring Boot API、按时点技术分析、金十快讯、vn.py CTA 策略服务，以及 MySQL 和 ClickHouse 分层存储。行情来自 OKX V5 公共接口。点击品种可选择 K 线周期和日期，查看截至该时点的技术研判。
 
-当前部署、数据流、数据库和预测模块接入方案见 [架构说明](docs/ARCHITECTURE.md)；全部业务源文件职责见 [代码索引](docs/CODE_MAP.md)。数万个品种的表结构、容量和迁移见 [数据库设计](docs/DATABASE_DESIGN.md)。
+当前部署、数据流、数据库和 AI 接入方式见 [架构说明](docs/ARCHITECTURE.md)；全部业务源文件职责见 [代码索引](docs/CODE_MAP.md)。数万个品种的表结构、容量和迁移见 [数据库设计](docs/DATABASE_DESIGN.md)。
 
 服务器需要通过订阅代理访问公共行情 REST 与 WebSocket 时，按 [公共行情代理部署](docs/MARKET_PROXY.md) 配置独立代理容器。
 
@@ -46,7 +46,7 @@ docker compose down
 
 研判价格采用截至所选时点最后一根已收盘 K 线的收盘价，MA50、MA120、MACD、RSI14、布林带只使用此前真实 K 线。新增固定 **4 小时多空点位**：回踩多、反弹空、突破多、跌破空，列出入场区间、触发条件、止损和按风险距离推导的 1R / 2R 计划目标；切换技术指标周期不会改变点位的 4H 口径，选择历史日期会同步回看当时的 4H 条件。日线以北京时间每日零点切分；历史不足时明确提示，不生成虚构胜率。公开接口不需要私有密钥，不自动下单。口径见 [自选技术面说明](docs/TECHNICAL_OUTLOOK.md)。
 
-原复杂模型工作台已从导航收起，`/paper-trading` 跳转到自选页。原研究源码、结果及模型卷保留，`ml-service` 使用可选 `research` Compose profile，普通启动不依赖它；旧研究接口见 [原预测模块说明](docs/PREDICTION_WORKBENCH.md)。按时点研判不会恢复已暂停的 BTC／ETH 现货批量导入。
+本地机器学习训练、预测接口和工作台已移除。AI 月度复核通过服务端调用外部模型 API；操作员在 `/system/llm` 配置供应商、模型与密钥，并测试连接。通道依赖独立部署的 `compose.btc-monthly.yaml` 服务，不向浏览器回传已保存的密钥。操作员可在同页的「跨模块 AI 分析」勾选行情、研究、资讯、模拟或实盘数据，先读取并预览快照，再选择发送给当前供应商。快照按字段和条数裁剪，不授予模型交易操作权限。
 
 原本地现货账本、委托、成交、持仓及 `/api/paper-trading/*` 兼容 API 保留，原页面不再作为导航入口。业务接口要求登录，账户 UUID 由服务端会话确定；客户端 `X-Paper-Account` 无法覆盖登录身份。
 
@@ -132,9 +132,8 @@ vn.py 原始参考模板、固定提交和 MIT 许可证见 [引入说明](integ
 ```text
 backend/       Spring Boot API、OKX 客户端、JPA 实体
 frontend/      Vue 3、Vue Router、Pinia、ECharts
-docs/          架构、代码索引、预测模块接入方案
+docs/          架构、代码索引、AI 服务接入说明
 quant/         官方 CTA 实时运行与历史回测适配
-ml-service/    保留的可选机器学习研究服务（research profile）
 compose.yaml   默认 MySQL、ClickHouse、API、quant、前端；可选 ML
 .env.example   本地环境变量模板
 ```

@@ -49,6 +49,11 @@ public class AiConnectionsController {
         return forward(HttpMethod.POST, "/llm/test", body(payload, 16000));
     }
 
+    @PostMapping(value = "/analyze", consumes = MediaType.APPLICATION_JSON_VALUE)
+    public ResponseEntity<JsonNode> analyze(@RequestBody JsonNode payload) {
+        return forward(HttpMethod.POST, "/llm/analyze", body(payload, 48000));
+    }
+
     @PostMapping(value = "/models", consumes = MediaType.APPLICATION_JSON_VALUE)
     public ResponseEntity<JsonNode> listModels(@RequestBody JsonNode payload) {
         return forward(HttpMethod.POST, "/llm/models", body(payload, 4096));

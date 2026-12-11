@@ -1,4 +1,5 @@
 server:
+  shutdown: graceful
   port: ${SERVER_PORT:8080}
   # Public ingress replaces forwarding headers; the backend port is loopback-only.
   forward-headers-strategy: native
@@ -13,6 +14,8 @@ server:
         path: /
 
 spring:
+  lifecycle:
+    timeout-per-shutdown-phase: 20s
   application:
     name: coinscope-api
   datasource:

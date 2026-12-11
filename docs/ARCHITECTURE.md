@@ -14,7 +14,6 @@
 | 前端容器 | Node 24 + Vite 开发服务器，源码挂载到 `/app` | 5173 | `frontend-node-modules` 依赖卷 |
 | 后端容器 | Java 21、Spring Boot 3.5.16、Spring MVC、Spring Data JPA、JdbcTemplate | 8080 | K 线写入 MySQL 并归档到 ClickHouse |
 | 量化容器 | Python 3.13、官方 vn.py 4.5.0 / CTA 1.5.0，无桌面实时策略及回测 | 仅本机 8091，由 Java 调用 | 实时实例状态及委托归属由 Java 写 MySQL；回测独立返回结果 |
-| 可选研究容器 | `research` profile；Python 3.13、FastAPI、scikit-learn HGB | 仅 Compose 网络 8000，由 Java 调用；普通启动不依赖 | `prediction-models` 模型卷；原记录和任务由 Java 写 MySQL |
 | 数据库容器 | MySQL 8.4 | 宿主机 3307，容器内 3306 | `mysql-data` 持久卷 |
 | 历史数据库容器 | ClickHouse 25.8.33.6 | 仅本机 8123 | `clickhouse-data` 与日志持久卷 |
 | 独立市场研究服务 | 独立 Java API、Python 计算服务，无模拟盘凭据 | API 仅本机 8180；前端按接口分流 | 专用 MySQL `market_research`；同一 ClickHouse 服务中的独立 `coinscope_watchlist` 库 |
@@ -85,7 +84,7 @@ WebSocket 数据在浏览器内更新实时图表。服务端通过 OKX REST 保
 
 独立行情列表页已移除，`/markets` 重定向到总览 `/`；单品种详情保留 `/markets/:instId`，详情返回入口和禁用品种拦截均指向总览。总览、自选和详情继续共用后端行情接口。
 
-自选页 `/watchlist` 分开管理现货与永续，点击品种进入详情，按所选周期和截止日期查看 MA50／MA120、RSI14、MACD、布林带与行情倾向。默认最新已收盘日线，也可点击正式 K 线选择收盘时点；列表不再批量展示研判。无需模型训练；`/paper-trading` 跳转到自选页。旧模型工作台源码及结果、虚拟现货账本和 API 保留，不迁移或删除历史账户与成交；原适配归属见 [VNPY_INTEGRATION.md](VNPY_INTEGRATION.md)。
+自选页 `/watchlist` 分开管理现货与永续，点击品种进入详情，按所选周期和截止日期查看 MA50／MA120、RSI14、MACD、布林带与行情倾向。默认最新已收盘日线，也可点击正式 K 线选择收盘时点；列表不再批量展示研判。无需模型训练；`/paper-trading` 跳转到自选页。旧模型工作台已移除；历史研究结果、虚拟现货账本及其 API 保留，不迁移或删除历史账户与成交；原适配归属见 [VNPY_INTEGRATION.md](VNPY_INTEGRATION.md)。
 
 收藏归属由服务端登录账号确定，同一浏览器访问 localhost 的 5173／5174 共用 HttpOnly、SameSite=Lax 登录 Cookie。主后端和独立研究后端通过共享认证数据库读取相同用户与 Spring Session JDBC 会话。按精确 `instId` 添加／删除，现货与永续互不联删；服务端删除标记避免旧标签页复活删除项。失败时按账号保留本地收藏与逐品种待提交操作，恢复后重试；迟到读取不能覆盖刚完成的修改。配置和接口见 [登录模块](LOGIN.md)。
 
@@ -282,30 +281,11 @@ K 线已采用 MySQL + ClickHouse 分层结构：
 
 量化 API 按环境使用 `/api/quant/live` 和 `/api/quant/real`。服务端根据登录会话和权限分配账本归属。公开合约规格通过 `GET /api/quant/live/instruments/{instId}` 读取，历史回测通过 `POST /api/quant/backtests` 执行。账户 `equity` 取 USDT 明细，`totalEquityUsd` 取交易所的美元口径 `totalEq`。完整路径见 [量化接口](QUANT_LIVE_TRADING.md#api)。
 
-## 6. 自选技术面与保留的研究模块
+## 6. 自选技术面与 AI 复核
 
 `/api/crypto/{instId}/candle-outlook` 由 Java 有界读取 OKX 免费历史 K 线，返回最多 200 根在截止日期前已收盘的数据。价格采用最后一根历史收盘价；周期支持 `15m / 1H / 4H / 1D / 1W`，日线和周线按北京时间切分。按品种、周期、截止时点隔离缓存，前端取消旧选择请求；历史选择不轮询，最新选择每分钟更新。历史不足、缺口或应有的最新收盘缺失时明确提示。旧 `/technical-outlook` 兼容接口保留。计算口径见 [TECHNICAL_OUTLOOK.md](TECHNICAL_OUTLOOK.md)。
 
-以下为保留的原 BTC 研究模块，固定 `BTC-USDT-SWAP + 1H`。`PredictionWorkbenchView.vue` 当前没有路由入口，`ml-service` 为可选 `research` profile；已有结果及模型卷保留。原流程、字段和成本口径见 [PREDICTION_WORKBENCH.md](PREDICTION_WORKBENCH.md)。
-
-```mermaid
-flowchart LR
-    U[Vue 预测工作台] -->|版本 / 任务 / 结果| A[Java prediction API]
-    O[OKX 正式已收盘小时 K线] -->|显式有界同步| A
-    A <-->|复用 writer / reader| D[(MySQL 热层 + ClickHouse 历史)]
-    A -->|连续闭合行情快照与规则| ML[FastAPI: HGB 训练 / 预测 / 回测]
-    ML -->|评估 / 规则依据 / 权益与成交| A
-    ML --- V[(模型持久卷)]
-    A --- R[(MySQL 规则版本 / 模型元数据 / 任务 / 预测与报告)]
-```
-
-Java 负责输入边界、访客隔离、不可变规则版本、共享行情同步、排队任务和持久化。Python 不持有交易所凭据或数据库密码，只接收经验证的有界行情快照；模型文件由服务端 UUID 注册。训练和回测在独立容器中执行，不阻塞原行情请求。
-
-特征只使用当前及之前的正式数据；未知未来标签排除，时间切分边界隔离整个预测窗口。训练评估后重新拟合的模型只供当前预测，历史回测自行训练过去模型并仅交易样本外区间。预测保存依据时间、生成时间、模型和规则版本，未来目标 K 线收盘后补充实际分类。
-
-回测采用下一根开盘成交、双边费用与滑点、保守同根止损优先及无杠杆敞口。第一版未计入资金费率、保证金和盘口撮合，报告明确列出假设。公开 OI、费率、订单簿的当前观察值不会拼成虚构历史特征。
-
-API 前缀 `/api/prediction`，提供 `/state`、`/strategies`、`/data/sync`、`/models/train`、`/backtests`、`/tasks/{id}` 和 `/predict`。同步／训练／回测返回异步任务；配置、模型和报告按 `X-Paper-Account` 访客 UUID 隔离。此项目仍未提供正式认证。
+本地机器学习训练、预测接口和工作台已移除。AI 月度复核通过服务端调用外部模型 API；操作员在 `/system/llm` 配置供应商、模型与密钥，并测试连接。通道依赖独立部署的 `compose.btc-monthly.yaml` 服务，不向浏览器回传已保存的密钥。
 
 ## 7. 维护与运行
 

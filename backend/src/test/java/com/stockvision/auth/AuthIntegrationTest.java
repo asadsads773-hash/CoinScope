@@ -465,7 +465,7 @@ class AuthIntegrationTest {
                 .andExpect(status().isUnauthorized());
         for (var route : List.of(new Route("GET", "/api/crypto/watchlist"), new Route("POST", "/api/crypto/watchlist/migrate"),
                 new Route("DELETE", "/api/crypto/watchlist/BTC-USDT"), new Route("POST", "/api/crypto/history/import"),
-                new Route("POST", "/api/crypto/stream/archive"), new Route("GET", "/api/prediction/state"),
+                new Route("POST", "/api/crypto/stream/archive"), new Route("GET", "/api/system/llm"),
                 new Route("POST", "/api/crypto/tickers"), new Route("GET", "/api/test/account"),
                 new Route("POST", "/api/quant/live/unlisted"))) {
             mvc.perform(call(route).cookie(guest.cookie()).header("X-CSRF-TOKEN", guest.csrf()))

@@ -2,6 +2,7 @@ name: coinscope-btc-observer
 
 services:
   observer:
+    init: true
     image: ${BTC_OBSERVER_IMAGE:-coinscope-btc-observer:20261127}
     restart: unless-stopped
     read_only: true

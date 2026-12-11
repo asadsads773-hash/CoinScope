@@ -181,3 +181,18 @@ class LlmGatewayTests(unittest.TestCase):
             worker.save_connections({"action": "default", "id": None})
             self.assertFalse(worker.report()["usesSharedAi"])
             self.assertEqual(worker.report()["ai"]["phase"], "NOT_CONFIGURED")
+
+    @patch("btc_monthly_review.complete", return_value="analysis")
+    def test_module_snapshot_uses_selected_profile(self, complete_mock):
+        with TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            worker = ReviewWorker(directory, directory, None)
+            profile = worker.save_connections({"action": "save", "profile": {
+                "name":"Context", "format":"chat", "model":"test-model", "apiKey":"only-fixture",
+                "baseUrl":"https://provider.example.com/v1"}})
+            request = {"id":profile["savedId"], "question":"分析", "context":{"modules":{"ticker":{"last":123}}}}
+            self.assertEqual(worker.analyze(request)["text"], "analysis")
+            self.assertEqual(json.loads(complete_mock.call_args.args[2])["snapshot"],request["context"])
+            with self.assertRaises(ValueError):
+                worker.analyze(dict(request,question=""))
+            complete_mock.assert_called_once()

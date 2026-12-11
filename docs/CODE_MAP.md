@@ -62,26 +62,9 @@
 
 原始参考模板和 MIT 许可证保存在 `integrations/vnpy/upstream/`，适配规则见 [VNPY_INTEGRATION.md](VNPY_INTEGRATION.md)。
 
-## 保留的 BTC 研究模块：`backend/src/main/java/com/stockvision/prediction/` 与 `ml-service/`
+## AI 服务
 
-| 文件 | 职责 |
-| --- | --- |
-| `PredictionModels.java` | 规则版本、模型、任务、预测与数据状态 DTO |
-| `PredictionSchema.java` | 添加独立规则、模型、任务、预测和回测记录表；保留原表 |
-| `PredictionRepository.java` | JDBC 访客隔离、不可变配置、任务／结果持久化和后验结果更新 |
-| `PredictionCandles.java` | 固定 BTC 永续小时线显式有界同步，复用冷热存储；闭合、数值、连续性与新鲜度校验 |
-| `PredictionClient.java` | 内部 FastAPI 健康、参数校验、训练、预测和回测调用及错误转换 |
-| `PredictionService.java` | 队列准入、模型版本兼容、结果校验、任务执行及预测后验分类 |
-| `PredictionController.java` | `/api/prediction/*` 浏览器接口 |
-| `PredictionWorker.java` | 独立执行线程；不会用训练任务占住行情／交易共享调度线程 |
-| `ml-service/config.py` | 严格规则参数边界、默认值和配置指纹 |
-| `ml-service/features.py` | 闭合小时线校验、因果特征、未来标签和时间隔离划分 |
-| `ml-service/engine.py` | HGB 留出评估、当前模型注册、规则解释和独立样本外成本回测 |
-| `ml-service/server.py` | FastAPI 内部接口，4 MiB 请求限制及单计算任务控制 |
-| `ml-service/Dockerfile`、`requirements.txt` | Python 3.13 依赖、非 root 服务及模型卷目录 |
-| `ml-service/tests/test_prediction.py` | 因果特征／未知标签、时间隔离、模型兼容、回测撮合费用与 HTTP 边界检查 |
-
-原页面源码和结果保留，当前入口已简化为自选技术面；研究服务由 `research` profile 显式启动。原使用口径见 [PREDICTION_WORKBENCH.md](PREDICTION_WORKBENCH.md)。
+本地机器学习训练、预测接口和工作台已移除。AI 月度复核通过服务端调用外部模型 API；操作员在 `/system/llm` 配置供应商、模型与密钥，并测试连接。通道依赖独立部署的 `compose.btc-monthly.yaml` 服务，不向浏览器回传已保存的密钥。 实现见 `quant/llm_gateway.py` 和 `quant/btc_monthly_review.py`。
 
 ## 金十快讯后端
 
@@ -158,9 +141,6 @@
 | `views/WatchlistView.vue` | 现货／永续自选独立显示与管理；精确交易代码添加／删除和详情链接；四周期自动入库概览、写入／更新计数、回补范围和失败重试状态，每 15 秒刷新 |
 | `views/MarketResearchView.vue`、`.css` | 独立只读市场研究页，自选永续及现货对应合约选择、品种／周期 URL 同步；策略研究和公开指标按实际覆盖展示 |
 | `views/PaperTradingView.vue` | 旧模拟现货工作台源码，保留兼容，不再作为路由入口 |
-| `views/PredictionWorkbenchView.vue` | 保留的原 BTC 研究工作台源码，当前没有路由入口 |
-| `components/PredictionMarketChart.vue` | 真实小时 K 线、EMA 与合约成交量图 |
-| `components/PredictionEquityChart.vue` | 实际回测权益、持有基准与回撤图 |
 | `views/QuantStrategiesView.vue`、`utils/quantTuning.js` | 模拟盘模板、行情微调、合约校验和共享实例管理 |
 | `views/QuantRealView.vue`、`components/QuantRealExecutionPanel.vue` | 主账号实盘固定预设、启动确认和实例管理 |
 | `components/StrategyResearchPanel.vue`、`.css`、`composables/useStrategyResearch.js`、`utils/strategyResearch.js` | 通用 USDT 永续 ADX、P0/P1 与风险诊断、P2 研究和数据检查；只读轮询和迟到保护；不支持的 P2 必须值为空且不执行，仍保留可用 P0/P1 |
@@ -191,8 +171,6 @@
 | --- | --- |
 | `stores/market.js` | Pinia 行情与自选：旧 localStorage 合并迁移、Cookie 服务端同步、逐品种持久待提交队列；修改先读最新存储、防旧标签页覆盖和迟到读取；失败保留收藏，focus／storage／可见性刷新，保存历史任务状态 |
 | `stores/paperTrading.js` | 模拟账户 UUID、读写接口、过期读取保护与委托操作状态 |
-| `stores/prediction.js` | 预测状态与操作、访客请求头、刷新中断保护、任务受理及模型版本核对 |
-| `utils/prediction.js` | 默认规则、显示格式、模型筛选和预测／回测图表数据处理 |
 | `composables/usePaperTradingPolling.js` | 模拟账户 3 秒前台轮询，隐藏或卸载时停止 |
 | `composables/useTickerPolling.js` | public WebSocket报价、200ms页面合并、REST兜底、心跳重连、页面生命周期；挂载K线和统计采集 |
 | `composables/useTechnicalOutlooks.js` | 保留的旧批量日线读取逻辑，当前自选页不调用 |
@@ -212,7 +190,7 @@
 
 | 文件 | 职责 |
 | --- | --- |
-| `compose.yaml` | 默认 MySQL／ClickHouse／quant／backend／frontend 五容器；ML 为可选 research profile；端口、环境变量、持久卷与依赖关系 |
+| `compose.yaml` | 默认 MySQL／ClickHouse／quant／backend／frontend 五容器；端口、环境变量、持久卷与依赖关系 |
 | `compose.market-research.yaml` | 独立公开研究／自选 API、计算服务和 MySQL `market_research` 持久卷；ClickHouse `coinscope_watchlist` 分层历史、四周期自动入库；可选 5174 预览，无交易凭据，重启不影响原交易后端 |
 | `.env.example` | 本地环境变量模板；运行用`.env`，不在文档复制实际凭据 |
 | `.gitignore` | 环境、依赖与构建产物忽略规则；当前工作目录未初始化Git仓库 |
@@ -229,14 +207,13 @@
 | `README.md` | 启动、接口与功能简述 |
 | `docs/ARCHITECTURE.md` | 当前部署／数据流／存储／API、自选技术面与保留的研究模块 |
 | `docs/TECHNICAL_OUTLOOK.md` | 自选自动技术面、指标口径、数据新鲜度和异常展示 |
-| `docs/PREDICTION_WORKBENCH.md` | 保留的原研究模块流程、时间划分、交易成本、模型与接口约定 |
 | `docs/DATABASE_DESIGN.md` | 数万个品种容量、SQL、冷热生命周期、迁移与未来集群 |
 | `docs/STORAGE_MIGRATION_2026-10-08.md` | 本次已有 K 线迁移条数、状态与部署记录 |
 | `docs/CODE_MAP.md` | 本文，全部业务源码职责索引 |
 
 ## 本次整理的边界
 
-- 提取共享 `OkxPublicClient`，资金费率和成交额各自独立Service；新预测模块可以拥有自己的Controller／Service／Worker。
+- 提取共享 `OkxPublicClient`，资金费率和成交额各自独立Service。
 - 统一量额和费率格式、复用 `MarketActivity`；价格高频更新与较慢统计请求解耦。
 - K线补存成交额和收盘标记，统一REST与实时写入条件，后续训练可明确筛掉未知／未收盘数据。
 - 历史实体与包名保留以兼容已有表、数据和启动方式；既有分钟数据与暂停导入断点不因退役周期而删除。自选另有四周期历史任务及独立研究冷热库，累计处理计数不等于唯一记录总数。BTC 预测通过独立 Python 服务接入。

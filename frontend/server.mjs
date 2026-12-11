@@ -149,12 +149,21 @@ export function createProductionServer({
     upstream.end()
   })
   server.on('close', () => { httpAgent.destroy(); httpsAgent.destroy(); wsAgent?.destroy() })
-  return { server, shutdown() { for (const socket of connections) socket.destroy(); server.close() } }
+  let draining = false
+  return { server, shutdown(graceMs = 20000) {
+    if (draining) return
+    draining = true
+    const drain = setTimeout(() => {
+      for (const socket of connections) socket.destroy()
+    }, graceMs)
+    drain.unref()
+    server.close(() => clearTimeout(drain))
+  } }
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const app = createProductionServer()
   app.server.listen(Number(process.env.PORT || 5173), '0.0.0.0', () => console.log('CoinScope production frontend ready'))
-  process.once('SIGTERM', app.shutdown)
-  process.once('SIGINT', app.shutdown)
+  process.once('SIGTERM', () => app.shutdown())
+  process.once('SIGINT', () => app.shutdown())
 }

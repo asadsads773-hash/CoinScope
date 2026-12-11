@@ -1,5 +1,6 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import AiMarketContext from '../components/AiMarketContext.vue'
 import api from '../utils/api'
 
 const endpoint = '/system/llm'
@@ -200,6 +201,7 @@ onBeforeUnmount(() => { actions.abort(); form.apiKey = '' })
           </fieldset>
         </form>
 
+        <AiMarketContext v-if="profile" :profile-id="selectedId" :disabled="!!busy || hasEdits" />
         <form v-if="profile" class="panel ai-form" @submit.prevent="test">
           <h2>测试与试跑</h2>
           <label>测试文本<textarea v-model="prompt" rows="3" maxlength="2000" :disabled="!!busy"

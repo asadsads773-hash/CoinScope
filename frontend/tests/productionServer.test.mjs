@@ -99,3 +99,20 @@ test('public WS upgrades relay data and strip website credentials',async t=>{
   })
   assert.equal(data,'fixture-data');assert.equal(forwarded.cookie,undefined);assert.equal(forwarded.authorization,undefined);assert.equal(forwarded['x-csrf-token'],undefined)
 })
+
+test('shutdown drains an in-flight API write without replaying it', async t => {
+  const {api, app, base, received} = await fixture(t)
+  const arrived = once(api, 'request')
+  const request = http.request(base + '/api/example', {method: 'POST'})
+  const completed = once(request, 'response')
+  request.write('first')
+  await arrived
+  app.shutdown(2000)
+  assert.equal(app.server.listening, false)
+  request.end('-last')
+  const [response] = await completed
+  response.resume()
+  await once(response, 'end')
+  assert.equal(response.statusCode, 200)
+  assert.deepEqual(received.map(entry => entry.body), ['first-last'])
+})

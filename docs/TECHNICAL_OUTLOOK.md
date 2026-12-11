@@ -54,7 +54,7 @@
 
 切换品种、周期或日期会取消旧请求；旧结果不能覆盖新选择。手动刷新和重试只请求当前品种。未收盘或由实时行情叠加的临时 K 线不能通过图表点击生成历史判断。
 
-旧 `/technical-outlook` 兼容接口保留，当前自选列表不再调用它。原研究服务、结果和模型卷保留，`ml-service` 仍是可选 `research` Compose profile，见 [PREDICTION_WORKBENCH.md](PREDICTION_WORKBENCH.md)。当前批量导入维持暂停。
+旧 `/technical-outlook` 兼容接口保留，当前自选列表不再调用它。本地机器学习研究模块已移除。当前批量导入维持暂停。
 
 ## 验证
 

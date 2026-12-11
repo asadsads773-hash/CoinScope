@@ -1,6 +1,7 @@
 name: coinscope-btc-drift
 services:
   runtime:
+    init: true
     image: ${BTC_DRIFT_IMAGE:-coinscope-btc-drift:latest}
     build:
       context: .
