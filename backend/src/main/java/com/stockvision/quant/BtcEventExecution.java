@@ -26,11 +26,17 @@ final class BtcEventExecution {
     private final QuantLivePortfolio portfolio;
     private final Clock clock;
     private final ObjectMapper mapper;
+    private final QuantRiskGate riskGate;
     private Map<String,JsonNode> reports = Map.of();
     private boolean enabled;
     BtcEventExecution(QuantLiveRepository db, QuantTradingService history, OkxTradingGateway gateway,
                       QuantLivePortfolio portfolio, Clock clock, ObjectMapper mapper) {
+        this(db, history, gateway, portfolio, clock, mapper, null);
+    }
+    BtcEventExecution(QuantLiveRepository db, QuantTradingService history, OkxTradingGateway gateway,
+                      QuantLivePortfolio portfolio, Clock clock, ObjectMapper mapper, QuantRiskGate riskGate) {
         this.db=db; this.history=history; this.gateway=gateway; this.portfolio=portfolio; this.clock=clock; this.mapper=mapper;
+        this.riskGate=riskGate;
     }
     static String id(String key) { return UUID.nameUUIDFromBytes(key.getBytes(StandardCharsets.UTF_8)).toString(); }
     static Instant time(JsonNode event,String field) { return OffsetDateTime.parse(event.path(field).asText()).toInstant(); }
@@ -38,10 +44,13 @@ final class BtcEventExecution {
     void observe(BtcEventAutomation.Config cfg, JsonNode report) {
         var next = new java.util.HashMap<String,JsonNode>();
         String symbol=report.path("instId").asText();
+        var protection=db.protection(cfg.account());
+        boolean protectedAccount=protection!=null && protection.active();
         for (JsonNode event:report.path("events")) {
             String key=event.path("event_id").asText();
             if (time(event,"breakout_close_bjt").isBefore(cfg.since())) continue;
             next.put(key,event);
+            if (protectedAccount) continue;
             String sessionId=id(cfg.account()+"/"+key);
             if (db.find(cfg.account(),sessionId).isPresent()) continue;
             var spec=gateway.instrument(symbol);
@@ -63,6 +72,15 @@ final class BtcEventExecution {
         ObjectNode rt=s.runtime().deepCopy();
         String client=id(s.sessionId()+"/entry");
         if (db.owns(s,client)) { manage(s,rt,client); return; }
+        var protection=db.protection(s.accountId());
+        if (protection!=null && protection.active()) {
+            String reason="紧急风险保护已启用："+protection.reason();
+            db.recordRejected(s,mapper.createObjectNode().put("clientOrderId",client).put("instId",s.instId())
+                    .put("direction",s.parameters().path("direction").asText().equals("long")?"LONG":"SHORT")
+                    .put("offset","OPEN").put("type","LIMIT"),reason);
+            state(s,rt,"STOPPED","已拦截本次事件开仓。"+reason);
+            return;
+        }
         if (s.status().equals("STOPPING") || Boolean.FALSE.equals(armed())) {
             state(s,rt,"STOPPED","本事件已停止。"); return;
         }
@@ -110,8 +128,9 @@ final class BtcEventExecution {
         var book=portfolio.refresh(symbol,raw);
         portfolio.requireManaged(book,false);
         ObjectNode intent=mapper.createObjectNode().put("direction",buy?"LONG":"SHORT").put("offset","OPEN").put("type","LIMIT")
-                .put("instId",symbol).put("clientOrderId",client).put("stopPrice",stop).put("protectionId",id(s.sessionId()+"/oco"));
-        if (portfolio.conflictsWithDemoOpening(book,intent)) {state(s,rt,"STOPPED","反向仓位或委托冲突，已跳过。");return;}
+                .put("instId",symbol).put("clientOrderId",client).put("stopPrice",stop).put("protectionId",id(s.sessionId()+"/oco"))
+                .put("executionPolicy","FOK_ENTRY");
+        if (portfolio.conflictsWithOpening(book,intent)) {state(s,rt,"STOPPED","反向仓位或委托冲突，已跳过。");return;}
         BigDecimal leverage=s.parameters().path("leverage").decimalValue();
         if (gateway.isolatedLeverage(symbol).compareTo(leverage)!=0) {state(s,rt,"STOPPED","账户逐仓杠杆与事件配置不符。");return;}
         var spec=gateway.instrument(symbol);
@@ -129,6 +148,20 @@ final class BtcEventExecution {
         intent.put("entryDeadline",confirmed.plusSeconds(60).toString());
         if (tp.signum()<=0 || !timely(confirmed,clock.instant())) {state(s,rt,"STOPPED","本次入场窗口或目标价无效。");return;}
         intent.put("volume",quantity).put("price",limit).put("targetPrice",tp);
+        if (riskGate != null) {
+            state(s, rt, "RUNNING", "回踩已确认，正在核对统一风险。");
+            try {
+                riskGate.requireNewRisk(s.accountId(), raw,
+                        new QuantRiskProposal(symbol, buy ? "LONG" : "SHORT", quantity, limit, spec));
+            } catch (RuntimeException exception) {
+                String reason = exception instanceof ResponseStatusException response && response.getReason() != null
+                        ? response.getReason() : "统一风险评估不可用，已拦截新增风险。";
+                db.recordRejected(s, intent.deepCopy(), reason);
+                state(s, rt, "STOPPED", "已拦截本次事件开仓。" + reason);
+                return;
+            }
+        }
+        intent=QuantMakerOrder.rememberArrivalBook(intent,quote,s.priceTick(),clock.instant());
         db.eventUnit(s,quantity);
         db.own(s,client,clock.instant());
         var routed=portfolio.route(s,intent,book);

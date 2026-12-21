@@ -68,6 +68,18 @@ class RobustnessHttpTests(unittest.TestCase):
                 self.assertIn(b" 400 ", response.readline())
             live.start.assert_not_called()
 
+    def test_internal_routes_require_service_token_when_configured(self):
+        with patch.object(server, "SERVICE_TOKEN", "test-token"):
+            with self.assertRaises(HTTPError) as failure:
+                urlopen(f"http://127.0.0.1:{self.http.server_port}/templates", timeout=3)
+            self.assertEqual(failure.exception.code, 401)
+            request = Request(
+                f"http://127.0.0.1:{self.http.server_port}/templates",
+                headers={"X-Quant-Service-Token": "test-token"},
+            )
+            with urlopen(request, timeout=3) as response:
+                self.assertEqual(response.status, 200)
+
     def test_connection_cap_releases_slot_after_request_finishes(self):
         entered, resume, finished = Event(), Event(), Event()
 
@@ -90,7 +102,8 @@ class RobustnessHttpTests(unittest.TestCase):
                     first.sendall(b"GET /health HTTP/1.0\r\n\r\n")
                     self.assertTrue(entered.wait(3))
                     url = f"http://127.0.0.1:{http.server_port}/health"
-                    with self.assertRaises((RemoteDisconnected, ConnectionResetError)):
+                    # Windows may report WSAECONNABORTED when the full server closes this socket.
+                    with self.assertRaises((RemoteDisconnected, ConnectionResetError, ConnectionAbortedError)):
                         urlopen(url, timeout=3)
                     resume.set()
                     with first.makefile("rb") as response:

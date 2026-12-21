@@ -32,21 +32,84 @@ function fixture(canTrade = true, readOnly = false, canTradeDemo = false) {
       post() { throw new Error('Connection checks must never send a strategy or order request') },
     },
   })
-  vm.runInContext(`${script}\nglobalThis.view = { loadState, stateLoading, stateError, liveState,
+  vm.runInContext(`${script}\nglobalThis.view = { loadState, loadSummary, summaryRows, visibleSessions, selectedSessionId, sessionQuery, session, lastSync, stateLoading, stateError, liveState,
     connectionActionLabel, connectionPanelTitle, connectionPanelDescription, connectionHint, canStart,
     startStrategy, stopStrategy, confirmFlatPosition, sessions, account };`, context)
   return { view: context.view, requests, delays, document, user }
 }
 
 const unavailable = () => ({ response: { data: { detail: '账户连接暂不可用，请稍后重试。' } } })
-const unconfigured = () => ({ sessions: [], instruments: [], connection: { configured: false, connected: false }, pollSeconds: 5 })
+const unconfigured = () => ({ sessions: [], instruments: [], connection: { environment: 'DEMO', configured: false, connected: false }, pollSeconds: 5 })
+
+const summary = { sessionId: 'instance-abc', instId: 'BTC-USDT-SWAP', strategyName: '均线', bar: '4H', status: 'RUNNING' }
+const full = () => ({ ...unconfigured(), sessions: [{ ...summary, status: 'STOPPED' }],
+  connection: { environment: 'DEMO', configured: true, connected: true, posMode: 'net_mode' } })
+
+test('stored rows can be filtered and selected before the live read but never enable trading', async () => {
+  const { view, requests } = fixture()
+  const fast = view.loadSummary()
+  const slow = view.loadState()
+  assert.equal(requests[0].config.params.view, 'summary')
+  requests[0].resolve([summary])
+  await fast
+  view.selectedSessionId.value = summary.sessionId
+  for (const query of ['btc', '4h', '均线', 'abc']) {
+    view.sessionQuery.value = query
+    assert.equal(view.visibleSessions.value.length, 1)
+  }
+  assert.equal(view.session.value, undefined)
+  assert.equal(view.canStart.value, false)
+  requests[1].resolve(full())
+  await slow
+  assert.equal(view.summaryRows.value, null)
+  assert.equal(view.session.value.status, 'STOPPED')
+  assert.ok(view.lastSync.value)
+  view.sessionQuery.value = 'ETH'
+  assert.equal(view.session.value, undefined)
+  view.sessionQuery.value = ''
+  assert.equal(view.session.value.sessionId, summary.sessionId)
+})
+
+test('a late summary cannot overwrite live data or reappear after access is denied', async () => {
+  for (const denied of [false, true]) {
+    const { view, requests } = fixture()
+    const delayed = view.loadSummary()
+    const state = view.loadState()
+    if (denied) requests[1].reject({ response: { status: 403 } })
+    else requests[1].resolve(full())
+    await state
+    assert.equal(requests[0].config.signal.aborted, true)
+    requests[0].resolve([summary])
+    await delayed
+    assert.equal(view.summaryRows.value, null)
+    assert.equal(view.visibleSessions.value.length, denied ? 0 : 1)
+  }
+})
+
+test('failed live reads keep only the labelled summary and a successful retry replaces it', async () => {
+  const { view, requests } = fixture()
+  const fast = view.loadSummary()
+  requests[0].resolve([summary])
+  await fast
+  const state = view.loadState()
+  requests[1].reject(unavailable())
+  await state
+  assert.equal(view.visibleSessions.value.length, 1)
+  assert.equal(view.sessions.value.length, 0)
+  assert.equal(view.lastSync.value, '')
+  const retry = view.loadState()
+  requests[2].resolve(full())
+  await retry
+  assert.equal(view.summaryRows.value, null)
+  assert.equal(view.visibleSessions.value[0].status, 'STOPPED')
+})
 
 test('guests with demo permission read and poll the shared simulation account', async () => {
   const f = fixture(false, true, true)
   const pending = f.view.loadState()
   const session = { sessionId: 'main-strategy', status: 'RUNNING' }
   f.requests[0].resolve({ ...unconfigured(), sessions: [session],
-    connection: { configured: true, connected: true, posMode: 'net_mode' },
+    connection: { environment: 'DEMO', configured: true, connected: true, posMode: 'net_mode' },
     exchange: { account: { equity: 1234 } } })
   await pending
   assert.equal(f.view.account.value.equity, 1234)
@@ -116,13 +179,13 @@ test('a disconnected demo response backs off even when the API returned HTTP 200
   const f = fixture()
   for (const delay of [15000, 30000, 60000, 60000]) {
     const pending = f.view.loadState()
-    f.requests.at(-1).resolve({ ...unconfigured(), connection: { configured: true, connected: false, message: '模拟盘网络暂不可用。' } })
+    f.requests.at(-1).resolve({ ...unconfigured(), connection: { environment: 'DEMO', configured: true, connected: false, message: '模拟盘网络暂不可用。' } })
     await pending
     assert.equal(f.delays.at(-1), delay)
     assert.equal(f.view.canStart.value, false)
   }
   const recovered = f.view.loadState()
-  f.requests.at(-1).resolve({ ...unconfigured(), connection: { configured: true, connected: true, posMode: 'net_mode' } })
+  f.requests.at(-1).resolve({ ...unconfigured(), connection: { environment: 'DEMO', configured: true, connected: true, posMode: 'net_mode' } })
   await recovered
   assert.equal(f.delays.at(-1), 5000)
 })
@@ -146,11 +209,11 @@ test('users without explicit trading permission do not read or operate the share
 test('revoked permission clears previous account data and rejects late account snapshots', async () => {
   const f = fixture()
   const older = f.view.loadState()
-  f.view.liveState.value = { sessions: [{ sessionId: 'private' }], exchange: { account: { equity: 12345 } }, connection: { connected: true } }
+  f.view.liveState.value = { sessions: [{ sessionId: 'private' }], exchange: { account: { equity: 12345 } }, connection: { environment:'DEMO', connected: true } }
   f.user.canTrade = false
   await f.view.loadState()
   assert.equal(f.requests[0].config.signal.aborted, true)
-  f.requests[0].resolve({ sessions: [{ sessionId: 'private' }], connection: { connected: true }, exchange: { account: { equity: 12345 } } })
+  f.requests[0].resolve({ sessions: [{ sessionId: 'private' }], connection: { environment:'DEMO', connected: true }, exchange: { account: { equity: 12345 } } })
   await older
   assert.equal(f.view.liveState.value.exchange, null)
   assert.equal(f.view.liveState.value.sessions.length, 0)
@@ -159,10 +222,23 @@ test('revoked permission clears previous account data and rejects late account s
 
 test('server permission denial removes stale private data', async () => {
   const f = fixture()
-  f.view.liveState.value = { sessions: [], exchange: { account: { equity: 12345 } }, connection: { connected: true } }
+  f.view.liveState.value = { sessions: [], exchange: { account: { equity: 12345 } }, connection: { environment:'DEMO', connected: true } }
   const pending = f.view.loadState()
   f.requests[0].reject({ response: { status: 403, data: { detail: '当前账户没有模拟盘交易权限。' } } })
   await pending
   assert.equal(f.view.liveState.value.exchange, null)
   assert.match(f.view.stateError.value, /没有模拟盘交易权限/)
+})
+
+test('demo rejects real, missing and conflicting account environments before showing any balances',async()=>{
+  for (const environment of ['REAL',undefined,'DEMO']) {
+    const {view,requests}=fixture()
+    const read=view.loadState()
+    requests[0].resolve({...full(),connection:{...full().connection,environment},
+      exchange:{account:{equity:12345},connection:{environment:'REAL'}}})
+    await read
+    assert.ok(view.stateError.value)
+    assert.equal(view.account.value,undefined)
+    assert.equal(view.canStart.value,false)
+  }
 })

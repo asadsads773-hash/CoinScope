@@ -5,8 +5,10 @@ import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeMap;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Collectors;
@@ -74,6 +76,23 @@ public class TieredCandleStore {
         hot.forEach(row -> merged.merge(row.openTime(), row, (a,b) -> a.version() > b.version() ? a : b));
         return merged.values().stream().filter(row -> !serverOnly || row.source() == 1)
                 .limit(limit).map(StoredCandle::toCandle).toList();
+    }
+    public long coverage(String code, String bar, long start, long end) {
+        long id = existingInstrument(code);
+        if (id == 0) return 0;
+        int interval = interval(bar);
+        Set<Long> times = new HashSet<>(jdbc.queryForList("SELECT DISTINCT open_time FROM market_candle_hot"
+                + " WHERE instrument_id=? AND interval_id=? AND price_basis=0 AND state=2"
+                + " AND open_time>=? AND open_time<?", Long.class, id, interval, start, end));
+        times.addAll(cold.confirmedTimes(id, interval, start, end));
+        return times.size();
+    }
+    long existingInstrument(String code) {
+        Long cached = instruments.get(code);
+        if (cached != null) return cached;
+        var ids = jdbc.queryForList("SELECT instrument_id FROM market_instrument"
+                + " WHERE venue='OKX' AND external_code=?", Long.class, code);
+        return ids.isEmpty() ? 0 : ids.getFirst();
     }
     public void write(String code, String bar, List<Candle> values, int source) {
         if (values.isEmpty()) return;

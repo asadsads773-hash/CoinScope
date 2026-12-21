@@ -24,6 +24,14 @@ test('retains live and historical price bounds at different zoom levels', () => 
   }
 })
 
+test('keeps both wicks inside the plot when the live price puts either one on an axis boundary', () => {
+  const candles = [{low: 100, high: 200}]
+  for (const price of [151, 155, 159]) {
+    const bounds = chartPriceWindow(candles, {start: 0, end: 100}, price)
+    assert.ok(bounds.min <= 95 && bounds.max >= 205)
+  }
+})
+
 test('retains finite bounds for a single flat candle', () => {
   const candles = [{ low: 0, high: 0 }]
   assert.deepEqual(chartPriceWindow(candles, { start: 0, end: 100 }, 0), originalWindow(candles, { start: 0, end: 100 }, 0))

@@ -1,0 +1,4 @@
+# Retired account. Use compose.yaml for the OKX demo and real environments.
+# Keep the project name so existing local archives remain identifiable.
+name: coinscope-v12
+services: {}

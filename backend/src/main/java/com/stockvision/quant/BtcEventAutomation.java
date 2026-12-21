@@ -41,13 +41,21 @@ class BtcEventAutomation {
     }
     ObjectNode status() {
         var c = config();
-        var result = mapper.createObjectNode().put("enabled", c != null && c.enabled()).put("message", message);
+        var result = mapper.createObjectNode().put("enabled", c != null && c.enabled())
+                .put("message", message)
+                .put("managementClass", "UNMANAGED_EVENT")
+                .put("lifecycleVersionEligible", false)
+                .put("gateScope", "独立 BTC 事件路线不参与第 28 项冻结版本绑定；仍受事件配置资格、紧急保护、撤单和平仓通道约束。");
         if (scanned != null) result.put("lastScan", scanned.toString());
         if (c != null) result.put("margin",c.margin()).put("leverage",c.leverage()).put("reward",c.reward());
         return result;
     }
     @PostMapping("/api/quant/live/btc-event-automation")
     synchronized JsonNode configure(@RequestHeader("X-Paper-Account") String account, @RequestBody JsonNode input) {
+        if (input.has("lifecycleVersionId")) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "独立 BTC 事件路线不支持冻结版本绑定；如需版本绑定请使用普通模拟策略启动。");
+        }
         var margin = input.path("margin").decimalValue();
         var leverage = input.path("leverage").decimalValue();
         var reward = input.path("reward").decimalValue();

@@ -106,6 +106,44 @@ class CryptoMarketDataValidationTest {
         assertThat(candles).isEmpty();
     }
 
+    @Test
+    void identicalTimestampDuplicatesAreKeptOnce() {
+        var candles = new TreeMap<String, Candle>();
+        ArrayNode row = validRow();
+
+        CryptoMarketDataService.addCandles(candles, JSON.createArrayNode().add(row).add(row.deepCopy()));
+
+        assertThat(candles).hasSize(1);
+    }
+
+    @Test
+    void formingCandleIsPromotedWhenTheSameClosedRowArrives() {
+        var candles = new TreeMap<String, Candle>();
+        ArrayNode forming = validRow();
+        forming.set(8, JSON.getNodeFactory().textNode("0"));
+        ArrayNode closed = forming.deepCopy();
+        closed.set(8, JSON.getNodeFactory().textNode("1"));
+
+        CryptoMarketDataService.addCandles(candles, JSON.createArrayNode().add(forming).add(closed));
+
+        assertThat(candles).hasSize(1);
+        assertThat(candles.firstEntry().getValue().confirmed()).isTrue();
+    }
+
+    @Test
+    void conflictingTimestampDuplicatesAbortTheWholePage() {
+        var candles = new TreeMap<String, Candle>();
+        ArrayNode first = validRow();
+        ArrayNode conflict = first.deepCopy();
+        conflict.set(4, JSON.getNodeFactory().textNode("10.5"));
+
+        assertThatThrownBy(() -> CryptoMarketDataService.addCandles(candles,
+                JSON.createArrayNode().add(first).add(conflict)))
+                .isInstanceOfSatisfying(ResponseStatusException.class,
+                        exception -> assertThat(exception.getStatusCode()).isEqualTo(HttpStatus.BAD_GATEWAY));
+        assertThat(candles).isEmpty();
+    }
+
     @ParameterizedTest(name = "{0}")
     @MethodSource("invalidRows")
     void malformedNonemptyPageFailsBeforePublishingAnyCandle(String description, JsonNode invalid) {

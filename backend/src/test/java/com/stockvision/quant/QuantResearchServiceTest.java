@@ -159,6 +159,41 @@ class QuantResearchServiceTest {
         verifyNoInteractions(runtime);
     }
 
+    @Test void historicalFreezeUsesOnlyTheOriginalClosedWindowWithoutLiveFeeds() {
+        Instant closedAt = Instant.parse("2026-10-10T04:00:00Z");
+        when(history.prepareClosedHistory(any(), eq(closedAt))).thenAnswer(invocation -> {
+            QuantBacktestRequest request = invocation.getArgument(0);
+            return closedCandles(request.intervalMillis(), closedAt.minusMillis(request.intervalMillis()));
+        });
+
+        ObjectNode frozen = service.frozenInput(BTC, "4H", closedAt);
+
+        assertEquals(closedAt.toString(), frozen.path("observedAt").asText());
+        assertEquals(300, frozen.path("candles").size());
+        assertEquals(closedAt.minusSeconds(4 * 3600).toString(),
+                frozen.path("candles").get(299).path("datetime").asText());
+        assertEquals(300, frozen.path("pairedCandles").size());
+        assertTrue(frozen.path("orderFlow").isNull());
+        assertTrue(frozen.path("funding").isNull());
+        assertEquals("unavailable", status(frozen, "orderFlow"));
+        assertEquals("unavailable", status(frozen, "funding"));
+        assertTrue(frozen.path("dataScope").asText().contains("不引用截止时间后"));
+        verify(history, times(2)).prepareClosedHistory(any(), eq(closedAt));
+        verifyNoInteractions(flow, funding, runtime);
+    }
+
+    @Test void historicalFreezeStaysRetryableWhenTheOriginalWindowHasNotArrived() {
+        Instant closedAt = Instant.parse("2026-10-10T04:00:00Z");
+        doThrow(new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY,
+                "原收盘时间之前的 K 线尚未同步")).when(history).prepareClosedHistory(any(), eq(closedAt));
+
+        ResponseStatusException error = assertThrows(ResponseStatusException.class,
+                () -> service.frozenInput(BTC, "4H", closedAt));
+
+        assertEquals(422, error.getStatusCode().value());
+        verifyNoInteractions(flow, funding, runtime);
+    }
+
     @Test void cachedResearchIsCopiedAndExpiresAfterTwentyFiveSeconds() {
         JsonNode first = service.research(BTC, "15m"); ((ObjectNode) first).put("actualBars", -1);
         time = NOW.plusSeconds(24); assertEquals(300, service.research(BTC, "15m").path("actualBars").asInt());
@@ -198,6 +233,16 @@ class QuantResearchServiceTest {
         ObjectNode payload = mapper.createObjectNode().put("dataSource", "database"); ArrayNode rows = payload.putArray("candles");
         for (int i = 299; i >= 0; i--) rows.addObject().put("datetime", Instant.ofEpochMilli(last - i * interval).toString())
                 .put("open", 100).put("high", 101).put("low", 99).put("close", 100).put("volume", 1).put("confirmed", true);
+        return payload;
+    }
+    private ObjectNode closedCandles(long interval, Instant last) {
+        ObjectNode payload = mapper.createObjectNode().put("dataSource", "database");
+        ArrayNode rows = payload.putArray("candles");
+        for (int i = 299; i >= 0; i--) {
+            rows.addObject().put("datetime", last.minusMillis(i * interval).toString())
+                    .put("open", 100).put("high", 101).put("low", 99).put("close", 100)
+                    .put("volume", 1).put("confirmed", true);
+        }
         return payload;
     }
     private CryptoOrderFlowService.OrderFlow flow(String instrument) {

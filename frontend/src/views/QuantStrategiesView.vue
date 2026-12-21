@@ -4,7 +4,10 @@ import { useRoute } from 'vue-router'
 import AppIcon from '../components/AppIcon.vue'
 import BtcBreakoutEvents from '../components/BtcBreakoutEvents.vue'
 import QuantRobustnessPanel from '../components/QuantRobustnessPanel.vue'
-import QuantIncomePanel from '../components/QuantIncomePanel.vue'
+import QuantSafetyPanel from '../components/QuantSafetyPanel.vue'
+import QuantOrdersPanel from '../components/QuantOrdersPanel.vue'
+import QuantExecutionEvidence from '../components/QuantExecutionEvidence.vue'
+import QuantClosePreview from '../components/QuantClosePreview.vue'
 import api from '../utils/api'
 import { paperAccountHeaders } from '../utils/paperAccount'
 import { allowedQuantBars, quantBars, quantParameterGroups, quantSourceUrl, quantTemplateOrigin, quantTemplateParametersValidation, quantTemplateRetired } from '../utils/quantBacktest'
@@ -14,11 +17,14 @@ import { useWatchlistPerpetuals } from '../composables/useWatchlistPerpetuals'
 import { useStrategyResearch } from '../composables/useStrategyResearch'
 import { getCurrentUser } from '../utils/authSession'
 import { quantMarketLabels, quantPresetFitsMarket, quantPresetMarket, quantStrategyMarketLabel, quantTuningGroups, quantTuningParameters, quantTuningPreset } from '../utils/quantTuning.js'
-import { quantSelectionQuery, readQuantSelection } from '../utils/quantSelection'
+import { executionLink, reviewedDemo, quantSelectionQuery, readQuantSelection } from '../utils/quantSelection'
+import { isClosePreview, isCloseResult } from '../utils/phaseThree'
+import { validLifecycleSnapshot } from '../utils/strategyLifecycle'
 
 const route = useRoute()
 const { real } = defineProps({ real: Boolean })
 const venue = real ? '实盘' : '模拟盘'
+const expectedVenue = real ? 'REAL' : 'DEMO'
 const executionPath = real ? '/quant/real' : '/quant/live'
 const operator = computed(() => getCurrentUser()?.canTrade === true)
 const guest = computed(() => getCurrentUser()?.readOnly === true)
@@ -40,18 +46,34 @@ const selectedSessionId = ref('')
 const templateLoading = ref(true)
 const templateError = ref('')
 const stateLoading = ref(false)
+const summaryRows = ref(null)
+const lastSync = ref('')
+const syncDuration = ref('')
+const sessionQuery = ref('')
+let summaryController
 const stateAttempted = ref(false)
 const stateError = ref('')
 const actionError = ref('')
 const feedback = ref('')
 const starting = ref(false)
+const startedId = ref('')
 const stoppingId = ref('')
 const confirmingFlat = ref(false)
+const safetyState = ref({ loaded: false, newRiskAllowed: false, protection: null, risk: null })
+const safetyMounted = ref(false)
+const safetyRevision = ref(0)
+const closePreview = ref(null)
+const closeResult = ref(null)
+const closePreviewError = ref('')
 const activeTab = ref('orders')
 const recordPage = ref(1)
 const setupOpen = ref(false)
 const liveState = ref({ sessions: [], exchange: null, connection: null, instruments: [], pollSeconds: 5 })
-const form = reactive({ instId: '', bar: '15m', unitNotionalUsdt: real ? '' : 100, leverage: '' })
+const form = reactive({ instId: '', bar: '15m', unitNotionalUsdt: real ? '' : 100, leverage: '', lifecycleVersionId: '' })
+const lifecycleVersions = ref([])
+const lifecycleReady = ref(false)
+const lifecycleLoading = ref(false)
+const lifecycleError = ref('')
 const parameters = reactive({})
 const marketMode = ref('auto')
 const parameterOverride = ref('')
@@ -62,6 +84,12 @@ const currentLeverage = ref(null)
 const leverageLoading = ref(false)
 const leverageError = ref(false)
 const template = computed(() => templates.value.find(item => item.id === selectedId.value))
+const lifecycleRequired = computed(() => !real && operator.value && lifecycleReady.value)
+const observingLifecycleVersions = computed(() => !real ? lifecycleVersions.value.filter(item =>
+  item.lifecycle?.state === 'OBSERVING' && item.templateId === selectedId.value
+  && item.instId === form.instId && item.bar === form.bar) : [])
+const selectedLifecycleVersion = computed(() => observingLifecycleVersions.value
+  .find(item => item.versionId === form.lifecycleVersionId) || null)
 const retiredSelection = computed(() => quantTemplateRetired(template.value, form.instId, form.bar))
 const selectableTemplates = computed(() => templates.value.filter(item => !quantTemplateRetired(item, form.instId, form.bar)))
 const parameterGroups = computed(() => quantParameterGroups(template.value))
@@ -104,13 +132,31 @@ const selectionIsWatched = computed(() => setupInstrumentOptions.value.some(item
 const broker = computed(() => liveState.value.exchange || liveState.value.broker || {})
 const connection = computed(() => liveState.value.connection || broker.value.connection || {})
 const accountSnapshotFresh = computed(() => connection.value.connected === true && !stateError.value
-  && (!real || connection.value.environment === 'REAL'))
+  && connection.value.environment === expectedVenue)
 const account = computed(() => broker.value.account)
 const positions = computed(() => accountSnapshotFresh.value ? (broker.value.positions || []).filter(position => Number(position.volume) !== 0) : [])
 const sessions = computed(() => liveState.value.sessions || [])
+const listRows = computed(() => summaryRows.value ?? sessions.value)
+const visibleSessions = computed(() => {
+  const term = sessionQuery.value.trim().toLowerCase()
+  if (!term) return listRows.value
+  return listRows.value.filter(item => [item.strategyName, item.instId, item.bar, barLabel(item.bar), item.sessionId]
+    .some(field => String(field || '').toLowerCase().includes(term)))
+})
 const activeSessions = computed(() => sessions.value.filter(activeLiveSession))
-const session = computed(() => sessions.value.find(item => item.sessionId === selectedSessionId.value))
+const selectedVisible = computed(() => visibleSessions.value.find(item => item.sessionId === selectedSessionId.value))
+const session = computed(() => summaryRows.value ? undefined : selectedVisible.value)
 const reconciliation = computed(() => quantLiveReconciliation(session.value, accountSnapshotFresh.value))
+const transfer = computed(() => {
+  const row = session.value
+  if (!operator.value || guest.value || !row || !accountSnapshotFresh.value) return null
+  const spec = templates.value.find(t => t.id === row.templateId)
+  if (!spec || quantTemplateRetired(spec,row.instId,row.bar)) return null
+  if (!real && (!reviewedDemo(row,spec,connection.value,reconciliation.value)
+      || positions.value.some(p => p.instId === row.instId)
+      || activeSessions.value.some(s => s.instId === row.instId))) return null
+  return executionLink(row,!real)
+})
 const setupReconciliation = computed(() => quantLiveReconciliation(
   sessions.value.find(item => item.instId === form.instId), accountSnapshotFresh.value,
 ))
@@ -134,15 +180,51 @@ const waitingStops = computed(() => (session.value?.stops || []).filter(order =>
 const validation = computed(() => real && !form.leverage ? '请填写逐仓杠杆。'
   : !selectionIsWatched.value ? instrumentOptionsStatus.value || '请选择一个自选永续合约。'
   : instrumentError.value || (instrumentLoading.value ? '正在确认所选永续合约规格…' : quantLiveValidation(template.value, form, parameters, instrument.value, currentLeverage.value)))
+const safetyBlockedState = computed(() => safetyState.value.loaded === true
+  && (safetyState.value.newRiskAllowed !== true
+    || safetyState.value.protection?.active === true || safetyState.value.risk?.protection?.active === true))
+const safetySummary = computed(() => {
+  if (!safetyMounted.value) return null
+  if (!safetyState.value.loaded) {
+    return { blocked: true, title: '风险摘要读取中', detail: '读取完成前不允许启动策略；减仓和平仓入口独立保留。' }
+  }
+  const risk = safetyState.value.risk
+  const protection = safetyState.value.protection
+  const alertNote = safetyState.value.alertFailure ? ' · 告警列表同步失败（不影响风险判定）' : ''
+  if (!risk || !protection || safetyBlockedState.value) {
+    const detail = !risk
+      ? safetyState.value.riskFailure || '风险快照未知，无法确认新增风险。'
+      : !protection
+        ? safetyState.value.protectionFailure || '保护状态未知，无法确认保护开关。'
+        : risk.blockers?.[0]?.message || '统一风险门禁已阻断新增风险。'
+    return { blocked: true, title: '新增风险已阻断', detail: `${detail}${alertNote}` }
+  }
+  return {
+    blocked: false,
+    title: '允许按规则新增风险',
+    detail: `总敞口 ${format(risk.exposure.grossRiskUsdt)} USDT · 预算剩余 ${format(risk.budget.remainingUsdt)} USDT · 可用资金 ${format(risk.account.available)} USDT${alertNote}`,
+  }
+})
 const netMode = computed(() => connection.value.posMode === 'net_mode' || connection.value.posMode === 'net')
+const hedgeMode = computed(() => !real && connection.value.environment === 'DEMO' && connection.value.posMode === 'long_short_mode')
+const supportedMode = computed(() => netMode.value || hedgeMode.value)
 const connectionHint = computed(() => {
   if (!tradingAllowed.value) return `当前账户没有${venue}交易权限。行情研究和策略验证仍可使用。`
+  if (safetyMounted.value && !safetyState.value.loaded) return '正在读取风险与保护状态；完成前不允许启动策略。'
+  if (safetyState.value.loaded && safetyState.value.protection?.active === true) return `紧急风险保护已启用：${safetyState.value.protection.reason || '等待人工恢复'}。只允许减仓和平仓。`
+  if (safetyState.value.loaded && safetyState.value.newRiskAllowed !== true) return '风险监控存在未知或阻断项，新增风险已停止；减仓和平仓仍可用。'
   if (stateError.value) return '账户状态暂未更新，请重试连接后启动。'
+  if (typeof connection.value.configured !== 'boolean') return '正在读取账户状态…'
   if (!connection.value.configured) return `先连接 OKX ${venue}，账户就绪后即可启动策略。`
   if (!accountSnapshotFresh.value) return connection.value.message || `${venue}尚未连接，请检查服务端配置后重试。`
   if (real && !connection.value.tradePermission) return '实盘 API 缺少交易权限。'
   if (real ? String(connection.value.acctLv) !== '2' : connection.value.acctLv && !['2', '3'].includes(connection.value.acctLv)) return `请在 OKX ${venue}选择支持逐仓永续的账户模式。`
-  if (!netMode.value) return `账户需使用单向持仓模式（net），请在 OKX ${venue}调整后重试连接。`
+  if (!supportedMode.value) return `账户需使用单向持仓模式（net），请在 OKX ${venue}调整后重试连接。`
+  if (hedgeMode.value && form.leverage && Number(form.leverage) !== currentLeverage.value) return '双向模式沿用交易所杠杆，请将杠杆留空。'
+  if (!real && operator.value && lifecycleLoading.value) return '正在读取模拟策略冻结版本；完成前不允许启动策略。'
+  if (lifecycleRequired.value && lifecycleError.value) return `冻结版本列表暂不可用：${lifecycleError.value}。版本服务异常时禁止启动新受管模拟实例。`
+  if (lifecycleRequired.value && !observingLifecycleVersions.value.length) return '当前策略、合约和周期没有处于“模拟观察”的冻结版本，禁止启动新受管模拟实例。'
+  if (lifecycleRequired.value && !selectedLifecycleVersion.value) return '请选择处于“模拟观察”的冻结策略版本；启动后展示版本 ID 与绑定结果。'
   if (setupHasActiveSessions.value) return real ? '该合约已有运行中的策略。' : '该合约和周期已有同一模板的模拟实例。'
   if (setupHasManagedPosition.value && setupReconciliation.value.status === 'MATCHED') return '所选策略还有未平的留仓。'
   return ''
@@ -162,8 +244,15 @@ const connectionPanelDescription = computed(() => !tradingAllowed.value
   ? stateError.value || '正在确认账户连接状态；公开行情和策略稳健性验证可独立使用。'
   : connection.value.configured ? connectionHint.value
   : guest.value ? '请联系主账号配置共享模拟盘连接。' : `在服务端配置${venue} API，随后在这里读取账户并启动策略。`)
-const canStart = computed(() => tradingAllowed.value && !starting.value && !stoppingId.value && !confirmingFlat.value && !templateLoading.value && !templateError.value && !presetImportError.value && !validation.value && !connectionHint.value && setupReconciliation.value.status !== 'EXTERNAL_CHANGE')
-const setupCommand = 'docker compose up -d --force-recreate backend'
+const canStart = computed(() => tradingAllowed.value && !(safetyMounted.value && !safetyState.value.loaded)
+  && !safetyBlockedState.value && !closePreview.value && !starting.value
+  && !stoppingId.value && !confirmingFlat.value && !templateLoading.value && !templateError.value && !presetImportError.value
+  && !validation.value && !connectionHint.value && setupReconciliation.value.status !== 'EXTERNAL_CHANGE')
+function jumpToSection(id) {
+  const section = document.getElementById(id)
+  section?.focus({ preventScroll: true })
+  section?.scrollIntoView({ block: 'start' })
+}
 let disposed = false
 let pollTimer
 let stateController
@@ -181,9 +270,11 @@ watch(template, current => {
 }, { flush: 'sync' })
 watch([template, () => form.instId, () => form.bar, marketMode], () => {
   restoreParameters()
+  startedId.value = ''
+  feedback.value = ''
   actionError.value = ''
 }, { flush: 'sync' })
-watch([selectedId, () => form.instId, () => form.bar], () => { presetImportError.value = '' })
+watch([selectedId, () => form.instId, () => form.bar], () => { presetImportError.value = '' }, { flush: 'sync' })
 watch(selectedMarket, () => {
   if (!parameterOverride.value && !starting.value) restoreParameters()
 })
@@ -194,7 +285,7 @@ watch([instrumentOptions, requestedPreset], () => {
   if (form.instId && !items.some(item => item.instId === form.instId)) form.instId = ''
 }, { flush: 'sync' })
 watch([requestedPreset, templateLoading], ([preset, loading]) => {
-  presetImportError.value = ''
+  presetImportError.value = !preset && route.query?.templateId != null ? '导入的策略参数无效，请返回来源页面重新选择。' : ''
   if (preset && !loading && !templateError.value) applyResearchSelection(preset)
 }, { immediate: true })
 watch(() => form.instId, () => {
@@ -203,7 +294,12 @@ watch(() => form.instId, () => {
   void loadInstrument()
   void loadLeverage()
 }, { immediate: true })
-watch(tradingAllowed, () => { void loadState(); void loadLeverage() })
+watch(tradingAllowed, () => { void loadSummary(); void loadState(); void loadLeverage() })
+watch(observingLifecycleVersions, list => {
+  if (form.lifecycleVersionId && !list.some(item => item.versionId === form.lifecycleVersionId)) {
+    form.lifecycleVersionId = ''
+  }
+})
 
 function format(value, decimals = 2) {
   if (value === null || value === undefined || value === '' || !Number.isFinite(Number(value))) return '—'
@@ -269,7 +365,7 @@ function applyResearchSelection(preset) {
   setupOpen.value = true
 }
 function candidateLink(selection) {
-  return { name: 'quant-candidates', query: quantSelectionQuery(selection) }
+  return { name: 'quant-research', query: { ...quantSelectionQuery(selection), tab: 'candidates' }, hash: '#candidate-settings' }
 }
 function stopPolling() { window.clearTimeout(pollTimer); pollTimer = undefined }
 function retryConnection() { retryInstruments(); void loadSharedWatchlist(); void loadInstrument(); void loadState(); void loadLeverage() }
@@ -350,12 +446,61 @@ async function loadTemplates() {
     if (!disposed && error?.code !== 'ERR_CANCELED') templateError.value = readableError(error, '策略模板暂未读取成功，请重试。')
   } finally { if (!disposed) templateLoading.value = false }
 }
+async function loadLifecycleVersions() {
+  if (real || !operator.value) return
+  lifecycleLoading.value = true
+  lifecycleError.value = ''
+  try {
+    const { data } = await api.get('/quant/research/lifecycle', { params: { limit: 200 } })
+    if (!validLifecycleSnapshot(data)) throw new Error('冻结策略版本响应未通过完整性与权限边界校验。')
+    lifecycleVersions.value = Array.isArray(data.versions) ? data.versions : []
+  } catch (error) {
+    lifecycleVersions.value = []
+    lifecycleError.value = readableError(error, '策略生命周期服务不可用')
+  } finally {
+    lifecycleReady.value = true
+    lifecycleLoading.value = false
+  }
+}
+function clearSummary() {
+  summaryController?.abort()
+  summaryController = undefined
+  summaryRows.value = null
+}
+async function loadSummary() {
+  clearSummary()
+  if (!tradingAllowed.value || disposed || sessions.value.length) return
+  const controller = new AbortController()
+  summaryController = controller
+  try {
+    const { data } = await api.get(`${executionPath}/state`, {
+      params: { view: 'summary' }, headers: paperAccountHeaders(), signal: controller.signal, timeout: 6000,
+    })
+    if (controller.signal.aborted || disposed || !tradingAllowed.value || !Array.isArray(data)) return
+    summaryRows.value = data.filter(item => item?.sessionId && item.instId && item.status)
+  } catch { /* The full account read runs independently. */ }
+}
+function clearAccount() {
+  clearSummary()
+  liveState.value = { sessions: [], exchange: null, connection: null, instruments: [], pollSeconds: 5 }
+  safetyState.value = { loaded: false, newRiskAllowed: false, protection: null, risk: null }
+  closePreview.value = null
+  closeResult.value = null
+  closePreviewError.value = ''
+  selectedSessionId.value = ''
+  sessionQuery.value = ''
+  lastSync.value = ''
+  syncDuration.value = ''
+  feedback.value = ''
+  actionError.value = ''
+}
 async function loadState() {
+  if (disposed || (starting.value && tradingAllowed.value)) return
   stopPolling()
   stateController?.abort()
   const sequence = ++readSequence
   if (!tradingAllowed.value) {
-    liveState.value = { sessions: [], exchange: null, connection: null, instruments: [], pollSeconds: 5 }
+    clearAccount()
     stateAttempted.value = true
     stateLoading.value = false
     stateError.value = ''
@@ -363,11 +508,24 @@ async function loadState() {
   }
   stateController = new AbortController()
   stateLoading.value = true
+  const startedAt = Date.now()
   try {
     const response = await api.get(`${executionPath}/state`, { headers: paperAccountHeaders(), signal: stateController.signal, timeout: real ? 90000 : 30000 })
     if (disposed || sequence !== readSequence) return
-    if (!Array.isArray(response.data?.sessions) || !response.data?.connection || (real && response.data.connection.environment !== 'REAL')) throw new Error('实时策略状态响应不完整，请重试连接。')
+    if (!Array.isArray(response.data?.sessions) || !response.data?.connection) throw new Error('实时策略状态响应不完整，请重试连接。')
+    const { connection: status, exchange, broker } = response.data
+    if (status.environment !== expectedVenue ||
+        [exchange,broker].some(value => value?.connection && value.connection.environment !== expectedVenue)) {
+      clearAccount()
+      throw new Error('账户环境校验失败，已清除旧状态。')
+    }
+    clearSummary()
     liveState.value = response.data
+    if (response.data.connection.connected === true) {
+      const finishedAt = Date.now()
+      lastSync.value = new Date(finishedAt).toLocaleTimeString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false })
+      syncDuration.value = ((finishedAt - startedAt) / 1000).toFixed(1)
+    }
     // Existing state responses already contain validated contract metadata.
     if (instruments.value.some(item => item.instId === form.instId)) instrumentError.value = ''
     stateError.value = ''
@@ -375,7 +533,7 @@ async function loadState() {
     if (!sessions.value.some(item => item.sessionId === selectedSessionId.value)) selectedSessionId.value = activeSessions.value[0]?.sessionId || sessions.value[0]?.sessionId || ''
   } catch (error) {
     if (!disposed && sequence === readSequence && error?.code !== 'ERR_CANCELED') {
-      if (error?.response?.status === 403) liveState.value = { sessions: [], exchange: null, connection: null, instruments: [], pollSeconds: 5 }
+      if ([401, 403].includes(error?.response?.status)) clearAccount()
       stateFailures = Math.min(stateFailures + 1, 4)
       stateError.value = readableError(error, `${venue}状态暂未更新，请重试连接。`)
     }
@@ -383,31 +541,62 @@ async function loadState() {
     if (!disposed && sequence === readSequence) { stateAttempted.value = true; stateLoading.value = false; schedulePoll() }
   }
 }
+function blockImplicitStart(event) {
+  if (event.target.tagName === 'INPUT' && !event.isComposing) event.preventDefault()
+}
 async function startStrategy() {
   if (!canStart.value) return
   const payload = quantLivePayload(template.value, form, parameters, instrument.value)
+  if (!real && selectedLifecycleVersion.value) {
+    payload.lifecycleVersionId = selectedLifecycleVersion.value.versionId
+  }
   if (real && !window.confirm(`启动 ${payload.instId} 实盘策略「${template.value.name}」？周期 ${barLabel(payload.bar)}，单位名义金额 ${payload.unitNotionalUsdt} USDT，逐仓 ${payload.leverage} 倍。`)) return
   if (real) payload.confirmReal = true
+  stopPolling()
+  ++readSequence
+  stateController?.abort()
+  stateLoading.value = false
+  const selection = selectedSessionId.value
   starting.value = true
+  startedId.value = ''
   actionError.value = ''
   feedback.value = ''
   try {
     const response = await api.post(`${executionPath}/sessions`, payload, { headers: paperAccountHeaders(), timeout: 180000 })
-    if (disposed) return
-    selectedSessionId.value = response.data.sessionId
-    feedback.value = payload.leverage == null ? `策略已启动，委托与成交将同步到 OKX ${venue}。`
-      : `策略已启动，OKX 已确认逐仓杠杆为 ${payload.leverage} 倍。`
-    activeTab.value = 'logs'
-    await loadState()
+    if (disposed || !tradingAllowed.value) return
+    const created = response.data
+    if (!created?.sessionId || created.status !== 'RUNNING' || created.instId !== payload.instId
+        || created.templateId !== payload.templateId || created.bar !== payload.bar) {
+      throw new Error('启动回执不完整，正在重新核对运行列表，请勿重复提交。')
+    }
+    if (payload.lifecycleVersionId && (created.lifecycleVersionId !== payload.lifecycleVersionId
+        || created.lifecycleBindingStatus !== 'BOUND')) {
+      throw new Error('启动回执未确认冻结版本绑定，正在核对运行列表，请勿重复提交。')
+    }
+    liveState.value = { ...liveState.value, sessions: [created, ...sessions.value.filter(item => item.sessionId !== created.sessionId)] }
+    if (selectedSessionId.value === selection) {
+      sessionQuery.value = ''
+      selectedSessionId.value = created.sessionId
+      activeTab.value = 'logs'
+    }
+    startedId.value = created.sessionId
+    const binding = created.lifecycleVersionId
+      ? ` 冻结版本 ${created.lifecycleVersionId} · 绑定 ${created.lifecycleBindingStatus}${created.lifecycleGateMessage ? ' · ' + created.lifecycleGateMessage : ''}。`
+      : ''
+    feedback.value = `${created.instId} · ${created.strategyName} 已启动。${payload.leverage == null ? '' : '逐仓杠杆 ' + payload.leverage + ' 倍。'}${binding}`
   } catch (error) {
     if (!disposed) {
       actionError.value = readableError(error, '策略启动未确认，请先刷新运行列表，确认状态后重试。')
-      if (error?.response?.status === 409) await loadState()
+      if (!error.response || error.response.status >= 500 || error.response.status === 409) {
+        stateError.value = '正在核对最新账户状态，请勿重复提交。'
+      }
     }
   }
   finally {
     if (!disposed) {
       starting.value = false
+      safetyRevision.value++
+      void loadState()
       if (payload.leverage != null) void loadLeverage()
     }
   }
@@ -417,6 +606,7 @@ async function confirmFlatPosition(current = null) {
   if (!tradingAllowed.value || !check.canConfirmFlat || confirmingFlat.value || starting.value || stoppingId.value) return
   const symbol = current?.instId || form.instId
   if (real && !window.confirm(`确认 ${symbol} 已空仓，并归档旧实盘策略仓位记录？`)) return
+  startedId.value = ''
   confirmingFlat.value = true
   actionError.value = ''
   feedback.value = ''
@@ -424,6 +614,7 @@ async function confirmFlatPosition(current = null) {
     const response = await api.post(`${executionPath}/reconciliation/${encodeURIComponent(symbol)}/confirm-flat`, {}, { headers: paperAccountHeaders(), timeout: 30000 })
     if (disposed) return
     feedback.value = response.data?.message || `${symbol} 已确认空仓，历史成交已归档。`
+    safetyRevision.value++
     await loadState()
   } catch (error) {
     if (!disposed) {
@@ -432,68 +623,160 @@ async function confirmFlatPosition(current = null) {
     }
   } finally { if (!disposed) confirmingFlat.value = false }
 }
+const closeTargets = computed(() => sessions.value.filter(item =>
+  !['STOPPING', 'FLATTENING'].includes(item.status)
+  && (activeLiveSession(item) || Number(item.reconciliation?.sessionManagedNetContracts))))
+const canCloseBatch = computed(() => tradingAllowed.value && accountSnapshotFresh.value && supportedMode.value
+  && !summaryRows.value && !starting.value && !stoppingId.value && !confirmingFlat.value && closeTargets.value.length > 0)
+function handleSafetyState(state) {
+  if (disposed || !tradingAllowed.value) return
+  safetyState.value = state
+}
+function handleSafetyRefresh() {
+  safetyRevision.value++
+  void loadState()
+}
+async function closeBatch() {
+  if (!canCloseBatch.value) return
+  return previewClose(closeTargets.value.slice(0, 100).map(item => item.sessionId))
+}
+async function previewClose(sessionIds) {
+  if (!tradingAllowed.value || !Array.isArray(sessionIds) || !sessionIds.length || stoppingId.value || starting.value || confirmingFlat.value) return
+  stoppingId.value = 'preview'
+  startedId.value = feedback.value = actionError.value = ''
+  closePreview.value = null
+  closeResult.value = null
+  closePreviewError.value = ''
+  try {
+    const { data } = await api.post(`${executionPath}/sessions/close-batch/preview`, {
+      sessionIds,
+    }, { headers: paperAccountHeaders(), timeout: 60000 })
+    if (disposed) return
+    if (!isClosePreview(data, real, getCurrentUser()?.accountId, sessionIds)) throw new Error('Invalid close preview')
+    closePreview.value = data
+  } catch (error) {
+    if (!disposed) actionError.value = readableError(error, '平仓预览失败，未提交任何策略或交易所平仓请求。')
+  } finally {
+    if (!disposed) stoppingId.value = ''
+  }
+}
+async function confirmCloseBatch() {
+  const preview = closePreview.value
+  if (!preview || stoppingId.value || !tradingAllowed.value) return
+  stoppingId.value = 'batch'
+  actionError.value = feedback.value = closePreviewError.value = ''
+  try {
+    const { data } = await api.post(`${executionPath}/sessions/close-batch`, {
+      previewId: preview.previewId,
+      sessionIds: Array.isArray(preview.selected) ? preview.selected : preview.items.map(item => item.sessionId),
+      confirmClose: true,
+      confirmReal: real,
+    }, { headers: paperAccountHeaders(), timeout: 90000 })
+    if (disposed) return
+    if (!isCloseResult(data, real)) throw new Error('Invalid close result')
+    closeResult.value = data
+    closePreview.value = null
+    const pending = data.items.filter(item => String(item.status).toUpperCase() !== 'ACCEPTED')
+      .map(item => `${shortSessionId(item.sessionId)} ${item.reason || '待核对'}`)
+    const message = `已受理 ${data.accepted.length} 个实例，已核实成交 ${data.filled.length} 项；受理不等于成交，平仓结果以交易所回执和仓位核对为准。`
+    if (pending.length) actionError.value = message + '未确认或拒绝：' + pending.join('、')
+    else feedback.value = message
+  } catch (error) {
+    if (!disposed) closePreviewError.value = readableError(error, '平仓执行结果未确认；预览仍保留，请刷新策略和交易所仓位后核对，避免重复操作。')
+  } finally {
+    if (!disposed) {
+      safetyRevision.value++
+      try { await loadState() } finally { stoppingId.value = '' }
+    }
+  }
+}
+function cancelCloseReview() {
+  if (stoppingId.value === 'batch') return
+  closePreview.value = null
+  closeResult.value = null
+  closePreviewError.value = ''
+}
 async function stopStrategy(current) {
   if (!tradingAllowed.value || !current || stoppingId.value || starting.value || confirmingFlat.value
     || (!activeLiveSession(current) && !Number(current.reconciliation?.sessionManagedNetContracts))) return
   if (['STOPPING', 'FLATTENING'].includes(current.status)) return
-  if (real && !window.confirm(`停止 ${current.instId} 实盘策略并平掉该实例的真实持仓？`)) return
-  stoppingId.value = current.sessionId
-  actionError.value = ''
-  feedback.value = ''
-  try {
-    const response = await api.post(`${executionPath}/sessions/${encodeURIComponent(current.sessionId)}/stop-and-close`, real ? { confirmReal: true } : {}, { headers: paperAccountHeaders(), timeout: 60000 })
-    if (disposed) return
-    if (response.data?.sessionId === current.sessionId) {
-      liveState.value = {
-        ...liveState.value,
-        sessions: sessions.value.map(item => item.sessionId === current.sessionId ? { ...item, ...response.data } : item),
-      }
-    }
-    feedback.value = response.data?.message || '已提交停止并平仓，等待交易所核对。'
-    await loadState()
-  } catch (error) { if (!disposed) actionError.value = readableError(error, '停止操作未确认，请刷新状态后重试。') }
-  finally { if (!disposed) stoppingId.value = '' }
+  return previewClose([current.sessionId])
 }
 function onVisibilityChange() {
   if (document.visibilityState === 'hidden') { stopPolling(); stateController?.abort() }
   else void loadState()
 }
 onMounted(() => {
+  safetyMounted.value = true
   void loadTemplates()
+  void loadLifecycleVersions()
   void loadSharedWatchlist()
+  void loadSummary()
   void loadState()
   document.addEventListener('visibilitychange', onVisibilityChange)
 })
-onBeforeUnmount(() => { disposed = true; stopPolling(); metadataController?.abort(); instrumentController?.abort(); leverageController?.abort(); sharedWatchlistController?.abort(); stateController?.abort(); document.removeEventListener('visibilitychange', onVisibilityChange) })
+onBeforeUnmount(() => { disposed = true; clearSummary(); stopPolling(); metadataController?.abort(); instrumentController?.abort(); leverageController?.abort(); sharedWatchlistController?.abort(); stateController?.abort(); document.removeEventListener('visibilitychange', onVisibilityChange) })
 </script>
 
 <template>
   <div class="quant-page quant-live-page page-stack">
     <header class="terminal-page-head quant-page-head">
       <div><h1>{{ venue }}量化</h1><p v-if="guest">操作会作用于主账号的共享模拟盘。</p></div>
-      <div class="quant-live-heading-actions"><RouterLink class="outline-action" :to="{ name: 'quant-candidates' }"><AppIcon name="chart" />候选策略</RouterLink><span :class="['quant-connection-badge', { connected: accountSnapshotFresh, 'real-venue': real }]">OKX {{ real ? '实盘（真钱）' : '模拟盘' }}</span><button class="outline-action" type="button" :disabled="!tradingAllowed || stateLoading || instrumentLoading" @click="retryConnection"><AppIcon name="wallet" />{{ connectionActionLabel }}</button></div>
+      <div class="quant-live-heading-actions"><RouterLink class="outline-action" :to="{ name: 'quant-research', query: { tab: 'candidates' } }"><AppIcon name="chart" />候选策略</RouterLink><span :class="['quant-connection-badge', { connected: accountSnapshotFresh, 'real-venue': real }]">OKX {{ real ? '实盘（真钱）' : '模拟盘' }}</span><button class="outline-action" type="button" :disabled="!tradingAllowed || starting || stateLoading || instrumentLoading" @click="retryConnection"><AppIcon name="wallet" />{{ connectionActionLabel }}</button></div>
     </header>
 
+    <div class="panel execution-bridge">
+      <strong>{{ real ? '实盘自动交易 · 单独确认' : '模拟自动交易 · 独立执行' }}</strong>
+      <RouterLink class="outline-action" to="/quant-research?tab=candidates#candidate-settings">候选复测</RouterLink>
+      <RouterLink v-if="tradingAllowed" class="outline-action" :to="{name:'income',query:{env:real?'real':'demo'}}">查看收益分析</RouterLink>
+      <p>确认启动后由服务器按策略信号自动交易。跨盘只填入模板和参数，不复制订单、仓位、金额或杠杆。</p>
+    </div>
+    <nav class="strategy-jumps" aria-label="策略页快捷定位">
+      <button type="button" class="outline-action" @click="jumpToSection('strategy-instances')">策略实例{{ listRows.length ? ' · ' + listRows.length : '' }}</button>
+      <button type="button" class="outline-action" @click="jumpToSection('strategy-setup')">创建策略</button>
+    </nav>
+    <QuantSafetyPanel v-if="tradingAllowed" :real="real" :can-operate="tradingAllowed" :refresh-token="safetyRevision"
+      @state="handleSafetyState" @refresh="handleSafetyRefresh" />
+    <div v-if="safetySummary" :class="['panel', 'quant-risk-summary', { blocked: safetySummary.blocked }]" role="status">
+      <strong>{{ safetySummary.title }}</strong>
+      <span>{{ safetySummary.detail }}</span>
+    </div>
+    <section v-if="tradingAllowed" class="panel close-controls" aria-label="策略平仓">
+      <div>
+        <strong>{{ accountSnapshotFresh ? (hedgeMode ? '模拟盘双向持仓 · 多空独立对账' : netMode ? '单向净仓 · 拦截反向开仓' : '持仓模式不支持策略交易') : '等待交易所同步' }}</strong>
+        <p>包含筛选隐藏的策略。先停策略并撤销其挂单，再只减仓平仓。手动仓位不接管，账本冲突时暂停并核对。</p>
+      </div>
+            <button v-if="tradingAllowed" type="button" class="quant-stop-button" :disabled="!canCloseBatch || Boolean(closePreview)" @click="closeBatch">
+              {{ stoppingId === 'preview' ? '正在生成预览…' : closeTargets.length > 100 ? '预览平仓前 100 个策略' : '预览一键平仓' }}
+            <span v-if="accountSnapshotFresh && !summaryRows && !stoppingId">（{{ Math.min(closeTargets.length,100) }}）</span></button>
+    </section>
+    <QuantClosePreview v-if="closePreview || closeResult" :preview="closePreview" :result="closeResult" :real="real"
+      :busy="stoppingId === 'batch'" :error="closePreviewError" @confirm="confirmCloseBatch" @cancel="cancelCloseReview" />
+        <div v-if="actionError" class="quant-notice quant-error" role="alert"><AppIcon name="help" /><span>{{ actionError }}</span><button type="button" class="text-action" aria-label="关闭操作错误" @click="actionError = ''"><AppIcon name="close" /></button></div>
+        <div v-else-if="feedback" class="quant-notice quant-progress" role="status"><AppIcon name="command" /><span>{{ feedback }}</span><button class="text-action" aria-label="关闭操作提示" @click="feedback = ''"><AppIcon name="close" /></button></div>
     <BtcBreakoutEvents v-if="!real" compact />
 
     <div v-if="stateError" class="quant-notice quant-error" role="alert"><AppIcon name="help" /><span>{{ stateError }}</span><button class="text-action" :disabled="stateLoading" @click="retryConnection">重新读取</button></div>
-    <section v-if="!connection.configured || !accountSnapshotFresh || !netMode || (real && connectionHint && !connection.tradePermission)" class="panel quant-connection-panel" :aria-label="`${venue}连接`">
-      <div class="quant-connection-heading"><span class="quant-connection-icon"><AppIcon name="wallet" /></span><div><h2>{{ connectionPanelTitle }}</h2><p>{{ connectionPanelDescription }}</p></div><button v-if="operator && !real" type="button" class="text-action" :aria-expanded="setupOpen" @click="setupOpen = !setupOpen">{{ setupOpen ? '收起配置步骤' : '查看配置步骤' }}<AppIcon :name="setupOpen ? 'arrowUp' : 'arrowDown'" /></button></div>
-      <div v-if="operator && !real && setupOpen" class="quant-setup-steps"><p>在 OKX 的「模拟交易」中创建 API，授予读取和交易权限，并将以下变量写入项目本地的 <code>.env</code> 文件：</p><pre>OKX_DEMO_API_KEY=你的模拟盘 API Key
-OKX_DEMO_SECRET_KEY=你的模拟盘 Secret Key
-OKX_DEMO_PASSPHRASE=你的模拟盘 Passphrase</pre><p>保存后在项目目录执行：</p><pre>{{ setupCommand }}</pre><p>然后点击「重试连接」。账户持仓模式选择「单向持仓（net）」。密钥只保存在服务端本地配置。</p></div>
+    <section v-if="!connection.configured || !accountSnapshotFresh || !supportedMode || (real && connectionHint && !connection.tradePermission)" class="panel quant-connection-panel" :aria-label="`${venue}连接`">
+      <div class="quant-connection-heading"><span class="quant-connection-icon"><AppIcon name="wallet" /></span><div><h2>{{ connectionPanelTitle }}</h2><p>{{ connectionPanelDescription }}</p></div><button v-if="operator && !real && connection.configured === false" type="button" class="text-action" :aria-expanded="setupOpen" @click="setupOpen = !setupOpen">{{ setupOpen ? '收起配置步骤' : '查看配置步骤' }}<AppIcon :name="setupOpen ? 'arrowUp' : 'arrowDown'" /></button></div>
+      <div v-if="operator && !real && connection.configured === false && setupOpen" class="quant-setup-steps">
+        <p>在 OKX 模拟交易中创建具备读取和交易权限的 API，保存到「OKX 凭证」的模拟盘配置后返回此页刷新。</p>
+        <RouterLink class="outline-action" to="/system/okx">管理 OKX 凭证</RouterLink>
+      </div>
     </section>
 
     <section class="quant-metrics panel" :aria-label="`OKX ${venue}账户概况`">
       <div class="quant-metric"><span>账户权益 <small>USDT</small></span><strong>{{ accountSnapshotFresh ? format(account?.equity) : '—' }}</strong><small>OKX {{ venue }}账户</small></div>
       <div class="quant-metric"><span>可用资金 <small>USDT</small></span><strong>{{ accountSnapshotFresh ? format(account?.available) : '—' }}</strong><small>冻结 {{ accountSnapshotFresh ? format(account?.frozen) : '—' }}</small></div>
-      <div class="quant-metric"><span>浮动盈亏 <small>USDT</small></span><strong :class="tone(accountSnapshotFresh ? account?.unrealizedPnl : null)">{{ accountSnapshotFresh ? signed(account?.unrealizedPnl) : '—' }}</strong><small>{{ accountSnapshotFresh ? `${positions.length} 个持仓品种` : '等待账户连接' }}</small></div>
-      <div class="quant-metric"><span>活动策略实例</span><strong>{{ activeSessions.length }}<small>个</small></strong><small>待核对时暂停新交易</small></div>
+      <div class="quant-metric"><span>浮动盈亏 <small>USDT</small></span><strong :class="tone(accountSnapshotFresh ? account?.unrealizedPnl : null)">{{ accountSnapshotFresh ? signed(account?.unrealizedPnl) : '—' }}</strong><small>{{ accountSnapshotFresh ? `${positions.length} 条持仓` : '等待账户连接' }}</small></div>
+      <div class="quant-metric"><span>活动策略实例</span><strong>{{ accountSnapshotFresh ? activeSessions.length : '—' }}<small v-if="accountSnapshotFresh">个</small></strong><small>待核对时暂停新交易</small></div>
     </section>
+    <QuantOrdersPanel v-if="tradingAllowed" :real="real" :can-operate="tradingAllowed" :refresh-token="safetyRevision" />
+
 
     <div v-if="templateError" class="quant-notice quant-error" role="alert"><AppIcon name="help" /><span>{{ templateError }}</span><button class="text-action" :disabled="templateLoading" @click="loadTemplates">重新读取模板</button></div>
     <div class="quant-workbench">
-      <form id="strategy-setup" class="panel quant-settings" @submit.prevent="startStrategy" :aria-busy="starting">
+      <form id="strategy-setup" tabindex="-1" class="panel quant-settings" novalidate @keydown.enter="blockImplicitStart" @submit.prevent="startStrategy" :aria-busy="starting">
         <fieldset :disabled="starting || templateLoading || Boolean(templateError)">
           <div class="quant-setting-heading"><div><h2>创建实时策略</h2></div><span class="quant-template-count">{{ selectableTemplates.length || '—' }} 个模板</span></div>
           <p v-if="presetImportError" class="negative quant-field-hint" role="alert">{{ presetImportError }}</p>
@@ -506,8 +789,13 @@ OKX_DEMO_PASSPHRASE=你的模拟盘 Passphrase</pre><p>保存后在项目目录�
           <div class="quant-section-label">交易品种与数量</div>
           <div class="quant-fields quant-fields-two"><label class="quant-field"><span>永续合约</span><select v-model="form.instId" aria-label="永续合约" :disabled="!setupInstrumentOptions.length"><option disabled value="">请选择自选合约</option><option v-for="item in setupInstrumentOptions" :key="item.instId" :value="item.instId">{{ item.label }}</option></select></label><label class="quant-field"><span>信号 K 线周期</span><select v-model="form.bar"><option v-for="bar in bars" :key="bar.value" :value="bar.value" :disabled="quantTemplateRetired(template, form.instId, bar.value)">{{ bar.label }}</option></select></label></div>
           <p v-if="instrumentOptionsStatus && !selectionIsWatched" role="status">{{ instrumentOptionsStatus }} <button v-if="instrumentOptionsUnavailable" type="button" class="outline-action" @click="retryInstruments">重试</button><RouterLink v-else-if="!guest && !market.watchlistSyncing && !instrumentOptions.length" :to="{ name: 'watchlist' }">管理自选</RouterLink></p>
-          <p v-if="!real && form.instId && activeSessions.some(item => item.instId === form.instId)" class="quant-field-hint">同合约的模拟策略共用净仓与逐仓杠杆，遇到反向开仓会跳过该信号。</p>
+          <p v-if="hedgeMode" class="quant-field-hint">同一合约可通过不同策略实例分别持多、持空。每个实例只平自己的仓位。多空逐仓杠杆须一致，沿用 OKX 当前倍数。</p>
+          <p v-else-if="!real && netMode && form.instId && activeSessions.some(item => item.instId === form.instId)" class="quant-field-hint">同合约的模拟策略共用净仓与逐仓杠杆，遇到反向开仓会跳过该信号。</p>
           <p v-if="real" class="quant-field-hint">同一合约同时运行一个实盘策略。账户净仓与策略持仓分别核对。</p>
+          <label v-if="!real && operator" class="quant-field quant-full-field"><span>模拟策略冻结版本<small>仅列出处于模拟观察且模板/合约/周期匹配的版本</small></span><select v-model="form.lifecycleVersionId" aria-label="模拟策略冻结版本" :disabled="lifecycleLoading"><option value="">{{ lifecycleLoading ? '正在读取冻结版本…' : '请选择处于模拟观察的冻结版本' }}</option><option v-for="item in observingLifecycleVersions" :key="item.versionId" :value="item.versionId">{{ item.displayName }} · v{{ item.versionNo }} · 版本 {{ item.versionId }} · 摘要 {{ item.contentDigest.slice(0, 12) }}…</option></select></label>
+          <p v-if="!real && operator" class="quant-field-hint">启动后返回冻结版本 ID、绑定结果与门禁消息；后端还会再次核验完整参数摘要与 OKX 模拟账户。 <button type="button" class="text-action" :disabled="lifecycleLoading" @click="loadLifecycleVersions">刷新冻结版本</button></p>
+          <p v-if="lifecycleRequired && lifecycleError" class="quant-field-hint negative" role="alert">冻结版本列表不可用：{{ lifecycleError }}。版本服务异常时禁止启动新受管模拟实例。</p>
+          <p v-else-if="lifecycleRequired && !observingLifecycleVersions.length" class="quant-field-hint negative" role="status">当前模板、合约和周期没有处于“模拟观察”的冻结版本。</p>
           <label class="quant-field quant-full-field"><span>每策略单位金额<small>名义交易金额</small></span><div class="quant-input-unit"><input v-model="form.unitNotionalUsdt" aria-label="每策略单位金额（USDT）" type="number" min="0.00000001" max="100000000" step="any" required /><span>USDT</span></div></label>
           <p class="quant-field-hint">启动时按最新价格折算合约张数，并按数量步长向下取整；不足最小委托会拒绝启动。实际委托张数 = 策略信号数量 × 折算单位张数，价格变化后金额也会变化。此金额不是保证金，不会改变杠杆。<span v-if="instrument?.ctVal">每张合约代表 {{ quantity(instrument.ctVal) }} {{ instrument.ctValCcy }}。</span></p>
           <label v-if="tradingAllowed" class="quant-field quant-full-field"><span>逐仓杠杆<small>最高 {{ quantLeverageLimit(instrument) }} 倍<span v-if="currentLeverage !== null"> · 当前 {{ currentLeverage }} 倍</span></small></span><div class="quant-input-unit"><input v-model="form.leverage" aria-label="逐仓杠杆" type="number" min="1" :max="quantLeverageLimit(instrument)" step="any" :placeholder="real ? '填写倍数' : '留空沿用当前设置'" :required="real" :disabled="!form.instId" /><span>倍</span></div></label>
@@ -574,22 +862,34 @@ OKX_DEMO_PASSPHRASE=你的模拟盘 Passphrase</pre><p>保存后在项目目录�
           <p v-else-if="setupReconciliation.externalFlat && setupHasActiveSessions">请先停止此合约的活动实例，等待挂单核对完成。</p>
           <p v-else>{{ setupReconciliation.message }}</p>
         </div>
-        <div class="quant-run-action"><p v-if="connectionHint" class="quant-start-hint" role="status">{{ connectionHint }}</p><p v-else-if="validation" class="quant-validation" role="status">{{ validation }}</p><button class="primary-action quant-run-button" type="submit" :disabled="!canStart"><AppIcon :name="starting ? 'clock' : 'command'" />{{ starting ? '正在启动…' : '启动策略' }}<AppIcon v-if="!starting" name="arrowRight" /></button><p class="quant-run-note">常规委托使用限价只挂单，手动保护平仓使用只减仓单。</p></div>
+        <div class="quant-run-action"><p v-if="starting" class="quant-start-hint" role="status">正在核对账户、预热策略，请勿重复提交。</p><p v-else-if="feedback && accountSnapshotFresh && activeSessions.some(item => item.sessionId === startedId && setupUsesSameSlot(item))" class="quant-start-hint" role="status">{{ feedback }}</p><p v-else-if="connectionHint" class="quant-start-hint" role="status">{{ connectionHint }}</p><p v-else-if="validation" class="quant-validation" role="status">{{ validation }}</p><button class="primary-action quant-run-button" type="submit" :disabled="!canStart"><AppIcon :name="starting ? 'clock' : 'command'" />{{ starting ? '正在启动…' : real ? '确认启动实盘自动交易' : '启动模拟自动交易' }}<AppIcon v-if="!starting" name="arrowRight" /></button><p class="quant-run-note">常规委托使用限价只挂单，手动保护平仓使用只减仓单。</p></div>
       </form>
 
       <section class="quant-results" aria-label="实时策略运行">
-        <div v-if="actionError" class="quant-notice quant-error" role="alert"><AppIcon name="help" /><span>{{ actionError }}</span></div>
-        <div v-else-if="feedback" class="quant-notice quant-progress" role="status"><AppIcon name="command" /><span>{{ feedback }}</span><button class="text-action" aria-label="关闭操作提示" @click="feedback = ''"><AppIcon name="close" /></button></div>
-        <section class="panel quant-session-panel">
-          <div class="quant-live-section-heading"><div><h2>{{ activeSessions.length ? `${activeSessions.length} 个活动策略实例` : '等待策略启动' }}</h2></div><span class="quant-update-note">{{ stateLoading ? '正在更新…' : `每 ${liveState.pollSeconds || 5} 秒同步` }}</span></div>
-          <div v-if="!sessions.length" class="quant-session-empty"><p>暂无策略实例。</p></div>
-          <div v-else class="quant-session-list"><button v-for="item in sessions" :key="item.sessionId" type="button" :class="['quant-session-item', { selected: selectedSessionId === item.sessionId }]" :aria-pressed="selectedSessionId === item.sessionId" :aria-label="instanceActionLabel('选择', item)" @click="selectedSessionId = item.sessionId"><span><strong>{{ item.strategyName }}</strong><small>{{ item.instId }} · {{ barLabel(item.bar) }}</small><small :title="item.sessionId">实例 {{ shortSessionId(item.sessionId) }}</small></span><span :class="['quant-session-status', `status-${sessionDisplayStatus(item).className}`]"><i></i>{{ sessionDisplayStatus(item).label }}</span></button></div>
+        <section id="strategy-instances" tabindex="-1" class="panel quant-session-panel">
+          <div class="quant-live-section-heading">
+            <h2>{{ summaryRows ? '策略实例 · 上次记录' : activeSessions.length ? `${activeSessions.length} 个活动策略实例` : '策略实例' }}</h2>
+
+            <span class="quant-update-note">{{ stateLoading ? '正在核对…' : !accountSnapshotFresh ? '未同步' : '已同步' }}</span>
+          </div>
+          <p v-if="tradingAllowed && closeTargets.length" class="quant-stop-note">{{ hedgeMode ? '双向模式分别核对多仓和空仓。' : '单向净仓模式下会拦截反向开仓。' }}一键操作包含未显示的策略，不处理手动仓位。</p>
+          <div v-if="summaryRows || lastSync || listRows.length" class="session-tools">
+            <p v-if="summaryRows" role="status">下方为服务器保存的记录，{{ stateError ? '暂未取得最新账户状态。' : '正在与 OKX 核对。' }}</p>
+            <p v-else-if="lastSync">上次同步 {{ lastSync }}（北京时间） · 耗时 {{ syncDuration }} 秒</p>
+            <input v-if="listRows.length > 1 || sessionQuery" v-model="sessionQuery" type="search" aria-label="筛选策略实例" placeholder="搜索策略、合约、周期或实例编号" maxlength="80" />
+          </div>
+          <div v-if="!visibleSessions.length" class="quant-session-empty"><p>{{ sessionQuery.trim() ? '没有匹配的策略实例。' : stateLoading && !summaryRows ? '正在读取策略实例…' : stateError && !summaryRows ? '策略列表暂时无法读取。' : '暂无策略实例。' }}</p></div>
+          <div v-else class="quant-session-list"><button v-for="item in visibleSessions" :key="item.sessionId" type="button" :class="['quant-session-item', { selected: selectedSessionId === item.sessionId }]" :aria-pressed="selectedSessionId === item.sessionId" :aria-label="instanceActionLabel('选择', item)" @click="selectedSessionId = item.sessionId"><span><strong>{{ item.strategyName }}</strong><small>{{ item.instId }} · {{ barLabel(item.bar) }}</small><small :title="item.sessionId">实例 {{ shortSessionId(item.sessionId) }}</small><small v-if="summaryRows">记录于 {{ dateTime(item.updatedAt) }}</small></span><span v-if="summaryRows" class="quant-session-status">记录 · {{ liveStatusLabels[item.status] || '待核对' }}</span><span v-else :class="['quant-session-status', `status-${sessionDisplayStatus(item).className}`]"><i></i>{{ sessionDisplayStatus(item).label }}</span></button></div>
         </section>
 
+        <p v-if="summaryRows && selectedVisible" class="quant-field-hint" role="status">已选中实例，账户核对完成后显示详情。</p>
+        <p v-if="sessionQuery.trim() && visibleSessions.length && !selectedVisible" class="quant-field-hint">选择匹配的实例查看详情。</p>
         <section v-if="session" class="panel quant-runtime-panel">
-          <div class="quant-runtime-heading"><div><h3>{{ session.strategyName }}</h3><p>{{ session.instId }}<span>{{ barLabel(session.bar) }}</span><span :title="session.sessionId">实例 {{ shortSessionId(session.sessionId) }}</span></p></div><button v-if="tradingAllowed && (activeLiveSession(session) || Number(session.reconciliation?.sessionManagedNetContracts))" type="button" class="quant-stop-button" :aria-label="instanceActionLabel('停止并平仓', session)" :disabled="Boolean(stoppingId) || starting || ['STOPPING', 'FLATTENING'].includes(session.status)" @click="stopStrategy(session)"><AppIcon name="close" />{{ session.status === 'FLATTENING' ? '正在平仓…' : stoppingId === session.sessionId || session.status === 'STOPPING' ? '正在停止…' : activeLiveSession(session) ? '停止并平仓' : '平掉策略留仓' }}</button><span v-else :class="['quant-session-status', `status-${String(session.status).toLowerCase()}`]">{{ liveStatusLabels[session.status] || session.status }}</span></div>
+          <div class="quant-runtime-heading"><div><h3>{{ session.strategyName }}</h3><p>{{ session.instId }}<span>{{ barLabel(session.bar) }}</span><span :title="session.sessionId">实例 {{ shortSessionId(session.sessionId) }}</span></p></div><button v-if="tradingAllowed && (activeLiveSession(session) || Number(session.reconciliation?.sessionManagedNetContracts))" type="button" class="quant-stop-button" :aria-label="instanceActionLabel('预览并停止平仓', session)" :disabled="Boolean(stoppingId) || Boolean(closePreview) || starting || ['STOPPING', 'FLATTENING'].includes(session.status)" @click="stopStrategy(session)"><AppIcon name="close" />{{ stoppingId === 'preview' ? '正在生成预览…' : session.status === 'FLATTENING' ? '正在平仓…' : session.status === 'STOPPING' ? '正在停止…' : activeLiveSession(session) ? '预览并停止平仓' : '预览并平掉留仓' }}</button><span v-else :class="['quant-session-status', `status-${String(session.status).toLowerCase()}`]">{{ liveStatusLabels[session.status] || session.status }}</span></div>
           <p :class="['quant-runtime-message', { negative: ['ERROR', 'FAILED'].includes(session.status) }]" role="status">{{ session.message || (session.status === 'RUNNING' ? '正在接收实时行情，等待策略交易信号。' : '策略状态已同步。') }}</p>
           <RouterLink v-if="session.templateId !== 'test-strategy' && session.parameters" class="outline-action" :to="candidateLink(session)">用此实例参数复测</RouterLink>
+          <RouterLink v-if="transfer" class="outline-action" :to="transfer">{{real?'复制参数到模拟盘':'带入实盘设置，待人工确认'}}</RouterLink>
+          <p v-else-if="!real && operator" class="quant-field-hint">转入实盘设置需模板支持实盘、模拟开平仓有成交、实例已停、同合约无持仓且对账一致。这些条件仅验证执行，不代表盈利。</p>
           <div v-if="reconciliation.status !== 'MATCHED'" :class="['quant-reconciliation-notice', { unavailable: reconciliation.status === 'UNAVAILABLE' }]" role="status">
             <strong>{{ reconciliation.externalFlat ? '交易所已显示空仓' : reconciliation.status === 'EXTERNAL_CHANGE' ? '账户持仓待核对' : '账户持仓等待更新' }}</strong>
             <p>{{ reconciliation.message }}</p>
@@ -600,6 +900,8 @@ OKX_DEMO_PASSPHRASE=你的模拟盘 Passphrase</pre><p>保存后在项目目录�
           <dl class="quant-runtime-data"><div><dt>账户合约净仓</dt><dd>{{ quantity(reconciliation.actualNetContracts) }} <small>张</small></dd></div><div><dt>本策略管理仓位</dt><dd>{{ quantity(reconciliation.sessionManagedNetContracts) }} <small>张</small></dd></div><div><dt>策略账本持仓（历史）</dt><dd>{{ quantity(session.positionUnits) }} <small>单位</small></dd></div><div><dt>持仓核对时间</dt><dd>{{ dateTime(reconciliation.checkedAt) }}</dd></div><div><dt>最新收盘 K 线</dt><dd>{{ dateTime(session.lastBarTime) }}</dd></div><div><dt>最新实时报价</dt><dd>{{ dateTime(session.lastTickTime) }}</dd></div><div><dt>折算每策略单位</dt><dd>{{ quantity(session.unitVolume) }} <small>张</small></dd></div><div><dt>策略委托</dt><dd>{{ sessionOrders.length }} <small>笔</small></dd></div><div><dt>开始时间</dt><dd>{{ dateTime(session.createdAt) }}</dd></div></dl>
           <div v-if="waitingStops.length" class="quant-trigger-orders"><h4>等待触发委托 <span>{{ waitingStops.length }} 笔</span></h4><ul><li v-for="order in waitingStops" :key="order.stopId"><span :class="order.direction === 'LONG' ? 'positive' : 'negative'">{{ order.direction === 'LONG' ? '买入' : '卖出' }}</span><span>触发价 {{ quantity(order.price) }} USDT</span><span>{{ quantity(order.volume) }} 张</span></li></ul><p>行情触及触发价后提交限价挂单，委托可能因价格变动未成交。</p></div>
           <p v-if="tradingAllowed" class="quant-stop-note">停止并平仓会撤掉本实例的挂单，再用只减仓委托处理本策略仓位。收到成交回执并核对空仓后完成。</p>
+          <QuantExecutionEvidence v-if="tradingAllowed && session.sessionId" :real="real" :can-operate="tradingAllowed"
+            :session-id="session.sessionId" :refresh-token="safetyRevision" />
         </section>
 
         <section v-if="session" class="panel quant-records">
@@ -611,16 +913,19 @@ OKX_DEMO_PASSPHRASE=你的模拟盘 Passphrase</pre><p>保存后在项目目录�
           </div>
         </section>
 
-        <section class="panel quant-position-panel"><div class="quant-live-section-heading"><div><h2>账户持仓</h2></div><span class="quant-update-note">{{ accountSnapshotFresh ? `${positions.length} 个品种` : '等待连接' }}</span></div><div v-if="accountSnapshotFresh && positions.length" class="quant-table-scroll"><table class="quant-table"><thead><tr><th>合约</th><th>保证金模式</th><th>方向</th><th>数量 · 张</th><th>持仓均价</th><th>浮动盈亏 · USDT</th></tr></thead><tbody><tr v-for="position in positions" :key="position.instId + ':' + position.marginMode + ':' + position.posSide"><td>{{ position.instId }}</td><td>{{ position.marginMode === 'isolated' ? '逐仓' : position.marginMode === 'cross' ? '全仓' : '—' }}</td><td :class="Number(position.volume) > 0 ? 'positive' : 'negative'">{{ Number(position.volume) > 0 ? '多头' : '空头' }}</td><td>{{ quantity(Math.abs(Number(position.volume))) }}</td><td>{{ quantity(position.averagePrice) }}</td><td :class="tone(position.unrealizedPnl)">{{ signed(position.unrealizedPnl) }}</td></tr></tbody></table></div><div v-else class="quant-no-trades"><AppIcon name="wallet" /><strong>{{ accountSnapshotFresh ? '当前没有合约持仓' : '连接后显示账户持仓' }}</strong><span>{{ accountSnapshotFresh ? 'OKX 账户净仓，含手动调整。' : '连接后读取 OKX 账户资金与仓位。' }}</span></div></section>
+        <section class="panel quant-position-panel"><div class="quant-live-section-heading"><div><h2>账户持仓</h2></div><span class="quant-update-note">{{ accountSnapshotFresh ? `${positions.length} 条持仓` : '等待连接' }}</span></div><div v-if="accountSnapshotFresh && positions.length" class="quant-table-scroll"><table class="quant-table"><thead><tr><th>合约</th><th>保证金模式</th><th>方向</th><th>数量 · 张</th><th>持仓均价</th><th>浮动盈亏 · USDT</th></tr></thead><tbody><tr v-for="position in positions" :key="position.instId + ':' + position.marginMode + ':' + position.posSide"><td>{{ position.instId }}</td><td>{{ position.marginMode === 'isolated' ? '逐仓' : position.marginMode === 'cross' ? '全仓' : '—' }}</td><td :class="Number(position.volume) > 0 ? 'positive' : 'negative'">{{ Number(position.volume) > 0 ? '多头' : '空头' }}</td><td>{{ quantity(Math.abs(Number(position.volume))) }}</td><td>{{ quantity(position.averagePrice) }}</td><td :class="tone(position.unrealizedPnl)">{{ signed(position.unrealizedPnl) }}</td></tr></tbody></table></div><div v-else class="quant-no-trades"><AppIcon name="wallet" /><strong>{{ accountSnapshotFresh ? '当前没有合约持仓' : '连接后显示账户持仓' }}</strong><span>{{ accountSnapshotFresh ? 'OKX 账户持仓，含手动调整。' : '连接后读取 OKX 账户资金与仓位。' }}</span></div></section>
       </section>
     </div>
-    <QuantIncomePanel :real="real" :connected="tradingAllowed && accountSnapshotFresh" />
+
     <QuantRobustnessPanel v-if="!real" :template="template" :form="form" :parameters="parameters" :instrument="instrument" />
   </div>
 </template>
 
 <style scoped>
 h2 { min-width: 0; overflow-wrap: break-word; }
+.quant-risk-summary { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 10px 14px; border-left: 3px solid var(--green); }
+.quant-risk-summary.blocked { border-left-color: var(--red); background: var(--red-soft); }
+.quant-risk-summary strong { font-size: 13px; }.quant-risk-summary span { font-size: 12px; color: var(--muted); }
 </style>
 
 <style scoped src="./QuantStrategiesView.css"></style>

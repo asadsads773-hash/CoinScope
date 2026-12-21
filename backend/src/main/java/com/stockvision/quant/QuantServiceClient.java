@@ -18,6 +18,7 @@ public class QuantServiceClient {
     private final ObjectMapper mapper;
     private RestClient drift;
     private RestClient factor;
+    private RestClient research;
 
     public QuantServiceClient(@Qualifier("quantRestClient") RestClient client, ObjectMapper mapper) {
         this.client = client;
@@ -29,6 +30,11 @@ public class QuantServiceClient {
 
     @Autowired(required = false)
     void configureFactor(@Qualifier("quantFactorRestClient") RestClient factor) { this.factor = factor; }
+
+    @Autowired(required = false)
+    void configureResearch(@Qualifier("quantResearchRestClient") RestClient research) {
+        this.research = research;
+    }
 
     public JsonNode templates() {
         var result = exchange("/templates", null);
@@ -48,15 +54,23 @@ public class QuantServiceClient {
         return result;
     }
     public JsonNode backtest(JsonNode request) { return strategyExchange("/backtests", request); }
+    /** Item 23 uses an isolated optional compute runtime; default wiring falls back to the original quant URL. */
+    public JsonNode researchBacktest(JsonNode request) {
+        return exchange(research == null ? client : research, "/backtests", request);
+    }
     public JsonNode research(JsonNode request) { return exchange("/research", request); }
     public JsonNode factorScan(JsonNode request) { return exchange(factor == null ? client : factor, "/factors/scan", request); }
+    public JsonNode factorSearch(JsonNode request) { return exchange(factor == null ? client : factor, "/factors/search", request); }
+    public JsonNode fusionExperiment(JsonNode request) { return exchange(client, "/factors/fusion", request); }
     public JsonNode robustness(JsonNode request) { return strategyExchange("/robustness", request); }
+    public JsonNode outOfSample(JsonNode request) { return exchange("/robustness/oos", request); }
     public JsonNode candidates(JsonNode request) {
         for (JsonNode entry : request.path("cases")) {
             if (isDrift(entry.path("templateId").asText())) return exchange(driftClient(), "/candidates", request);
         }
         return exchange("/candidates", request);
     }
+    public JsonNode competition(JsonNode request) { return exchange("/competition", request); }
     public JsonNode breakoutEvents(JsonNode request) { return exchange("/breakout-events", request); }
     public JsonNode liveState(String sessionId) {
         return exchange("/live/sessions/" + java.util.UUID.fromString(sessionId), null);

@@ -107,3 +107,9 @@ Python quant HTTP 是后台内部执行协议，不接收浏览器账号密码�
 - Playwright 浏览器：密码错误提示、登录返回原页面、刷新保持登录、手机退出后重新访问受保护地址被拦截；桌面与 390px 手机布局检查通过。
 
 以上为本地隔离环境验证；线上部署需另行执行并核验。
+
+### 仅转发 SSH 和前端的部署
+
+FRP 两端仅保留 22222 → 22 和 5173 → 5173，服务端代理端口绑定 127.0.0.1。HTTPS 入口的登录、普通 API、网页及行情 WebSocket 都转发至 127.0.0.1:5173。前端通过 Docker 内部地址 http://backend:8080 请求后端。后端 8080 保留在内网主机回环地址，供本机检查使用。
+
+只有在前端端口仅发布到回环地址、Nginx 覆盖 Host、X-Forwarded-For 和 X-Forwarded-Proto 的部署中，才设置前端环境变量 COINSCOPE_TRUSTED_PROXY 为实际 Docker 网关地址、COINSCOPE_PUBLIC_HOST 为 HTTPS 主机名。网桥变化后重新核对。公网直连前端的部署应留空这两项。

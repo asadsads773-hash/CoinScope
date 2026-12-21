@@ -34,6 +34,11 @@ final class AccountIdentityFilter extends OncePerRequestFilter {
             String path = request.getRequestURI().substring(request.getContextPath().length());
             boolean sharedDemo = TradingAuthorization.isGuest(principal)
                     && (path.equals(TradingAuthorization.LIVE_STATE_PATH) || path.equals(TradingAuthorization.LIVE_WATCHLIST_PATH)
+                        || "GET".equals(request.getMethod()) && (path.equals("/api/quant/live/risk")
+                            || path.equals("/api/quant/live/alerts") || path.equals("/api/quant/live/protection")
+                            || path.equals("/api/quant/live/orders")
+                            || path.equals("/api/quant/live/income-attribution")
+                            || path.startsWith("/api/quant/live/sessions/") && path.endsWith("/evidence"))
                         || "POST".equals(request.getMethod()) && path.startsWith("/api/quant/live/"));
             String owner = sharedDemo ? store.operatorAccountId().orElse(null) : principal.accountId();
             if (owner == null) {

@@ -12,6 +12,11 @@ import org.springframework.web.bind.annotation.*;
 public class QuantLiveController {
     private final QuantLiveService service;
     public QuantLiveController(QuantLiveService service) { this.service = service; }
+    @GetMapping(value = "/state", params = "view=summary")
+    public java.util.List<QuantLiveModels.SessionSummary> summaries(@RequestHeader("X-Paper-Account") String accountId) {
+        return service.summaries(accountId);
+    }
+
     @GetMapping("/state")
     public QuantLiveModels.State state(@RequestHeader("X-Paper-Account") String accountId) { return service.state(accountId); }
     @GetMapping("/instruments/{instId}")
@@ -19,12 +24,21 @@ public class QuantLiveController {
     @GetMapping("/leverage/{instId}")
     public JsonNode leverage(@RequestHeader("X-Paper-Account") String accountId, @PathVariable String instId) { return service.leverage(accountId, instId); }
     @PostMapping("/sessions")
-    public QuantLiveModels.SessionData start(@RequestHeader("X-Paper-Account") String accountId, @RequestBody JsonNode input) { return service.start(accountId, input); }
+    public QuantLiveModels.SessionData start(@RequestHeader("X-Paper-Account") String accountId,
+                                             @RequestBody JsonNode input) {
+        return service.start(accountId, input);
+    }
     @PostMapping("/sessions/{sessionId}/stop")
     public QuantLiveModels.SessionData stop(@RequestHeader("X-Paper-Account") String accountId, @PathVariable String sessionId) { return service.stop(accountId, sessionId); }
+    @PostMapping("/sessions/close-batch")
+    public JsonNode closeBatch(@RequestHeader("X-Paper-Account") String accountId, @RequestBody JsonNode input) {
+        return service.closeBatch(accountId, input);
+    }
+
     @PostMapping("/sessions/{sessionId}/stop-and-close")
-    public QuantLiveModels.SessionData stopAndClose(@RequestHeader("X-Paper-Account") String accountId, @PathVariable String sessionId) {
-        return service.stopAndClose(accountId, sessionId);
+    public JsonNode stopAndClose(@RequestHeader("X-Paper-Account") String accountId, @PathVariable String sessionId,
+                                 @RequestBody JsonNode input) {
+        return service.stopAndClose(accountId, sessionId, input);
     }
     @PostMapping("/reconciliation/{instId}/confirm-flat")
     public QuantLiveModels.ReconciliationData confirmFlat(@RequestHeader("X-Paper-Account") String accountId, @PathVariable String instId) {

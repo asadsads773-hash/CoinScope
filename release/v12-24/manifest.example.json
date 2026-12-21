@@ -1,0 +1,94 @@
+{
+  "schemaVersion": 1,
+  "releaseId": "v12-24-factor-mining-20261218-2",
+  "task": "24",
+  "createdAt": null,
+  "platform": "linux/amd64",
+  "target": {
+    "composeProject": "coinscope-v12-24-isolated",
+    "quantService": "quant",
+    "quantPort": 18091,
+    "backendService": "backend",
+    "backendPort": 18080,
+    "frontendService": "frontend",
+    "frontendPort": 15173,
+    "loopbackOnly": true
+  },
+  "change": {
+    "affectedServices": ["quant", "backend", "frontend"],
+    "migrations": ["V12_24__quant_factor_task.sql"],
+    "restartTradingCore": true,
+    "tradingImpact": "Restarting backend can interrupt existing strategy supervision. No order, position, leverage, credential or strategy configuration operation is included. Check demo/real active sessions, positions and pending orders before the isolated rehearsal.",
+    "rollbackStrategy": "Disable factor worker and schedule flags, restore previous quant/backend/frontend images, retain quant_factor_* tables and task history, and leave the legacy /factors/scan path unchanged."
+  },
+  "source": {
+    "gitDirty": true,
+    "gitHead": null,
+    "buildInputDigest": null,
+    "buildInputs": {}
+  },
+  "compatibility": {
+    "javaEndpoints": [
+      "/api/quant/research/factor-scan/jobs",
+      "/api/quant/research/factor-scan/jobs/{id}",
+      "/api/quant/research/factor-scan/schedule"
+    ],
+    "legacyEndpoints": [
+      "/api/quant/factors/scan",
+      "/live/*"
+    ],
+    "featureFlags": {
+      "COINSCOPE_FACTOR_TASKS_ENABLED": false,
+      "COINSCOPE_FACTOR_TASKS_SCHEDULE_ENABLED": false,
+      "COINSCOPE_FACTOR_TASKS_MAX_HYPOTHESES": 24,
+      "COINSCOPE_FACTOR_TASKS_MAX_DURATION_MS": 15000
+    },
+    "evidence": null
+  },
+  "images": {
+    "release": {
+      "quant": {"reference": null, "imageId": null, "digest": null},
+      "backend": {"reference": null, "imageId": null, "digest": null},
+      "frontend": {"reference": null, "imageId": null, "digest": null}
+    },
+    "rollback": {
+      "quant": {"reference": null, "imageId": null, "digest": null},
+      "backend": {"reference": null, "imageId": null, "digest": null},
+      "frontend": {"reference": null, "imageId": null, "digest": null}
+    }
+  },
+  "migrations": [
+    {
+      "id": "V12_24__quant_factor_task.sql",
+      "file": "migrations/V12_24__quant_factor_task.sql",
+      "sha256": null,
+      "appliedAt": null,
+      "statement": "CREATE TABLE IF NOT EXISTS quant_factor_*"
+    }
+  ],
+  "artifacts": {
+    "files": {}
+  },
+  "verification": {
+    "backendTargetedTests": null,
+    "pythonTests": null,
+    "frontendTypecheck": null,
+    "frontendUnitTests": null,
+    "frontendBuild": null,
+    "migrationRehearsal": null,
+    "localScheduledMethodTest": null,
+    "localWorkerLeaseRecoveryTest": null,
+    "dockerAvailable": null,
+    "isolatedDeploy": null,
+    "scheduledRun": null,
+    "workerRecovery": null,
+    "rollbackRehearsal": null,
+    "deployable": false
+  },
+  "status": "CANDIDATE_NOT_DEPLOYABLE",
+  "_fieldGuide": [
+    "Replace every null only with measured evidence. Never invent image IDs, digests or test results.",
+    "verification.deployable may be true only after isolated deploy, scheduled run, worker recovery, rollback and re-upgrade evidence.",
+    "No credential, business database dump or old account state may be packaged."
+  ]
+}

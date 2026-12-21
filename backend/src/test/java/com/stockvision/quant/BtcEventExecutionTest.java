@@ -60,6 +60,11 @@ class BtcEventExecutionTest {
         assertEquals(0,bd("104.1").compareTo(intent.path("stopPrice").decimalValue()));
         assertEquals(0,bd("91.8").compareTo(intent.path("targetPrice").decimalValue()));
         assertEquals(0,bd("30").compareTo(intent.path("volume").decimalValue()));
+        assertEquals("FOK_ENTRY",intent.path("executionPolicy").asText());
+        assertEquals("ARRIVAL_BOOK",intent.at("/costReference/source").asText());
+        assertEquals(0,bd("100").compareTo(intent.at("/costReference/bid").decimalValue()));
+        assertEquals(0,bd("101").compareTo(intent.at("/costReference/ask").decimalValue()));
+        when(db.protection(account)).thenReturn(activeProtection());
         String client=intent.path("clientOrderId").asText();
         when(db.owns(s,client)).thenReturn(true);
         var order=m.createObjectNode().put("status","ALLTRADED").put("volume",30).put("traded",30).put("averageFillPrice",100.2);
@@ -75,10 +80,75 @@ class BtcEventExecutionTest {
         verify(db).update(eq(s.sessionId()),eq("FLATTENING"),any(),any(),any(),any(),any(),any());
         verify(gw,times(1)).eventEntry(any());
     }
+    @Test void activeProtectionSkipsNewEventSessionsAndRejectsUnsentOpeningWhileExistingManagementContinues() {
+        var s=observe("confirmed","short");
+        when(db.protection(account)).thenReturn(activeProtection());
+        var report=m.createObjectNode().put("instId",symbol).put("waitBars15m",96);
+        report.putArray("events").addObject().put("event_id","evt-43").put("direction","long").put("status","confirmed")
+                .put("breakout_close_bjt",close.minusSeconds(800).toString()).put("resolved_bjt",close.toString())
+                .put("retest_seen_bjt",close.toString());
+        engine.observe(cfg,report);
+        verify(db,times(1)).insert(any());
+
+        engine.tick(s);
+        verify(db).recordRejected(eq(s),any(),contains("紧急风险保护已启用"));
+        verify(db).update(eq(s.sessionId()),eq("STOPPED"),any(),any(),any(),any(),any(),any());
+        verify(gw,never()).eventEntry(any());
+    }
+
+    @Test void riskAdmissionRejectsEventOpeningBeforeEventEntry() {
+        var captured = new java.util.ArrayList<QuantRiskProposal>();
+        QuantLiveService live = mock(QuantLiveService.class);
+        QuantSafetyService safety = new QuantSafetyService(live, mock(QuantEmergencyService.class),
+                mock(QuantIncomeService.class), db, m, OkxTradingEnvironment.DEMO, clock);
+        QuantRiskGate gate = (accountId, snapshot, proposal) -> {
+            captured.add(proposal);
+            safety.requireNewRisk(accountId, snapshot, proposal);
+        };
+        var gated = new BtcEventExecution(db, history, gw, pf, clock, m, gate);
+        var report = m.createObjectNode().put("instId", symbol).put("waitBars15m", 96);
+        report.putArray("events").addObject().put("event_id", "evt-risk").put("direction", "short")
+                .put("status", "confirmed").put("breakout_close_bjt", close.minusSeconds(900).toString())
+                .put("resolved_bjt", close.toString()).put("retest_seen_bjt", close.toString());
+        when(gw.instrument(symbol)).thenReturn(spec);
+        gated.observe(cfg, report);
+        gated.ready();
+        var sessionCapture = ArgumentCaptor.forClass(Session.class);
+        verify(db).insert(sessionCapture.capture());
+        var s = sessionCapture.getValue();
+        var candle = new Candle(close.minusSeconds(900).toString(), bd("103"), bd("104"),
+                bd("99"), bd("100"), "1", "100", true);
+        when(history.confirmedWindow(eq(symbol), eq("15m"), anyLong(), anyLong())).thenReturn(List.of(candle));
+        var snapshot = m.createObjectNode();
+        snapshot.putObject("connection").put("connected", true).put("environment", "DEMO");
+        snapshot.putObject("account").put("equity", 200).put("available", 50);
+        snapshot.putArray("positions");
+        snapshot.putArray("orders");
+        when(db.accountOwned(account)).thenReturn(List.of());
+        when(live.riskState(eq(account), same(snapshot), any())).thenReturn(
+                new QuantLiveModels.State(List.of(), snapshot, snapshot, snapshot.path("connection"),
+                        List.of(spec), 5, now));
+        when(gw.state()).thenReturn(snapshot);
+        when(gw.isolatedLeverage(symbol)).thenReturn(bd("3"));
+        when(gw.ticker(symbol)).thenReturn(m.createObjectNode().put("datetime", now.toString()).put("last", 100)
+                .put("askPrice", 101).put("bidPrice", 100).put("instId", symbol));
+
+        gated.tick(s);
+
+        assertFalse(captured.isEmpty());
+        assertEquals(30, captured.getFirst().volume().intValueExact());
+        verify(gw, never()).eventEntry(any());
+        verify(db).recordRejected(eq(s), any(), contains("可用资金"));
+        verify(db).update(eq(s.sessionId()), eq("STOPPED"), any(), any(), any(), any(), any(), any());
+    }
     @Test void schedulerRegistersWithoutBeanNameConflict() {
         try(var context=new org.springframework.context.annotation.AnnotationConfigApplicationContext(BtcEventScheduler.class)) {
             assertNotNull(context.getBean("btcEventScheduler",org.springframework.scheduling.TaskScheduler.class));
         }
+    }
+    private QuantLiveRepository.ProtectionState activeProtection() {
+        return new QuantLiveRepository.ProtectionState(true,"人工保护",m.createArrayNode(),"preview","digest",
+                now,"operator",null,null,false,null,now);
     }
     @Test void windowAndLongSizing() {
         assertTrue(BtcEventExecution.timely(close,close));assertFalse(BtcEventExecution.timely(close,close.plusSeconds(60)));

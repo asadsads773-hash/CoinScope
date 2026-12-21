@@ -1,0 +1,16 @@
+services:
+  frontend:
+    image: "${FRONTEND_IMAGE:?Set FRONTEND_IMAGE to an immutable frontend image reference}"
+    pull_policy: never
+    restart: unless-stopped
+    environment:
+      PORT: "5173"
+      NODE_ENV: production
+      VITE_API_PROXY_TARGET: "${FRONTEND_API_TARGET:?Set FRONTEND_API_TARGET}"
+      VITE_RESEARCH_API_PROXY_TARGET: "${FRONTEND_RESEARCH_API_TARGET:?Set FRONTEND_RESEARCH_API_TARGET}"
+      VITE_DOCKER_WATCH_POLLING: "true"
+      VITE_OKX_WS_URL: "${FRONTEND_WS_URL:?Set FRONTEND_WS_URL}"
+      VITE_OKX_WS_PROXY_TARGET: "${FRONTEND_WS_TARGET:?Set FRONTEND_WS_TARGET}"
+      OKX_WS_HTTP_PROXY: "${FRONTEND_OKX_WS_HTTP_PROXY:-}"
+    ports: !override
+      - "127.0.0.1:${FRONTEND_PORT:?Set FRONTEND_PORT to an isolated loopback port}:5173"

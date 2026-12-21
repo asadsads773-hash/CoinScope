@@ -366,8 +366,27 @@ test('page routes load lazily and the removed market list redirects to the dashb
     isRemovedInstrument, normalizeInstId,
     refreshSession: async () => ({ user }), safeReturnPath: value => value || '/',
   }, ['router'])
-  assert.deepEqual(Array.from(router.routes, route => route.path), ['/login', '/', '/markets', '/markets/:instId', '/watchlist', '/market-research', '/paper-trading', '/quant-strategies', '/quant-real', '/quant-candidates', '/news', '/system/llm', '/profile'])
+  assert.deepEqual(Array.from(router.routes, route => route.path), ['/login', '/', '/comparison', '/factors', '/overview', '/markets', '/markets/:instId', '/watchlist', '/quant-research', '/round-five', '/round-six', '/round-seven', '/market-research', '/paper-trading', '/system', '/income', '/shadow', '/quant-strategies', '/quant-real', '/quant-candidates', '/quant-fusion', '/news', '/system/llm', '/system/okx', '/profile'])
+  const legacy=router.routes.find(route=>route.path==='/shadow').redirect({query:{env:'real'}})
+  assert.equal(legacy.name,'quant-strategies')
+  assert.equal(Object.keys(legacy.query).length,0)
   const marketRoute = router.routes.find(route => route.path === '/markets')
+  const roundFiveRoute = router.routes.find(route => route.path === '/round-five')
+  assert.equal(roundFiveRoute.redirect.name, 'quant-research')
+  assert.deepEqual({ ...roundFiveRoute.redirect.query }, { tab: 'round-five' })
+  const roundSixRoute = router.routes.find(route => route.path === '/round-six')
+  assert.equal(roundSixRoute.redirect.name, 'quant-research')
+  assert.deepEqual({ ...roundSixRoute.redirect.query }, { tab: 'round-six' })
+  const roundSevenRoute = router.routes.find(route => route.path === '/round-seven')
+  assert.equal(roundSevenRoute.redirect.name, 'quant-research')
+  assert.deepEqual({ ...roundSevenRoute.redirect.query }, { tab: 'round-seven' })
+  const legacyCandidates = router.routes.find(route => route.path === '/quant-candidates')
+  const preset = { templateId: 'double-ma', parameters: '{"fast_window":20}', instId: 'BTC-USDT-SWAP', bar: '4H' }
+  const destination = legacyCandidates.redirect({ query: preset, hash: '#btc-fusion' })
+  assert.equal(destination.name, 'quant-research')
+  assert.deepEqual({ ...destination.query }, {})
+  assert.equal(destination.hash, '#btc-fusion')
+  assert.equal(legacyCandidates.component, undefined)
   assert.equal(marketRoute.redirect.name, 'dashboard')
   assert.equal(marketRoute.component, undefined)
   const retiredForecastRoute = router.routes.find(route => route.path === '/paper-trading')
@@ -376,6 +395,8 @@ test('page routes load lazily and the removed market list redirects to the dashb
   assert.ok(router.routes.filter(route => !route.redirect).every(route => typeof route.component === 'function'))
   assert.equal((await beforeEach({ name: 'crypto-detail', params: { instId: 'SOL-USDT' } })).name, 'dashboard')
   assert.equal(await beforeEach({ name: 'quant-real' }), undefined)
+  assert.equal((await beforeEach({ name:'quant-strategies',hash:'#plan-shadow' })).name,'quant-strategies')
+  assert.equal(await beforeEach({ name:'income' }),undefined)
   const aiRoute = router.routes.find(route => route.name === 'ai-connections')
   assert.equal(await beforeEach(aiRoute), undefined)
   user = { username: 'guest', readOnly: true, canTradeDemo: true }
@@ -384,4 +405,10 @@ test('page routes load lazily and the removed market list redirects to the dashb
   assert.equal(redirect.replace, true)
   assert.equal(await beforeEach({ name: 'quant-strategies' }), undefined)
   assert.equal((await beforeEach(aiRoute)).name, 'dashboard')
+  assert.equal(await beforeEach({name:'income'}),undefined)
+  for (const name of ['system']) {
+    assert.equal((await beforeEach(router.routes.find(route=>route.name===name))).name,'dashboard')
+  }
+  user = { username:'reader', readOnly:true }
+  assert.equal((await beforeEach({name:'income'})).name,'dashboard')
 })

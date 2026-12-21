@@ -1,4 +1,6 @@
 <script setup>
+import { bindChartDismissal } from '../utils/chartTooltip.js'
+let unbindTooltip
 import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import * as echarts from 'echarts/core'
 import { BarChart, LineChart } from 'echarts/charts'
@@ -23,7 +25,7 @@ function render() {
     animationDuration: 250,
     grid: { left: 68, right: 54, top: 34, bottom: 28 },
     tooltip: {
-      trigger: 'axis', renderMode: 'richText', backgroundColor: ink, borderWidth: 0,
+      trigger: 'axis', hideDelay: 0, enterable: false, confine: true, renderMode: 'richText', backgroundColor: ink, borderWidth: 0,
       textStyle: { color: '#fff', fontSize: 11, fontFamily }, padding: [10, 14],
       formatter: values => {
         const point = props.points[values[0]?.dataIndex]
@@ -46,12 +48,15 @@ onMounted(async () => {
   await nextTick()
   if (disposed || !element.value) return
   chart = echarts.init(element.value)
+  unbindTooltip = bindChartDismissal(chart)
   observer = new ResizeObserver(() => chart?.resize())
   observer.observe(element.value)
   render()
 })
 watch(() => [props.points, props.unit], render)
-onBeforeUnmount(() => { disposed = true; observer?.disconnect(); chart?.dispose() })
+onBeforeUnmount(() => {
+  unbindTooltip?.()
+  disposed = true; observer?.disconnect(); chart?.dispose() })
 </script>
 
 <template>

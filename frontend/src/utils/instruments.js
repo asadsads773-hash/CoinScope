@@ -34,7 +34,7 @@ export function instrumentVariants(instId) {
 }
 
 export function instrumentName(instId) {
-  const names = { BTC: '比特币', ETH: '以太坊', QQQ: '纳指 ETF 合约', XAUT: '黄金代币', XAU: '黄金永续' }
+  const names = { BTC: '比特币', ETH: '以太坊', QQQ: '纳指 ETF 合约', SPY: '标普 ETF 合约', XAUT: '黄金代币', XAU: '黄金永续' }
   const base = String(instId || '').split('-')[0]
   return names[base] || base
 }

@@ -1,0 +1,5 @@
+FROM coinscope-research-observer:v9
+WORKDIR /v12
+ENV PYTHONDONTWRITEBYTECODE=1 TZ=UTC
+COPY unified12.py research_forward10.py evidence12.py reconcile12.py ./
+CMD ["python","-c","raise SystemExit('Retired account. Use the main application.')"]

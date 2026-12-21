@@ -56,6 +56,7 @@ class OKXDemoGatewayTest {
     private String baseUrl;
     private OKXDemoGateway gateway;
     private volatile String unexpected;
+    private volatile boolean parallelSnapshot;
 
     @BeforeEach void setup() throws Exception {
         server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
@@ -64,7 +65,9 @@ class OKXDemoGatewayTest {
             String path = exchange.getRequestURI().toString();
             Map<String, List<String>> headers = Map.copyOf(exchange.getRequestHeaders());
             requests.add(new Request(exchange.getRequestMethod(), path, body, headers));
-            Reply reply = replies.pollFirst();
+            Reply reply = parallelSnapshot ? replies.stream().filter(r -> r.path().equals(path)).findFirst().orElse(null)
+                    : replies.pollFirst();
+            if (parallelSnapshot && reply != null) replies.remove(reply);
             if (reply == null || !reply.method().equals(exchange.getRequestMethod()) || !reply.path().equals(path)) {
                 unexpected = exchange.getRequestMethod() + " " + path;
                 reply = new Reply(exchange.getRequestMethod(), path, 500, "{\"code\":\"50000\",\"data\":[]}", null);
@@ -96,6 +99,21 @@ class OKXDemoGatewayTest {
         assertTrue(state.path("account").path("initialBalance").isNull());
         assertEquals(503, error(() -> gateway.place(intent())).getStatusCode().value());
         assertEquals(0, requests.size());
+    }
+
+    @Test void credentialCheckReportsPermissionsAndOnlyAKeyHint() {
+        reply("GET", "/api/v5/account/config", success(
+                "{\"posMode\":\"net_mode\",\"acctLv\":\"2\",\"perm\":\"trade,read_only\",\"uid\":\"99887766\"}"));
+        var checked = gateway.verifyCredentials(new OkxRestAuthentication("fixture-key-9876", SECRET, "pass"));
+        assertTrue(checked.readable());
+        assertEquals(List.of("read_only", "trade"), checked.permissions());
+        assertTrue(checked.tradePermission());
+        assertEquals("net_mode", checked.positionMode());
+        assertEquals("2", checked.accountLevel());
+        assertEquals("****9876", checked.accountHint());
+        assertEquals(CLOCK.instant(), checked.checkedAt());
+        assertFalse(checked.toString().contains("fixture-key-9876"));
+        assertFalse(checked.toString().contains(SECRET));
     }
 
     @Test void productionConstructorRejectsNonOfficialEndpointsAndUserinfo() {
@@ -228,6 +246,54 @@ class OKXDemoGatewayTest {
         assertEquals("test-api-key",requests.getFirst().header("OK-ACCESS-KEY"));
         assertEquals("1",requests.getFirst().header("x-simulated-trading"));
         assertEquals(400,error(()->gateway.incomeBills(100,200,"x&secret=bad")).getStatusCode().value());
+    }
+
+    @Test void transferBillsUseSignedAccountScopedQueryWithoutSwapFilter() {
+        reply("GET","/api/v5/account/bills?ccy=USDT&type=1&begin=100&end=200&limit=100&after=123",success(""));
+        assertTrue(gateway.transferBills(100,200,"123").isArray());
+        assertEquals("test-api-key",requests.getFirst().header("OK-ACCESS-KEY"));
+        assertEquals("1",requests.getFirst().header("x-simulated-trading"));
+        assertFalse(requests.getFirst().path().contains("instType=SWAP"));
+        assertFalse(requests.getFirst().path().contains("ctType=linear"));
+        assertEquals(400,error(()->gateway.transferBills(100,200,"x&secret=bad")).getStatusCode().value());
+    }
+
+    @Test void credentialReplacementInvalidatesOldUidAndBillBindingUntilUidIsReadAgain() {
+        reply("GET", "/api/v5/account/config",
+                success("{\"posMode\":\"net_mode\",\"acctLv\":\"2\",\"perm\":\"read_only\",\"uid\":\"old-account\"}"));
+        var oldBinding = gateway.requireBillBinding();
+        assertEquals("old-account", oldBinding.uid());
+        gateway.replaceAuthentication(new OkxRestAuthentication("new-key-9876", "new-secret", "new-passphrase"));
+        assertNull(gateway.stableAccountId());
+        assertThrows(OkxTradingGateway.BillBindingPendingException.class,
+                () -> gateway.incomeBills(100, 200, null, oldBinding));
+        assertEquals(1, requests.size());
+
+        reply("GET", "/api/v5/account/config",
+                success("{\"posMode\":\"net_mode\",\"acctLv\":\"2\",\"perm\":\"read_only\",\"uid\":\"new-account\"}"));
+        reply("GET", "/api/v5/account/bills?instType=SWAP&ctType=linear&ccy=USDT&begin=100&end=200&limit=100",
+                success(""));
+        var newBinding = gateway.requireBillBinding();
+        assertEquals("new-account", newBinding.uid());
+        assertNotEquals(oldBinding.credentialVersion(), newBinding.credentialVersion());
+        assertTrue(gateway.incomeBills(100, 200, null, newBinding).isArray());
+        assertEquals("new-key-9876", requests.get(2).header("OK-ACCESS-KEY"));
+    }
+
+    @Test void fillHistoryUsesSignedBoundedQueryAndPreservesBillIdentity() {
+        reply("GET","/api/v5/trade/fills-history?instType=SWAP&begin=100&end=200&limit=100&after=123",
+                success("{\"billId\":\"88\",\"tradeId\":\"77\",\"ordId\":\"66\",\"clOrdId\":\"" + CLID
+                        + "\",\"instId\":\"" + INST + "\",\"side\":\"buy\",\"fillPx\":\"100.5\",\"fillSz\":\"2\","
+                        + "\"fee\":\"-0.1\",\"feeCcy\":\"USDT\",\"fillPnl\":\"0\",\"fillTime\":\"1791627630456\","
+                        + "\"ts\":\"1791627630456\"}"));
+        JsonNode rows=gateway.fillHistory(100,200,"123");
+        assertEquals("88",rows.get(0).path("billId").asText());
+        assertEquals("77",rows.get(0).path("exchangeTradeId").asText());
+        assertEquals(INST + ":77",rows.get(0).path("tradeId").asText());
+        assertEquals("2026-10-10T10:20:30.456Z",rows.get(0).path("exchangeTs").asText());
+        assertEquals("test-api-key",requests.getFirst().header("OK-ACCESS-KEY"));
+        assertEquals("1",requests.getFirst().header("x-simulated-trading"));
+        assertEquals(400,error(()->gateway.fillHistory(100,200,"x&secret=bad")).getStatusCode().value());
     }
 
     @Test void leverageUsesTheSignedDemoSwapAccountContract() throws Exception {
@@ -445,7 +511,66 @@ class OKXDemoGatewayTest {
         assertEquals(2, requests.size());
     }
 
-    @Test void longShortAccountModeIsRejectedWithoutMutatingConfiguration() {
+    @Test void hedgeOrdersRequireExplicitLegAndUseSideInsteadOfReduceOnly() throws Exception {
+        for (String leg : java.util.List.of("long","short")) for (boolean close : new boolean[]{false,true}) {
+            boolean buy="long".equals(leg)!=close;
+            int index=requests.size();
+            missing();
+            if (index==0) spec(); // subsequent calls use the same cached instrument
+            config("long_short_mode","2");
+            reply("POST","/api/v5/trade/order",success("{\"ordId\":\"9988\",\"sCode\":\"0\"}"));
+            var fill=(ObjectNode)mapper.readTree(order("filled","1","100.2"));
+            fill.put("side",buy?"buy":"sell").put("posSide",leg);
+            reply("GET",LOOKUP,success(fill.toString()));
+            var result=gateway.place(intent().put("direction",buy?"LONG":"SHORT")
+                    .put("offset",close?"CLOSE":"OPEN").put("posSide",leg));
+            Request post=requests.get(requests.size()-2);
+            assertEquals("1",post.header("x-simulated-trading"));
+            var body=mapper.readTree(post.body());
+            assertEquals(leg,body.path("posSide").asText());
+            assertEquals(buy?"buy":"sell",body.path("side").asText());
+            assertFalse(body.has("reduceOnly"));
+            assertEquals(close,result.path("reduceOnly").asBoolean());
+        }
+    }
+    @Test void hedgeLeverageRequiresBothSidesAndEqualValues() {
+        String path="/api/v5/account/leverage-info?instId="+INST+"&mgnMode=isolated";
+        String leg="{\"instId\":\""+INST+"\",\"mgnMode\":\"isolated\",\"posSide\":\"long\",\"lever\":\"3\"}";
+        reply("GET",path,success(leg+","+leg.replace("long","short")));
+        assertEquals(3,gateway.isolatedLeverage(INST).intValueExact());
+        reply("GET",path,success(leg+","+leg.replace("long","short").replace("\"3\"","\"4\"")));
+        assertEquals(409,error(()->gateway.isolatedLeverage(INST)).getStatusCode().value());
+    }
+    @Test void leverageMustMatchTheLastConfirmedPositionMode() {
+        parallelSnapshot = true;
+        String path = "/api/v5/account/leverage-info?instId=" + INST + "&mgnMode=isolated";
+        String leg = "{\"instId\":\"" + INST + "\",\"mgnMode\":\"isolated\",\"posSide\":\"long\",\"lever\":\"3\"}";
+        for (String mode : java.util.List.of("long_short_mode", "net_mode")) {
+            config(mode, "2");
+            reply("GET", "/api/v5/account/balance?ccy=USDT", success("{\"details\":[]}"));
+            reply("GET", "/api/v5/account/positions?instType=SWAP", success(""));
+            for (String segment : java.util.List.of("orders-pending", "orders-history", "fills"))
+                reply("GET", "/api/v5/trade/" + segment + "?instType=SWAP&limit=100", success(""));
+            assertEquals(mode, gateway.state().path("connection").path("posMode").asText());
+            String both = leg + "," + leg.replace("long", "short");
+            String net = leg.replace("long", "net");
+            boolean hedge = mode.equals("long_short_mode");
+            reply("GET", path, success(hedge ? both : net));
+            assertEquals(3, gateway.isolatedLeverage(INST).intValueExact());
+            reply("GET", path, success(hedge ? net : both));
+            assertEquals(409, error(() -> gateway.isolatedLeverage(INST)).getStatusCode().value());
+        }
+    }
+    @Test void positiveShortQuantityIsSignedForInternalReconciliation() {
+        parallelSnapshot = true;
+        config("long_short_mode","2");
+        reply("GET","/api/v5/account/balance?ccy=USDT",success("{\"details\":[]}"));
+        reply("GET","/api/v5/account/positions?instType=SWAP",success("{\"instId\":\"BTC-USDT-SWAP\",\"posSide\":\"short\",\"pos\":\"2\",\"availPos\":\"2\",\"mgnMode\":\"isolated\"}"));
+        for(String path:java.util.List.of("orders-pending","orders-history","fills"))
+            reply("GET","/api/v5/trade/"+path+"?instType=SWAP&limit=100",success(""));
+        assertEquals(-2,gateway.state().path("positions").get(0).path("volume").asInt());
+    }
+    @Test void untaggedIntentRejectedInLongShortModeWithoutMutatingConfiguration() {
         missing(); spec(); config("long_short_mode", "2");
         assertEquals(409, error(() -> gateway.place(intent())).getStatusCode().value());
         assertEquals(3, requests.size());
@@ -500,6 +625,7 @@ class OKXDemoGatewayTest {
     }
 
     @Test void exchangeStateUsesActualUsdtBalancesSignedPositionsAndFillFees() {
+        parallelSnapshot = true;
         config("net_mode", "2");
         reply("GET", "/api/v5/account/balance?ccy=USDT", success("{\"totalEq\":\"23000\",\"details\":[{\"ccy\":\"USDT\",\"cashBal\":\"20000.01\",\"availEq\":\"19000\",\"eq\":\"20100\",\"frozenBal\":\"50\",\"upl\":\"99.99\"}]}"));
         reply("GET", "/api/v5/account/positions?instType=SWAP", success("{\"instId\":\"BTC-USDT-SWAP\",\"posSide\":\"net\",\"pos\":\"-2\",\"availPos\":\"2\",\"avgPx\":\"100\",\"markPx\":\"99\",\"upl\":\"0.02\",\"uTime\":\"1791627630456\"}"));
@@ -519,6 +645,82 @@ class OKXDemoGatewayTest {
         assertEquals("2", state.path("connection").path("acctLv").asText());
         assertFalse(state.toString().contains(SECRET));
         assertFalse(state.toString().contains("test-api-key"));
+    }
+
+    @Test void stateMergesPendingAndHistoryByTrustedOrderIdAndReconcilesLateTerminalRows() {
+        parallelSnapshot = true;
+        config("net_mode", "2");
+        reply("GET", "/api/v5/account/balance?ccy=USDT", success("{\"totalEq\":\"23000\",\"details\":[{\"ccy\":\"USDT\",\"eq\":\"20100\"}]}"));
+        reply("GET", "/api/v5/account/positions?instType=SWAP", success(""));
+        reply("GET", "/api/v5/trade/orders-pending?instType=SWAP&limit=100", success(
+                live("1001", "live", "0", "1791627630000")
+                        + "," + live("1002", "partially_filled", "0.3", "1791627630000")
+                        + "," + live("1003", "live", "0", "1791627630000")
+                        + "," + live("1004", "live", "0", "")
+                        + "," + live("1005", "live", "0", "1791627630000")
+                        + "," + live("1006", "live", "0", "1791627630000")
+                        + "," + live("1007", "live", "0", "1791627630000")));
+        reply("GET", "/api/v5/trade/orders-history?instType=SWAP&limit=100", success(
+                live("1001", "filled", "1", "1791627630456")
+                        + "," + live("1002", "canceled", "0.3", "1791627630456")
+                        + "," + live("1003", "filled", "1", "1791627629999")
+                        + "," + live("1004", "canceled", "0", "")
+                        + "," + live("1005", "filled", "1", "1791627630456").replace("\"clOrdId\":\"" + CLID + "\"", "\"clOrdId\":\"abcdefabcdefabcdefabcdefabcdefab\"")
+                        + "," + live("1006", "filled", "1", "1791627630456").replace("\"instId\":\"" + INST + "\"", "\"instId\":\"ETH-USDT-SWAP\"")
+                        + "," + live("1007", "partially_filled", "0.3", "1791627630456")));
+        reply("GET", "/api/v5/trade/fills?instType=SWAP&limit=100", success(""));
+
+        JsonNode state = gateway.state();
+        JsonNode orders = state.path("orders");
+        assertEquals(8, orders.size());
+        assertEquals("ALLTRADED", status(orders, "1001"));
+        assertEquals("CANCELLED", status(orders, "1002"));
+        assertEquals("NEEDS_RECONCILIATION", status(orders, "1003"));
+        assertEquals("CONTRADICTORY_ORDER_STATE", orders.get(index(orders, "1003")).path("conflictReason").asText());
+        assertEquals("NEEDS_RECONCILIATION", status(orders, "1004"));
+        assertEquals("MISSING_UPDATE_TIME", orders.get(index(orders, "1004")).path("conflictReason").asText());
+        assertEquals("NEEDS_RECONCILIATION", status(orders, "1005"));
+        assertEquals("CONTRADICTORY_ORDER_STATE", orders.get(index(orders, "1005")).path("conflictReason").asText());
+        assertEquals(2, count(orders, "1006"));
+        assertEquals("SAME_ORDER_ID_DIFFERENT_SCOPE", orders.get(index(orders, "1006")).path("conflictReason").asText());
+        for (JsonNode order : orders) if ("1006".equals(order.path("orderId").asText()))
+            assertEquals("NEEDS_RECONCILIATION", order.path("status").asText());
+        assertEquals("PARTTRADED", status(orders, "1007"));
+        assertTrue(state.path("snapshotNote").asText().contains("不视为活动委托"));
+    }
+
+    @Test void stateKeepsIdenticalDuplicatesAndOlderHistoryAsOneRow() {
+        parallelSnapshot = true;
+        config("net_mode", "2");
+        reply("GET", "/api/v5/account/balance?ccy=USDT", success("{\"totalEq\":\"23000\",\"details\":[{\"ccy\":\"USDT\",\"eq\":\"20100\"}]}"));
+        reply("GET", "/api/v5/account/positions?instType=SWAP", success(""));
+        reply("GET", "/api/v5/trade/orders-pending?instType=SWAP&limit=100", success(
+                live("2001", "partially_filled", "0.3", "1791627630456") + "," + live("2002", "live", "0", "1791627630456")));
+        reply("GET", "/api/v5/trade/orders-history?instType=SWAP&limit=100", success(
+                live("2001", "partially_filled", "0.3", "1791627630456")
+                        + "," + live("2002", "live", "0", "1791627630000")));
+        reply("GET", "/api/v5/trade/fills?instType=SWAP&limit=100", success(""));
+
+        JsonNode orders = gateway.state().path("orders");
+        assertEquals(2, orders.size());
+        assertEquals("PARTTRADED", status(orders, "2001"));
+        assertEquals("NOTTRADED", status(orders, "2002"));
+    }
+
+    @Test void stateMarksAFullPendingPageAsPossiblyTruncated() {
+        parallelSnapshot = true;
+        config("net_mode", "2");
+        reply("GET", "/api/v5/account/balance?ccy=USDT", success("{\"totalEq\":\"23000\",\"details\":[{\"ccy\":\"USDT\",\"eq\":\"20100\"}]}"));
+        reply("GET", "/api/v5/account/positions?instType=SWAP", success(""));
+        reply("GET", "/api/v5/trade/orders-pending?instType=SWAP&limit=100", pendingPage(1000, 100));
+        reply("GET", "/api/v5/trade/orders-history?instType=SWAP&limit=100", success(""));
+        reply("GET", "/api/v5/trade/fills?instType=SWAP&limit=100", success(""));
+
+        JsonNode state = gateway.state();
+        assertEquals(100, state.path("orders").size());
+        assertTrue(state.path("possiblyTruncated").asBoolean());
+        assertTrue(state.path("pendingLimitReached").asBoolean());
+        assertFalse(state.path("historyLimitReached").asBoolean());
     }
 
     @Test void pendingOrdersReadsEveryPageAndSignsTheExactCursorQuery() throws Exception {
@@ -646,6 +848,7 @@ class OKXDemoGatewayTest {
         JsonNode second = gateway.instrument(INST);
         assertEquals("0.1", second.path("tickSz").asText());
         assertEquals("0.01", second.path("ctVal").asText());
+        assertEquals("1", second.path("ctMult").asText());
         assertEquals("BTC", second.path("ctValCcy").asText());
         assertEquals(1, requests.size());
     }
@@ -734,7 +937,7 @@ class OKXDemoGatewayTest {
     }
     private void reply(String method, String path, String body) { replies.add(new Reply(method, path, 200, body, null)); }
     private void missing() { reply("GET", LOOKUP, "{\"code\":\"51603\",\"data\":[]}"); }
-    private void spec() { reply("GET", SPEC, success("{\"instId\":\"BTC-USDT-SWAP\",\"instType\":\"SWAP\",\"tickSz\":\"0.1\",\"lotSz\":\"0.1\",\"minSz\":\"0.1\",\"ctVal\":\"0.01\",\"ctValCcy\":\"BTC\",\"settleCcy\":\"USDT\",\"ctType\":\"linear\",\"state\":\"live\"}")); }
+    private void spec() { reply("GET", SPEC, success("{\"instId\":\"BTC-USDT-SWAP\",\"instType\":\"SWAP\",\"tickSz\":\"0.1\",\"lotSz\":\"0.1\",\"minSz\":\"0.1\",\"ctVal\":\"0.01\",\"ctMult\":\"1\",\"ctValCcy\":\"BTC\",\"settleCcy\":\"USDT\",\"ctType\":\"linear\",\"state\":\"live\"}")); }
     private void config(String mode, String level) { reply("GET", "/api/v5/account/config", success("{\"posMode\":\"" + mode + "\",\"acctLv\":\"" + level + "\"}")); }
     private String success(String data) { return "{\"code\":\"0\",\"data\":[" + data + "]}"; }
     private String pendingPage(int firstOrderId, int count) {
@@ -748,6 +951,20 @@ class OKXDemoGatewayTest {
                 + "\",\"side\":\"buy\",\"ordType\":\"post_only\",\"px\":\"100.2\",\"sz\":\"1\",\"accFillSz\":\"" + traded
                 + "\",\"avgPx\":\"" + average + "\",\"state\":\"" + state
                 + "\",\"tdMode\":\"isolated\",\"reduceOnly\":\"false\",\"cTime\":\"1791627630000\",\"uTime\":\"1791627630456\"}";
+    }
+    private String live(String orderId, String state, String traded, String updatedAt) {
+        return order(state, traded, "").replace("\"ordId\":\"9988\"", "\"ordId\":\"" + orderId + "\"")
+                .replace("\"uTime\":\"1791627630456\"", "\"uTime\":\"" + updatedAt + "\"");
+    }
+    private static int index(JsonNode orders, String orderId) {
+        for (int index = 0; index < orders.size(); index++) if (orderId.equals(orders.get(index).path("orderId").asText())) return index;
+        return -1;
+    }
+    private static String status(JsonNode orders, String orderId) { return orders.get(index(orders, orderId)).path("status").asText(); }
+    private static int count(JsonNode orders, String orderId) {
+        int count = 0;
+        for (JsonNode order : orders) if (orderId.equals(order.path("orderId").asText())) count++;
+        return count;
     }
     private String sign(Request request) throws Exception {
         Mac mac = Mac.getInstance("HmacSHA256"); mac.init(new SecretKeySpec(SECRET.getBytes(StandardCharsets.UTF_8), "HmacSHA256"));

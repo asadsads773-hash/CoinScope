@@ -1,11 +1,13 @@
 <script setup>
 import { computed } from 'vue'
+import { getCurrentUser } from '../utils/authSession.js'
 import { useStrategyResearch } from '../composables/useStrategyResearch'
 import { metricNumber, metricTime } from '../utils/quantMarketMetrics'
 import { researchCheckLabels, researchCheckNames, researchInputRows, researchPercent, researchRegimeLabels, researchSignalLabels, researchSignalValue, researchStrategyNames } from '../utils/strategyResearch'
 
 const props = defineProps({ instId: { type: String, required: true }, bar: { type: String, required: true } })
-const { data, loading, error, refresh } = useStrategyResearch(() => ({ instId: props.instId, bar: props.bar }))
+const { data, loading, error, refresh } = useStrategyResearch(
+  () => ({ instId: props.instId, bar: props.bar }), { previewScope: getCurrentUser() })
 const candidate = computed(() => researchStrategyNames[data.value?.regime?.selectedStrategy] || data.value?.regime?.selectedStrategy || '等待状态明确')
 const tone = value => value === 'long' ? 'positive' : value === 'short' ? 'negative' : ''
 </script>
@@ -15,6 +17,7 @@ const tone = value => value === 'long' ? 'positive' : value === 'short' ? 'negat
     <header class="research-heading"><div><span class="research-eyebrow">P0 / P1 信号 · P2 研究</span><h2>市场状态与策略研究</h2><p>{{ instId }} · {{ bar }} · 已收盘 K 线</p></div><button type="button" class="text-action" :disabled="loading" @click="refresh">{{ loading ? '读取中…' : '刷新研究' }}</button></header>
     <p v-if="error" class="research-error" role="status">{{ error }}<button type="button" class="text-action" :disabled="loading" @click="refresh">重试</button></p>
     <p v-else-if="!data" class="research-empty" role="status">正在读取行情、市场状态与研究信号…</p>
+    <p v-if="loading && data" class="research-empty" role="status">正在更新，当前显示上次读取的结果。</p>
     <template v-if="data">
       <div class="research-regime" aria-label="ADX 市场状态选择机制">
         <div><span>趋势强度 ADX</span><strong>{{ metricNumber(data.regime.adx, 2) }}</strong><small>+DI {{ metricNumber(data.regime.plusDi) }} · −DI {{ metricNumber(data.regime.minusDi) }}</small></div>

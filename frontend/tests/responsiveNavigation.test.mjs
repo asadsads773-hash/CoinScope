@@ -16,7 +16,7 @@ function navigation() {
     useRouter: () => ({ push: path => paths.push(path) }),
     archiveError: ref(''), onMounted() {}, onBeforeUnmount() {},
   })
-  vm.runInContext(`${source}\nglobalThis.navigation = { query, searchError, searchField, mobileSearchOpen, toggleMobileSearch, focusSearch, submitSearch, clearSearch }`, context)
+  vm.runInContext(`${source}\nglobalThis.navigation = { query, searchError, searchField, mobileSearchOpen, toggleMobileSearch, dismissSearch, focusSearch, submitSearch, clearSearch }`, context)
   context.navigation.searchField.value = { focus: () => { focusCount++ } }
   return { ...context.navigation, paths, focusCount: () => focusCount }
 }
@@ -32,6 +32,26 @@ test('collapsed mobile search remains reachable and focuses after it becomes vis
   await nextTick()
   assert.equal(state.mobileSearchOpen.value, false)
   assert.equal(state.focusCount(), 1)
+})
+
+test('replacing a search icon during a click does not immediately close the mobile search', () => {
+  const state = navigation()
+  state.toggleMobileSearch()
+  state.dismissSearch({ type: 'click', composedPath: () => [{}, { matches: () => true }] })
+  assert.equal(state.mobileSearchOpen.value, true)
+  state.dismissSearch({ type: 'click', composedPath: () => [{}] })
+  assert.equal(state.mobileSearchOpen.value, false)
+})
+
+test('Escape dismisses a stale search error without losing the query', () => {
+  const state = navigation()
+  state.query.value = 'BTC'
+  state.searchError.value = 'invalid'
+  state.mobileSearchOpen.value = true
+  state.focusSearch({ key: 'Escape' })
+  assert.equal(state.mobileSearchOpen.value, false)
+  assert.equal(state.searchError.value, '')
+  assert.equal(state.query.value, 'BTC')
 })
 
 test('search shortcut opens the mobile field but leaves typing and modified shortcuts alone', async () => {

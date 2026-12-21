@@ -1,0 +1,30 @@
+services:
+  quant:
+    image: "${QUANT_IMAGE:?Set QUANT_IMAGE to an immutable quant image reference}"
+    pull_policy: never
+    restart: unless-stopped
+    ports: !override
+      - "127.0.0.1:${QUANT_PORT:?Set QUANT_PORT to an isolated loopback port}:8091"
+  backend:
+    image: "${BACKEND_IMAGE:?Set BACKEND_IMAGE to an immutable backend image reference}"
+    pull_policy: never
+    restart: unless-stopped
+    environment:
+      COINSCOPE_OOS_ENABLED: "${OOS_ENABLED:-false}"
+    ports: !override
+      - "127.0.0.1:${BACKEND_PORT:?Set BACKEND_PORT to an isolated loopback port}:8080"
+  frontend:
+    image: "${FRONTEND_IMAGE:?Set FRONTEND_IMAGE to an immutable frontend image reference}"
+    pull_policy: never
+    restart: unless-stopped
+    environment:
+      PORT: "5173"
+      NODE_ENV: production
+      VITE_API_PROXY_TARGET: "${FRONTEND_API_TARGET:-http://backend:8080}"
+      VITE_RESEARCH_API_PROXY_TARGET: "${FRONTEND_RESEARCH_API_TARGET:-http://backend:8080}"
+      VITE_DOCKER_WATCH_POLLING: "true"
+      VITE_OKX_WS_URL: "${FRONTEND_WS_URL:-/okx-ws/ws/v5/public}"
+      VITE_OKX_WS_PROXY_TARGET: "${FRONTEND_WS_TARGET:-wss://ws.okx.com}"
+      OKX_WS_HTTP_PROXY: "${FRONTEND_OKX_WS_HTTP_PROXY:-}"
+    ports: !override
+      - "127.0.0.1:${FRONTEND_PORT:?Set FRONTEND_PORT to an isolated loopback port}:5173"

@@ -1,6 +1,5 @@
 .market-research-page { min-width: 0; }
-.market-research-heading { align-items: center; }
-.market-research-readonly { flex: 0 0 auto; padding: 7px 11px; color: var(--muted); border: 1px solid var(--line); border-radius: 5px; background: var(--surface); font-size: 11px; }
+.market-research-readonly { margin-left:auto; flex: 0 0 auto; padding: 7px 11px; color: var(--muted); border: 1px solid var(--line); border-radius: 5px; background: var(--surface); font-size: 11px; }
 .market-research-controls { display: grid; grid-template-columns: minmax(160px, 220px) minmax(130px, 180px) minmax(0, 1fr); align-items: end; gap: 18px; padding: 18px 20px; }
 .market-research-controls label { display: grid; gap: 9px; min-width: 0; }
 .market-research-controls label > span { color: var(--muted); font-size: 12px; }
@@ -14,9 +13,12 @@
   .market-research-controls p { grid-column: 1 / -1; }
 }
 @media (max-width: 600px) {
-  .market-research-heading { align-items: start; flex-wrap: wrap; }
   .market-research-controls { gap: 14px; padding: 16px; }
   .market-research-controls select { padding-inline: 8px; font-size: 11px; }
   .market-research-workbench { gap: 16px; }
   .market-research-readonly { font-size: 10px; }
 }
+
+.research-sections { display: flex; align-items:center; flex-wrap:wrap; gap: clamp(16px, 2vw, 30px); border-bottom: 1px solid var(--line); }
+.research-sections a { padding: 10px 2px; color: var(--muted); font-size: clamp(13px, 2.8vw, 15px); border-bottom: 3px solid transparent; }
+.research-sections a:hover, .research-sections a[aria-current] { color: var(--accent); border-color: var(--accent); font-weight: 600; }

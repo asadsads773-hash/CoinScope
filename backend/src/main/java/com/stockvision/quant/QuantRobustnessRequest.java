@@ -14,6 +14,10 @@ record QuantRobustnessRequest(QuantBacktestRequest history, BigDecimal unitVolum
             "slippageBps", "unitVolume", "parameters");
 
     static QuantRobustnessRequest parse(JsonNode input, ObjectMapper mapper) {
+        return parse(input, mapper, new BigDecimal("10000"));
+    }
+
+    static QuantRobustnessRequest parse(JsonNode input, ObjectMapper mapper, BigDecimal minCapital) {
         if (input == null || !input.isObject()) throw bad("稳健性验证请求必须是 JSON 对象。");
         input.fieldNames().forEachRemaining(key -> {
             if (!FIELDS.contains(key)) throw bad("不支持的稳健性验证字段：" + key + "。");
@@ -32,7 +36,7 @@ record QuantRobustnessRequest(QuantBacktestRequest history, BigDecimal unitVolum
         }
         if (!base.has("bars")) base.put("bars", 3000);
         base.put("instId", swap.substring(0, swap.length() - 5)).put("rate", rate);
-        QuantBacktestRequest validated = QuantBacktestRequest.parse(base, mapper);
+        QuantBacktestRequest validated = QuantBacktestRequest.parse(base, mapper, minCapital);
         if ("test-strategy".equals(validated.templateId())) {
             throw bad("委托测试模板用于流程演示，不参与收益稳健性验证。");
         }

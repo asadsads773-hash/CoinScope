@@ -94,5 +94,15 @@ class ClickHouseCandleClientTest {
                 "async_insert=0", "wait_end_of_query=1", "INSERT INTO market_candle_history");
     }
 
+    @Test
+    void confirmedCoverageReadsOnlyTimestampsFromFinalState() throws Exception {
+        responses.add(new Response(200, "{\"open_time\":180000}\n{\"open_time\":240000}\n"));
+
+        assertThat(client.confirmedTimes(19L, 7, 120_000L, 360_000L)).containsExactlyInAnyOrder(180_000L, 240_000L);
+        assertThat(requests).singleElement().asString().contains("SELECT DISTINCT open_time",
+                "FROM market_candle_history FINAL", "state=2", "open_time>=120000", "open_time<360000",
+                "FORMAT JSONEachRow");
+    }
+
     private record Response(int status, String body) { }
 }

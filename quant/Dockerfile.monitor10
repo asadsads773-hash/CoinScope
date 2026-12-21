@@ -1,0 +1,5 @@
+FROM coinscope-research-observer:v9
+WORKDIR /monitor
+ENV PYTHONDONTWRITEBYTECODE=1 TZ=UTC
+COPY research_monitor10.py research_factors10.py research_markets10.py research_forward10.py plan_shadow.py ./
+CMD ["python","research_monitor10.py"]

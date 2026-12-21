@@ -1,0 +1,141 @@
+{
+  "schemaVersion": 1,
+  "releaseId": "v12-17-equity-curve-20261218",
+  "task": "17",
+  "createdAt": null,
+  "platform": "linux/amd64",
+  "target": {
+    "composeProject": "coinscope-v12-17-isolated",
+    "backendService": "backend",
+    "backendPort": 18080,
+    "frontendService": "frontend",
+    "frontendPort": 15173,
+    "loopbackOnly": true
+  },
+  "change": {
+    "affectedServices": ["backend", "frontend"],
+    "migrations": ["V12_17__quant_equity_snapshot.sql"],
+    "restartTradingCore": false,
+    "tradingImpact": "Read-only sampler. It calls account balance, positions and USDT transfer bills. It never places, cancels or closes orders and never changes leverage.",
+    "rollbackStrategy": "Set COINSCOPE_EQUITY_SAMPLING_ENABLED, COINSCOPE_EQUITY_REAL_SAMPLING_ENABLED and COINSCOPE_EQUITY_READ_ENABLED to false, restore the previous backend and frontend images, and keep the quant_equity_snapshot table and the seven-day income page."
+  },
+  "source": {
+    "gitDirty": true,
+    "gitHead": null,
+    "buildInputDigest": null,
+    "buildInputs": {}
+  },
+  "compatibility": {
+    "javaEndpoints": [
+      "/api/quant/live/equity-history",
+      "/api/quant/real/equity-history"
+    ],
+    "incomeFields": [
+      "netRealizedPnl",
+      "transfers.netExternalFlow",
+      "reconciliation.billSetDigest"
+    ],
+    "equityHistoryFields": [
+      "enabled",
+      "environment",
+      "scope",
+      "currency",
+      "accountId",
+      "from",
+      "to",
+      "generatedAt",
+      "bucketSeconds",
+      "complete",
+      "coverageComplete",
+      "pointCount",
+      "recordedBucketCount",
+      "missingBucketCount",
+      "incompleteRecordCount",
+      "gapCount",
+      "message",
+      "points[].bucketStart",
+      "points[].recorded",
+      "points[].equity",
+      "points[].marginUsed",
+      "points[].valuationComplete",
+      "points[].marginComplete",
+      "points[].flowComplete",
+      "points[].netExternalFlow",
+      "points[].equityChangeSincePrevious",
+      "points[].transferAdjustedChangeSincePrevious",
+      "points[].reasonCode",
+      "gaps[].from",
+      "gaps[].to",
+      "gaps[].bucketCount",
+      "gaps[].reason"
+    ],
+    "evidence": null
+  },
+  "images": {
+    "backend": {
+      "service": "backend",
+      "reference": "coinscope-backend:v12-17-20261218",
+      "imageId": null,
+      "digest": null,
+      "platform": "linux/amd64",
+      "archive": null,
+      "archiveSha256": null
+    },
+    "backendRollback": {
+      "service": "backend",
+      "reference": "coinscope-backend:v12-16",
+      "imageId": null,
+      "digest": null,
+      "platform": "linux/amd64",
+      "archive": null,
+      "archiveSha256": null
+    },
+    "frontend": {
+      "service": "frontend",
+      "reference": "coinscope-frontend:v12-17-20261218",
+      "imageId": null,
+      "digest": null,
+      "platform": "linux/amd64",
+      "archive": null,
+      "archiveSha256": null,
+      "serverCommand": ["node", "server.mjs"]
+    },
+    "frontendRollback": {
+      "service": "frontend",
+      "reference": "coinscope-frontend:v12-16a-20261218",
+      "imageId": null,
+      "digest": null,
+      "platform": "linux/amd64",
+      "archive": null,
+      "archiveSha256": null,
+      "serverCommand": ["node", "server.mjs"]
+    }
+  },
+  "artifacts": {
+    "files": {},
+    "buildContext": null
+  },
+  "migrations": [
+    {
+      "id": "V12_17__quant_equity_snapshot.sql",
+      "file": "migrations/V12_17__quant_equity_snapshot.sql",
+      "sha256": null,
+      "appliedAt": null,
+      "statement": "CREATE TABLE IF NOT EXISTS quant_equity_snapshot"
+    }
+  ],
+  "verification": {
+    "unitTests": null,
+    "typecheck": null,
+    "build": null,
+    "browserTests": null,
+    "dockerAvailable": null,
+    "isolatedDeploy": null,
+    "migrationRehearsal": null
+  },
+  "_fieldGuide": [
+    "Replace every null with a measured value. Never invent image digests, checksums or test results.",
+    "verification.* must be true before this release may be called deployable.",
+    "compatibility.evidence must record the observed response fields of the isolated rehearsal."
+  ]
+}

@@ -33,6 +33,23 @@ class QuantLiveRepositoryTest {
         assertFalse(sql.getAllValues().getLast().contains("active_key"), "Stopped fills must remain in the global ledger");
     }
 
+    @Test void summaryOnlyReturnsTheOwnersRowsFromTheSelectedEnvironment() {
+        var db = new JdbcTemplate(new org.springframework.jdbc.datasource.DriverManagerDataSource(
+                "jdbc:h2:mem:quantSummary;MODE=MySQL;DB_CLOSE_DELAY=-1", "sa", ""));
+        for (var env : OkxTradingEnvironment.values()) {
+            db.execute(env.tableSql("""
+                CREATE TABLE quant_live_session(session_id VARCHAR(36), account_id VARCHAR(36), strategy_name VARCHAR(50),
+                inst_id VARCHAR(32), bar VARCHAR(8), status VARCHAR(20), updated_at TIMESTAMP, created_at TIMESTAMP)
+                """));
+            for (String account : List.of("alice", "bob")) {
+                db.update(env.tableSql("INSERT INTO quant_live_session VALUES(?,?,?,?,?,?,?,?)"),
+                        account, account, env.name(), "BTC-USDT-SWAP", "4H", "RUNNING", Timestamp.from(Instant.EPOCH), Timestamp.from(Instant.EPOCH));
+            }
+            var rows = new QuantLiveRepository(db,json,mock(QuantLiveSchema.class),env).summaries("alice");
+            assertEquals(List.of(new QuantLiveModels.SessionSummary("alice",env.name(),"BTC-USDT-SWAP","4H","RUNNING",Instant.EPOCH)), rows);
+        }
+    }
+
     @Test void demoActiveMarkerAllowsDifferentTemplatesAndPeriodsInTheSameInstrument() {
         var session = session("STARTING"); repository.insert(session);
         var args = ArgumentCaptor.forClass(Object[].class);

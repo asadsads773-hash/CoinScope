@@ -1,0 +1,27 @@
+name: coinscope-monitor10
+services:
+  monitor:
+    build:
+      context: ./quant
+      dockerfile: Dockerfile.monitor10
+    user: "1000:1000"
+    network_mode: none
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    read_only: true
+    restart: unless-stopped
+    cpus: 0.25
+    mem_limit: 128m
+    pids_limit: 16
+    volumes:
+      - ${V10_INPUT:-../v10}/daily:/input/daily:ro
+      - ${V10_INPUT:-../v10}/observations:/input/observations:ro
+      - ./state:/state
+    healthcheck:
+      test: ["CMD", "python", "-c", "import json,time; d=json.load(open('/state/public/monitor.json')); assert time.time()>=1812844800 or ('report' in d and 0<=time.time()-d['at']/1000<180)"]
+      interval: 60s
+      start_period: 10s
+      timeout: 5s
+    logging:
+      driver: json-file
+      options: {max-size: 2m, max-file: "2"}

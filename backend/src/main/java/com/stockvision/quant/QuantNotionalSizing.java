@@ -20,7 +20,11 @@ final class QuantNotionalSizing {
             if (timestamp.isBefore(now.minusSeconds(30)) || timestamp.isAfter(now.plusSeconds(5)))
                 throw invalid("行情已过期，无法换算 USDT 金额，请稍后重试。");
         } catch (java.time.DateTimeException exception) { throw invalid("行情时间无效，无法换算 USDT 金额。"); }
-        BigDecimal price = positive(ticker, "last"), face = positive(instrument, "ctVal");
+        BigDecimal price = positive(ticker, "last");
+        BigDecimal face = QuantContractSpec.contractValue(instrument);
+        if (face == null || face.signum() <= 0) {
+            throw invalid("合约或行情字段 ctVal 或 ctMult 无效，无法换算 USDT 金额。");
+        }
         BigDecimal lot = positive(instrument, "lotSz"), minimum = positive(instrument, "minSz");
         BigDecimal perContract = price.multiply(face);
         BigDecimal contracts = amount.divide(perContract.multiply(lot), 0, RoundingMode.DOWN).multiply(lot);

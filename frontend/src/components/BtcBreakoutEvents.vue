@@ -109,11 +109,12 @@ onBeforeUnmount(() => {
   <section class="panel btc-events" :aria-labelledby="titleId">
     <div class="btc-events-heading">
       <h2 :id="titleId">BTC 4 小时突破事件</h2>
-      <RouterLink v-if="compact" class="outline-action" :to="{ name: 'quant-candidates', hash: '#btc-breakout-events' }">查看事件记录</RouterLink>
+      <RouterLink v-if="compact" class="outline-action" :to="{ name: 'quant-research', query: { tab: 'candidates' }, hash: '#btc-breakout-events' }">查看事件记录</RouterLink>
     </div>
 
     <p v-if="report?.automation?.enabled">模拟盘自动监听 · 15 分钟回踩 · 每次 {{ report.automation.margin }} USDT 保证金 × {{ report.automation.leverage }} 倍 · 止盈 {{ report.automation.reward }}R</p>
     <p v-if="report?.automation?.enabled">{{ report.automation.message }}<span v-if="report.automation.lastScan"> · 行情截至 {{ displayTime(report.automation.lastScan) }}</span></p>
+    <p v-if="report?.automation?.managementClass === 'UNMANAGED_EVENT'" class="btc-events-boundary">独立事件路线 · 不受冻结版本绑定：{{ report.automation.gateScope }}</p>
     <template v-if="!compact && report?.automation && getCurrentUser()?.canTrade">
       <button v-if="!settings" type="button" class="outline-action" @click="editSettings">模拟事件策略设置</button>
       <form v-else class="btc-events-actions" @submit.prevent="saveSettings">
@@ -172,6 +173,7 @@ onBeforeUnmount(() => {
 .btc-events-heading { justify-content: space-between; }
 .btc-events h2 { margin: 0; font: 650 18px/1.4 var(--display); }
 .btc-events p { margin: 8px 0 0; color: var(--muted); font-size: 13px; line-height: 1.65; }
+.btc-events-boundary { color: var(--ink) !important; font-size: 12px !important; }
 .btc-events-latest { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr)); gap: 10px 16px; margin: 10px 0 0; padding: 12px; background: var(--paper); }
 .btc-events-new { background: var(--accent-soft); }
 .btc-events-latest dt { color: var(--muted); font-size: 12px; }

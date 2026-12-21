@@ -95,7 +95,7 @@ async function followInstrument(item) {
   <div class="page-stack market-terminal">
     <section class="terminal-page-head">
       <div><h1>行情概览</h1></div>
-      <div class="terminal-controls"><button class="outline-action" :disabled="refreshing || market.loading" :aria-busy="refreshing" @click="refreshNow"><AppIcon name="clock" />{{ refreshing ? '刷新中…' : '刷新行情' }}</button></div>
+      <div class="terminal-controls"><RouterLink class="outline-action" to="/quant-research"><AppIcon name="command" />量化研究</RouterLink><button class="outline-action" :disabled="refreshing || market.loading" :aria-busy="refreshing" @click="refreshNow"><AppIcon name="clock" />{{ refreshing ? '刷新中…' : '刷新行情' }}</button></div>
     </section>
 
     <section class="dashboard-grid">

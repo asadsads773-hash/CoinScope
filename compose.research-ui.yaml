@@ -1,0 +1,10 @@
+# Optional overlay for the EXISTING application, never used by the research stack.
+services:
+  backend:
+    volumes:
+      - type: bind
+        source: ${RESEARCH_DATA:?set absolute research state path}/public
+        target: /run/coinscope-research
+        read_only: true
+        bind:
+          create_host_path: false

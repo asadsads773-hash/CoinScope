@@ -59,6 +59,17 @@ class QuantServiceClientTest {
         server.verify();
     }
 
+    @Test void researchBacktestUsesTheOptionalResearchClientAndFallsBackOnlyWhenAbsent() throws Exception {
+        var payload = mapper.createObjectNode().put("templateId", "double-ma").put("instId", "BTC-USDT-SWAP");
+        var researchBuilder = RestClient.builder().baseUrl("http://research.test");
+        var researchServer = MockRestServiceServer.bindTo(researchBuilder).build();
+        researchServer.expect(requestTo("http://research.test/backtests")).andExpect(method(HttpMethod.POST))
+                .andRespond(withSuccess("{\"templateId\":\"double-ma\"}", MediaType.APPLICATION_JSON));
+        client.configureResearch(researchBuilder.build());
+        assertEquals("double-ma", client.researchBacktest(payload).path("templateId").asText());
+        researchServer.verify();
+    }
+
     @Test void researchUsesIsolatedReadOnlyRouteWithNumericPayloadAndExplicitByteLength() throws Exception {
         var payload = mapper.createObjectNode().put("instId", "BTC-USDT-SWAP").put("bar", "15m");
         payload.putArray("candles").addObject().put("close", 60000).put("confirmed", true);

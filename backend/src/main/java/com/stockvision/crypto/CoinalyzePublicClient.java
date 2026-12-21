@@ -21,14 +21,19 @@ public class CoinalyzePublicClient {
     static final String REFERENCE_URL = "https://askthetape.com/m/estimated-leverage-ratio/";
     static final int MAX_BODY_BYTES = 1_048_576;
     private final String collectorBase;
+    private final String collectorToken;
     private final ObjectMapper mapper = new ObjectMapper();
 
-    public CoinalyzePublicClient() { this(""); }
+    public CoinalyzePublicClient() { this("", ""); }
 
     @Autowired
-    public CoinalyzePublicClient(@Value("${PUBLIC_MARKET_SOURCE_URL:}") String collectorBase) {
+    public CoinalyzePublicClient(@Value("${PUBLIC_MARKET_SOURCE_URL:}") String collectorBase,
+            @Value("${quant.service-token:}") String collectorToken) {
         this.collectorBase = collectorBase == null ? "" : collectorBase.trim().replaceAll("/+$", "");
+        this.collectorToken = collectorToken == null ? "" : collectorToken.trim();
     }
+
+    public CoinalyzePublicClient(String collectorBase) { this(collectorBase, ""); }
 
     public String getLiquidationsPage() {
         return get(SOURCE_URL, "coinalyze-liquidations");
@@ -48,6 +53,9 @@ public class CoinalyzePublicClient {
             connection.setReadTimeout(collected ? 15_000 : 8_000);
             connection.setInstanceFollowRedirects(false);
             connection.setRequestMethod("GET");
+            if (collected && !collectorToken.isBlank()) {
+                connection.setRequestProperty("X-Quant-Service-Token", collectorToken);
+            }
             int status = connection.getResponseCode();
             if (status == 403 || status == 429) throw new IllegalStateException("免费公开来源暂时限制访问，请稍后重试。");
             if (status != 200) throw new IllegalStateException("免费公开来源暂不可用，请稍后重试。");

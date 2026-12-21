@@ -1,0 +1,17 @@
+vectorbt==1.2.2
+nautilus_trader==1.231.0
+pyqlib==0.9.7
+filelock==4.5.1
+numpy==2.5.5
+pandas==3.1.2
+scikit-learn==1.10.0
+TA-Lib==0.8.4
+deap==1.4.4
+plotly==7.2.0
+tqdm==4.70.1
+tzlocal==5.4.5
+loguru==0.8.0
+pyzmq==27.3.0
+requests==2.34.2
+qrcode==8.2
+pillow==13.0.0

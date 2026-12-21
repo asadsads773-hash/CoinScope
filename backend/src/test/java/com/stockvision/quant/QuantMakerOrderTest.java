@@ -26,6 +26,11 @@ class QuantMakerOrderTest {
         assertEquals(original.path("price"), routed.path("price"));
         assertTrue(routed.path("postOnly").asBoolean());
         assertFalse(original.has("exchangePrice"));
+        assertEquals("ARRIVAL_BOOK",routed.at("/costReference/source").asText());
+        assertEquals(0,new BigDecimal("100.23").compareTo(routed.at("/costReference/bid").decimalValue()));
+        assertEquals(0,new BigDecimal("100.27").compareTo(routed.at("/costReference/ask").decimalValue()));
+        assertEquals(now.toString(),routed.at("/costReference/quoteAt").asText());
+        assertFalse(original.has("costReference"));
     }
     @Test void marketableSellUsesAskRoundedUpAndNeverImprovesTheSignalAgainstTheTrader() {
         assertEquals(0, new BigDecimal("100.3").compareTo(prepare(intent("SHORT", "90")).path("exchangePrice").decimalValue()));

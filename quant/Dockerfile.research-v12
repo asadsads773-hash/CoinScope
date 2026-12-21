@@ -1,0 +1,49 @@
+# V12 items 20A/20B: isolated research API, worker and migration image.
+#
+# Build context is the repository root:
+#   docker build -f quant/Dockerfile.research-v12 -t coinscope-research-v12:local .
+#
+# Only the read-only research modules, the pinned vn.py runtime and the
+# research_v12 package enter the image. The image has a MySQL client library
+# for the dedicated research database only. No account task, trading database
+# client, ledger or exchange credential is copied.
+FROM python:3.13-slim-bookworm@sha256:a1165e272e578941b84abc79e4ab38a0305cd12803a5c4247979ac7655f4d641
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PYTHONPATH=/opt/upstream:/app \
+    TZ=UTC
+
+WORKDIR /app
+
+COPY quant/research_v12/requirements.txt /tmp/requirements.txt
+RUN pip install --no-cache-dir -r /tmp/requirements.txt \
+ && rm -f /tmp/requirements.txt
+
+COPY integrations/vnpy-cta/runtime/ /opt/upstream/
+COPY quant/research.py quant/indicators.py quant/instruments.py quant/runner.py \
+     quant/strategies.py quant/parallel_demo_strategies.py quant/btc_drift_strategy.py /app/
+COPY quant/ai_research_jobs.py quant/ai_research_context.py quant/round3_ops12.py /app/
+COPY quant/research_v12/__init__.py quant/research_v12/schemas.py \
+     quant/research_v12/compute.py quant/research_v12/market_state.py \
+     quant/research_v12/canonical.py quant/research_v12/migration_contract.py \
+     quant/research_v12/config.py quant/research_v12/db.py \
+     quant/research_v12/repository.py quant/research_v12/jobs.py \
+     quant/research_v12/worker.py quant/research_v12/migrate.py \
+     quant/research_v12/api.py quant/research_v12/requirements.txt /app/research_v12/
+COPY quant/research_v12/migrations/ /app/research_v12/migrations/
+
+# vn.py writes its import-time log folder under .vntrader; keep it owned by the
+# unprivileged runtime user so the service never needs root.
+RUN mkdir -p /app/.vntrader \
+ && useradd --uid 10001 --create-home research \
+ && chown -R research:research /app
+
+USER research
+
+EXPOSE 8100
+
+HEALTHCHECK --interval=15s --timeout=5s --start-period=20s --retries=5 \
+  CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8100/health/ready', timeout=3).read()"
+
+CMD ["python", "-m", "uvicorn", "research_v12.api:app", "--host", "0.0.0.0", "--port", "8100"]

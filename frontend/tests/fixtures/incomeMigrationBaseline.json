@@ -1,0 +1,268 @@
+{
+  "schema": "coin scope income migration baseline v1",
+  "capturedBefore": "V12 16A TypeScript migration",
+  "capturedAt": "2026-12-18",
+  "capturedFrom": "Pre-16A item15.test.mjs and item16.test.mjs working-tree fixture amounts",
+  "income": {
+    "input": {
+      "currency": "USDT",
+      "scope": "ACCOUNT_LINEAR_SWAP_7D",
+      "environment": "DEMO",
+      "from": "2026-12-11T07:00:00Z",
+      "asOf": "2026-12-18T07:00:00.000Z",
+      "asOfMillis": 1797577200000,
+      "complete": true,
+      "billCount": 2,
+      "incomeBillCount": 2,
+      "transferBillCount": 2,
+      "totalBillCount": 4,
+      "duplicateIgnoredCount": 1,
+      "unclassifiedBillCount": 0,
+      "grossRealizedPnl": 100,
+      "tradingFees": -2,
+      "fundingPnl": -3,
+      "netRealizedPnl": 95,
+      "transfers": {
+        "currency": "USDT",
+        "transferIn": 1000,
+        "transferOut": -300,
+        "netExternalFlow": 700,
+        "billCount": 2,
+        "transferInCount": 1,
+        "transferOutCount": 1
+      },
+      "reconciliation": {
+        "complete": true,
+        "formula": "grossRealizedPnl + tradingFees + fundingPnl = netRealizedPnl",
+        "balanceFormula": "reportedBalanceChange = netRealizedPnl + netExternalFlow + unexplainedBalanceChange",
+        "incomeScanComplete": true,
+        "transferScanComplete": true,
+        "balanceComplete": true,
+        "balanceReconciled": true,
+        "tradeBillCount": 1,
+        "fundingBillCount": 1,
+        "transferInCount": 1,
+        "transferOutCount": 1,
+        "unclassifiedBillCount": 0,
+        "uniqueBillCount": 4,
+        "duplicateIgnoredCount": 1,
+        "rowBalanceDifferenceCount": 0,
+        "computedNetRealizedPnl": 95,
+        "reportedNetRealizedPnl": 95,
+        "difference": 0,
+        "netExternalFlow": 700,
+        "reportedBalanceChange": 795,
+        "unexplainedBalanceChange": 0,
+        "billSetDigest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "calendar": [
+        {
+          "date": "2026-12-11",
+          "partial": true,
+          "netRealizedPnl": 0,
+          "markets": []
+        },
+        {
+          "date": "2026-12-12",
+          "partial": false,
+          "netRealizedPnl": 0,
+          "markets": []
+        },
+        {
+          "date": "2026-12-13",
+          "partial": false,
+          "netRealizedPnl": 0,
+          "markets": []
+        },
+        {
+          "date": "2026-12-14",
+          "partial": false,
+          "netRealizedPnl": 0,
+          "markets": []
+        },
+        {
+          "date": "2026-12-15",
+          "partial": false,
+          "netRealizedPnl": 0,
+          "markets": []
+        },
+        {
+          "date": "2026-12-16",
+          "partial": false,
+          "netRealizedPnl": 0,
+          "markets": []
+        },
+        {
+          "date": "2026-12-17",
+          "partial": false,
+          "netRealizedPnl": 0,
+          "markets": []
+        },
+        {
+          "date": "2026-12-18",
+          "partial": true,
+          "netRealizedPnl": 95,
+          "markets": [
+            {
+              "instId": "BTC-USDT-SWAP",
+              "billCount": 2,
+              "grossRealizedPnl": 100,
+              "tradingFees": -2,
+              "fundingPnl": -3,
+              "netRealizedPnl": 95
+            }
+          ]
+        }
+      ],
+      "message": "账户近7天USDT线性永续已实现净收益。"
+    },
+    "normalized": {
+      "netRealizedPnl": 95,
+      "grossRealizedPnl": 100,
+      "tradingFees": -2,
+      "fundingPnl": -3,
+      "transfers": {
+        "transferIn": 1000,
+        "transferOut": -300,
+        "netExternalFlow": 700
+      }
+    }
+  },
+  "tradeCost": {
+    "input": {
+      "environment": "DEMO",
+      "currency": "USDT",
+      "scope": "TRADE_COST_7D",
+      "from": "2026-12-11T07:00:00.000Z",
+      "asOf": "2026-12-18T07:00:00.000Z",
+      "asOfMillis": 1797577200000,
+      "complete": true,
+      "costTreatment": "BILL_ACTUAL_PLUS_ANALYSIS_ONLY_ESTIMATE",
+      "fundingTreatment": "ACCOUNT_FUNDING_NOT_ALLOCATED_TO_FILL",
+      "estimatePolicy": {
+        "source": "PERSISTED_ORDER_INTENT_ARRIVAL_BOOK",
+        "maxQuoteAgeMillis": 65000,
+        "immediatePolicies": [
+          "FOK_ENTRY",
+          "IOC_EXIT"
+        ],
+        "passiveOrdersEstimated": false,
+        "positiveSign": "ADVERSE"
+      },
+      "billSetDigest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "fillSetDigest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "fillScanComplete": true,
+      "fillDuplicateIgnoredCount": 0,
+      "tradeBillCount": 1,
+      "fillCount": 1,
+      "itemCount": 1,
+      "matchedFillCount": 1,
+      "estimatedCount": 1,
+      "truncated": false,
+      "items": [
+        {
+          "billId": "102",
+          "billTs": 1797577195000,
+          "instId": "BTC-USDT-SWAP",
+          "orderId": "order-102",
+          "clientOrderId": "client-102",
+          "exchangeTradeId": "exchange-102",
+          "fillId": "fill-102",
+          "positionEffect": "OPEN",
+          "side": "BUY",
+          "actual": {
+            "realizedPnl": 0.5,
+            "feeSigned": -0.1,
+            "balanceChange": 0.4,
+            "netAfterFee": 0.4
+          },
+          "execution": {
+            "price": 101,
+            "contracts": 2,
+            "contractValue": 0.5,
+            "baseQuantity": 1,
+            "notionalUsdt": 101,
+            "source": "FILL_HISTORY"
+          },
+          "reference": {
+            "source": "ARRIVAL_BOOK",
+            "usedForExecutionEstimate": true,
+            "reason": null,
+            "quoteAt": "2026-12-18T06:59:53.000Z",
+            "quoteAtMillis": 1797577193000,
+            "quoteLagMillis": 2000,
+            "bid": 99.5,
+            "ask": 100.5,
+            "mid": 100,
+            "nearTouch": 100.5,
+            "quotedSpreadPrice": 1,
+            "quotedSpreadBps": 100
+          },
+          "estimated": {
+            "benchmark": "ORDER_INTENT_QUOTE_MID",
+            "costSign": "POSITIVE_ADVERSE",
+            "includedInActualNet": false,
+            "halfSpreadBps": 50,
+            "halfSpreadUsdt": 0.5,
+            "slippageBps": 50,
+            "slippageUsdt": 0.5,
+            "totalDeviationBps": 100,
+            "totalDeviationUsdt": 1
+          },
+          "estimateUnavailableReason": null,
+          "reconciliation": {
+            "fillMatched": true,
+            "billIdMatched": true,
+            "feeMatched": true,
+            "realizedPnlMatched": true,
+            "priceQuantityMatched": true,
+            "reconciled": true
+          }
+        }
+      ],
+      "message": "近7天成交账单已与成交历史核对，估算仅用于分析。"
+    },
+    "normalized": {
+      "selectedBillId": "102",
+      "actual": {
+        "realizedPnl": 0.5,
+        "feeSigned": -0.1,
+        "balanceChange": 0.4,
+        "netAfterFee": 0.4
+      },
+      "estimated": {
+        "halfSpreadBps": 50,
+        "halfSpreadUsdt": 0.5,
+        "slippageBps": 50,
+        "slippageUsdt": 0.5,
+        "totalDeviationBps": 100,
+        "totalDeviationUsdt": 1
+      },
+      "formulas": {
+        "baseQuantity": 1,
+        "halfSpreadPrice": 0.5,
+        "residualPrice": 0.5,
+        "totalPrice": 1,
+        "totalDeviationPrice": 1,
+        "counterpartyPrice": 100.5,
+        "halfSpreadBps": 50,
+        "halfSpreadUsdt": 0.5,
+        "slippageBps": 50,
+        "slippageUsdt": 0.5,
+        "totalDeviationBps": 100,
+        "totalDeviationUsdt": 1
+      },
+      "audit": {
+        "tradeBillCount": 1,
+        "fillCount": 1,
+        "itemCount": 1,
+        "matchedFillCount": 1,
+        "estimatedCount": 1,
+        "fillScanComplete": true,
+        "truncated": false,
+        "billSetDigest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "fillSetDigest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      }
+    }
+  }
+}

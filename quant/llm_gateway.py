@@ -4,6 +4,7 @@ from dataclasses import dataclass
 import http.client
 import ipaddress
 import json
+import math
 import os
 import re
 import socket
@@ -12,6 +13,9 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode, urlsplit, urlunsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 from uuid import uuid4
+
+CONTRACT_VERSION = "v12.ai.complete.v2"
+ACTIONS = ("TEST", "ANALYZE", "MONTHLY_REVIEW")
 
 
 @dataclass(frozen=True)
@@ -34,7 +38,9 @@ MODEL_STUDIO_WORKSPACE = re.compile(r"ws[-_][a-z0-9-]+\.[a-z0-9-]+\.maas\.aliyun
 
 
 class ProviderError(Exception):
-    pass
+    def __init__(self, message, code="PROVIDER_ERROR"):
+        super().__init__(message)
+        self.code = code
 
 
 def private_origins():
@@ -83,7 +89,9 @@ def normalize_base(value, provider):
 def public_state(state):
     return {
         "profiles": [
-            {field: profile[field] for field in ("id", "name", "format", "baseUrl", "model", "maxTokensField")}
+            {field: profile[field] for field in (
+                "id", "name", "format", "baseUrl", "model", "maxTokensField", "revision",
+                "inputUsdPerMillion", "outputUsdPerMillion") if field in profile}
             | {"hasKey": bool(profile["key"])} for profile in state.get("profiles", {}).values()
         ],
         "defaultProfileId": state.get("defaultProfileId"),
@@ -98,6 +106,54 @@ def stored_profile(state, profile_id):
     if not isinstance(profile_id, str) or profile_id not in state.get("profiles", {}):
         raise ValueError("这条 AI 连接不存在。")
     return state["profiles"][profile_id]
+
+
+def validate_frozen_profile(state, fields):
+    expected_keys = {
+        "contractVersion", "serviceIdentity", "id", "action", "profileRevision", "model",
+        "providerFormat", "configDigest", "instructions", "text", "maxTokens", "maxInputBytes",
+        "timeoutSeconds", "requestId", "idempotencyKey",
+    }
+    if not isinstance(fields, dict) or set(fields) != expected_keys:
+        raise ValueError("模型调用请求字段不符合统一契约。")
+    if fields["contractVersion"] != CONTRACT_VERSION:
+        raise ValueError("模型调用契约版本不匹配。")
+    if fields["serviceIdentity"] != "coinscope-java-gateway":
+        raise ValueError("模型调用服务身份无效。")
+    if fields["action"] not in ACTIONS:
+        raise ValueError("模型调用动作无效。")
+    profile = stored_profile(state, fields["id"])
+    for key, column in (("profileRevision", "revision"), ("model", "model"),
+                        ("providerFormat", "format")):
+        if fields[key] != profile.get(column):
+            raise ValueError(f"模型调用的冻结{key}与当前连接不匹配。")
+    instructions = fields["instructions"]
+    text = fields["text"]
+    max_tokens = fields["maxTokens"]
+    max_input = fields["maxInputBytes"]
+    timeout = fields["timeoutSeconds"]
+    request_id = fields["requestId"]
+    idempotency = fields["idempotencyKey"]
+    config_fields = [CONTRACT_VERSION, fields["action"], fields["id"], fields["profileRevision"],
+                     fields["model"], fields["providerFormat"], str(max_tokens), str(max_input),
+                     str(timeout)]
+    digest = digest_config("\n".join(config_fields))
+    if (not isinstance(instructions, str) or len(instructions) > 4000
+            or not isinstance(text, str)
+            or len((instructions + text).encode("utf-8")) > max_input
+            or type(max_tokens) is not int or not 1 <= max_tokens <= 2000
+            or type(max_input) is not int or not 1024 <= max_input <= 48000
+            or type(timeout) is not int or not 1 <= timeout <= 59
+            or not isinstance(request_id, str) or not 1 <= len(request_id) <= 64
+            or not isinstance(idempotency, str) or not 8 <= len(idempotency) <= 128
+            or fields["configDigest"] != digest):
+        raise ValueError("模型调用参数或配置摘要超出限制。")
+    return profile
+
+
+def digest_config(value):
+    from hashlib import sha256
+    return sha256(value.encode("utf-8")).hexdigest()
 
 
 def resolve_connection(state, fields):
@@ -124,6 +180,7 @@ def resolve_connection(state, fields):
 def save_profile(state, fields):
     if not isinstance(fields, dict) or set(fields) - {
         "id", "name", "format", "baseUrl", "model", "apiKey", "clearKey", "maxTokensField",
+        "inputUsdPerMillion", "outputUsdPerMillion", "revision",
     }:
         raise ValueError("连接设置格式无效。")
     name, model = fields.get("name"), fields.get("model")
@@ -139,11 +196,28 @@ def save_profile(state, fields):
     if profile_id is None and len(state.get("profiles", {})) >= 25:
         raise ValueError("最多可保存 25 条 AI 连接。")
     profile_id = profile_id or uuid4().hex
+    previous = state.get("profiles", {}).get(profile_id, {})
     state.setdefault("profiles", {})[profile_id] = {
         "id": profile_id, "name": name.strip(), **connection, "model": model,
-        "maxTokensField": tokens_field, "revision": uuid4().hex,
+        "maxTokensField": tokens_field,
+        "inputUsdPerMillion": pricing(fields, "inputUsdPerMillion", previous),
+        "outputUsdPerMillion": pricing(fields, "outputUsdPerMillion", previous),
+        "revision": uuid4().hex,
     }
     return profile_id
+
+
+def pricing(fields, field, previous):
+    if field not in fields:
+        return previous.get(field)
+    value = fields.get(field)
+    if value in (None, ""):
+        return None
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        raise ValueError("模型单价应为非负数字（USD / 百万 token）。")
+    if value < 0 or value > 10000:
+        raise ValueError("模型单价超出允许范围。")
+    return value
 
 
 def update_state(state, request):
@@ -177,20 +251,39 @@ def send_direct(url, payload, headers, timeout):
     if not addresses or (not trusted and any(not is_public(entry[4][0]) for entry in addresses)):
         raise ProviderError("接口解析到了私有或保留地址。")
     cls = http.client.HTTPSConnection if url.scheme == "https" else http.client.HTTPConnection
+    deadline = monotonic() + timeout
 
     # Pin the socket to a checked address while retaining the host for TLS certificate verification.
     address = addresses[0][4][0]
     conn = cls(url.hostname, port, timeout=timeout)
-    conn._create_connection = lambda _, deadline, source: socket.create_connection((address, port), deadline, source)
+    conn._create_connection = lambda _, limit, source: socket.create_connection((address, port), limit, source)
     try:
         target = url.path + ("?" + url.query if url.query else "")
         conn.request("GET" if payload is None else "POST", target, body=payload, headers=headers)
         with conn.getresponse() as response:
             status = response.status
-            data = response.read(MAX_RESPONSE + 1) if 200 <= status < 300 else b""
+            data = read_until_deadline(response, deadline) if 200 <= status < 300 else b""
         return status, data
     finally:
         conn.close()
+
+
+def read_until_deadline(response, deadline):
+    output = bytearray()
+    while len(output) <= MAX_RESPONSE:
+        remaining = deadline - monotonic()
+        if remaining <= 0:
+            raise TimeoutError("provider response deadline exceeded")
+        stream = getattr(response, "fp", None)
+        raw = getattr(stream, "raw", None)
+        sock = getattr(raw, "_sock", None)
+        if sock is not None:
+            sock.settimeout(remaining)
+        chunk = response.read(min(65536, MAX_RESPONSE + 1 - len(output)))
+        if not chunk:
+            break
+        output.extend(chunk)
+    return bytes(output)
 
 
 def send(url, payload, headers, timeout):
@@ -198,9 +291,10 @@ def send(url, payload, headers, timeout):
     if not proxy or origin_for(url) not in OFFICIAL_ORIGINS:
         return send_direct(url, payload, headers, timeout)
     opener = build_opener(ProxyHandler({"https": proxy}), NoRedirect())
+    deadline = monotonic() + timeout
     try:
         with opener.open(Request(urlunsplit(url), data=payload, headers=headers), timeout=timeout) as response:
-            return response.status, response.read(MAX_RESPONSE + 1)
+            return response.status, read_until_deadline(response, deadline)
     except HTTPError as error:
         with error:
             return error.code, b""
@@ -232,22 +326,28 @@ def provider_headers(profile, url):
 def provider_json(url, payload, headers, timeout, listing=False):
     try:
         status, data = send(url, payload, headers, timeout)
-    except (OSError, URLError, http.client.HTTPException):
-        raise ProviderError("服务器连接 AI 供应商失败或超时。") from None
+    except (TimeoutError, socket.timeout):
+        raise ProviderError("服务器连接 AI 供应商超时。", "PROVIDER_TIMEOUT") from None
+    except URLError as error:
+        if isinstance(error.reason, (TimeoutError, socket.timeout)):
+            raise ProviderError("服务器连接 AI 供应商超时。", "PROVIDER_TIMEOUT") from None
+        raise ProviderError("服务器连接 AI 供应商失败。", "PROVIDER_DISCONNECTED") from None
+    except (OSError, http.client.HTTPException):
+        raise ProviderError("服务器连接 AI 供应商失败。", "PROVIDER_DISCONNECTED") from None
     if status in (401, 403):
-        raise ProviderError("供应商拒绝了认证，请检查 API 密钥和权限。")
+        raise ProviderError("供应商拒绝了认证，请检查 API 密钥和权限。", "PROVIDER_AUTH")
     if status == 429:
-        raise ProviderError("供应商限制了请求，请检查额度或稍后重试。")
+        raise ProviderError("供应商限制了请求，请检查额度或稍后重试。", "PROVIDER_QUOTA_EXHAUSTED")
     if listing and status in (404, 405, 501):
-        raise ProviderError("当前接口不提供模型列表，请检查 Base URL 或手填模型 ID。")
+        raise ProviderError("当前接口不提供模型列表，请检查 Base URL 或手填模型 ID。", "MODEL_LIST_UNSUPPORTED")
     if not 200 <= status < 300:
-        raise ProviderError(f"供应商返回 HTTP {status}，请检查 Base URL、协议和模型。")
+        raise ProviderError(f"供应商返回 HTTP {status}，请检查 Base URL、协议和模型。", "PROVIDER_HTTP")
     if len(data) > MAX_RESPONSE:
-        raise ProviderError("供应商响应超过大小限制。")
+        raise ProviderError("供应商响应超过大小限制。", "PROVIDER_RESPONSE_INVALID")
     try:
         return json.loads(data)
     except ValueError:
-        raise ProviderError("供应商未返回有效 JSON。") from None
+        raise ProviderError("供应商未返回有效 JSON。", "PROVIDER_RESPONSE_INVALID") from None
 
 
 def model_ids(rows, field, key):
@@ -322,13 +422,44 @@ def model_list_result(models, more):
             "truncated": more or len(models) > MAX_MODELS}
 
 
-def complete(profile, instructions, text, max_tokens=1500, timeout=45):
+def normalized_usage(format_id, data):
+    usage = data.get("usage") if isinstance(data, dict) else None
+    if not isinstance(usage, dict):
+        return None
+    if format_id == "chat":
+        input_tokens, output_tokens = usage.get("prompt_tokens"), usage.get("completion_tokens")
+    else:
+        input_tokens, output_tokens = usage.get("input_tokens"), usage.get("output_tokens")
+    total_tokens = usage.get("total_tokens")
+    values = {}
+    for name, value in (("inputTokens", input_tokens), ("outputTokens", output_tokens),
+                        ("totalTokens", total_tokens)):
+        if value is None:
+            values[name] = None
+        elif type(value) is int and value >= 0:
+            values[name] = value
+        else:
+            return None
+    if all(value is None for value in values.values()):
+        return None
+    if values["totalTokens"] is None and values["inputTokens"] is not None and values["outputTokens"] is not None:
+        values["totalTokens"] = values["inputTokens"] + values["outputTokens"]
+    if (values["totalTokens"] is not None and values["inputTokens"] is not None
+            and values["outputTokens"] is not None
+            and values["totalTokens"] != values["inputTokens"] + values["outputTokens"]):
+        return None
+    return values
+
+
+def complete_with_usage(profile, instructions, text, max_tokens=1500, timeout=45, request_id=None):
     format_id = profile["format"]
     provider = PROVIDERS[format_id]
     base = normalize_base(profile["baseUrl"], provider)
     url = urlsplit(base + "/" + provider.path)
     key = profile["key"]
     headers = provider_headers(profile, url)
+    if request_id:
+        headers["Idempotency-Key"] = request_id
     messages = [{"role": "user", "content": text}]
     payload = {"model": profile["model"]}
     if format_id == "responses":
@@ -340,10 +471,35 @@ def complete(profile, instructions, text, max_tokens=1500, timeout=45):
         payload[profile["maxTokensField"]] = max_tokens
 
     data = provider_json(url, json.dumps(payload, ensure_ascii=False).encode("utf-8"), headers, timeout)
+    reported_model = data.get("model") if isinstance(data, dict) else None
+    if (isinstance(reported_model, str) and reported_model.strip()
+            and reported_model.strip() != profile["model"]):
+        raise ProviderError("供应商返回的模型与冻结配置不一致。", "PROVIDER_MODEL_MISMATCH")
     try:
         answer = extract_text(format_id, data)
     except (AttributeError, KeyError, IndexError, TypeError):
-        raise ProviderError("供应商返回的内容与配置的接口协议不匹配。") from None
+        raise ProviderError("供应商返回的内容与配置的接口协议不匹配。", "PROVIDER_RESPONSE_INVALID") from None
     if not isinstance(answer, str) or not answer.strip():
-        raise ProviderError("供应商未返回文本，请检查模型和输出上限。")
-    return (answer.replace(key, "[密钥已隐藏]") if key else answer).strip()[:7000]
+        raise ProviderError("供应商未返回文本，请检查模型和输出上限。", "PROVIDER_RESPONSE_INVALID")
+    provider_request_id = data.get("id") if isinstance(data, dict) else None
+    if (not isinstance(provider_request_id, str) or not provider_request_id.strip()
+            or len(provider_request_id) > 200 or (key and key in provider_request_id)):
+        provider_request_id = None
+    return {
+        "model": profile["model"],
+        "text": (answer.replace(key, "[密钥已隐藏]") if key else answer).strip()[:7000],
+        "usage": normalized_usage(format_id, data),
+        "usageStatus": usage_status(format_id, data),
+        "providerRequestId": provider_request_id,
+    }
+
+
+def complete(profile, instructions, text, max_tokens=1500, timeout=45):
+    return complete_with_usage(profile, instructions, text, max_tokens, timeout)["text"]
+
+
+def usage_status(format_id, data):
+    usage = data.get("usage") if isinstance(data, dict) else None
+    if not isinstance(usage, dict):
+        return "MISSING"
+    return "VALID" if normalized_usage(format_id, data) is not None else "INVALID"

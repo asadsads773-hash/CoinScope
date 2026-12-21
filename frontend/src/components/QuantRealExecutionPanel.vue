@@ -1,6 +1,8 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import api from '../utils/api'
+import { getCurrentUser } from '../utils/authSession'
+import { isClosePreview, isCloseResult } from '../utils/phaseThree'
 import { activeLiveSession, liveOrderStatusLabels, liveStatusLabels, quantLeverageLimit } from '../utils/quantLive'
 
 const props = defineProps({ preset: { type: Object, required: true }, instrument: Object, canOperate: Boolean })
@@ -83,11 +85,28 @@ async function act(path, payload, success) {
     void refresh()
   }
 }
-function stop(session) {
-  if (!props.canOperate || pending.value || ['STOPPING', 'FLATTENING'].includes(session.status)
-    || !window.confirm(`停止 ${session.instId} 实盘策略并平掉该实例的真实持仓？`)) return
-  return act(`/quant/real/sessions/${encodeURIComponent(session.sessionId)}/stop-and-close`, { confirmReal: true },
-    data => data?.message || '已提交停止并平仓，等待交易所核对。')
+async function stop(session) {
+  if (!props.canOperate || pending.value || ['STOPPING', 'FLATTENING'].includes(session.status)) return
+  pending.value = true
+  actionError.value = ''
+  message.value = ''
+  try {
+    const sessionIds = [session.sessionId]
+    const { data: preview } = await api.post('/quant/real/sessions/close-batch/preview', { sessionIds }, { timeout: 60000 })
+    if (!isClosePreview(preview, true, getCurrentUser()?.accountId, sessionIds)) throw new Error('实盘平仓预览响应无效，未提交任何平仓请求。')
+    const item = preview.items[0]
+    if (!window.confirm(`确认实盘平仓预览：${item.instId} ${item.bar}，方向 ${item.direction}，可平 ${item.closableVolume ?? '待核对'} 张，关联委托 ${item.orders.length} 笔，排除人工挂单 ${preview.manualOrdersExcluded.length} 笔，有效至 ${new Date(preview.expiresAt).toLocaleString('zh-CN')}。`)) return
+    const { data: result } = await api.post('/quant/real/sessions/close-batch', {
+      previewId: preview.previewId, sessionIds: preview.selected, confirmClose: true, confirmReal: true,
+    }, { timeout: 90000 })
+    if (!isCloseResult(result, true)) throw new Error('实盘平仓结果响应无效，请刷新后核对，避免重复操作。')
+    message.value = `已受理 ${result.accepted.length} 项，已核实成交 ${result.filled.length} 项，待核对 ${result.unconfirmed.length} 项，拒绝 ${result.rejected.length} 项。`
+  } catch (error) {
+    actionError.value = error.response?.data?.detail || error.message || '平仓结果暂未确认，请先查看实盘运行状态与交易所持仓。'
+  } finally {
+    pending.value = false
+    void refresh()
+  }
 }
 function confirmFlat(session) {
   if (!props.canOperate || pending.value || !window.confirm(`确认 ${session.instId} 已空仓，并归档旧策略仓位记录？`)) return

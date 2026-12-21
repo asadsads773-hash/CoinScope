@@ -1,0 +1,28 @@
+services:
+  backend:
+    image: "${BACKEND_IMAGE:?Set BACKEND_IMAGE to an immutable backend image reference}"
+    pull_policy: never
+    restart: unless-stopped
+    environment:
+      COINSCOPE_STRATEGY_LIFECYCLE_ENABLED: "${COINSCOPE_STRATEGY_LIFECYCLE_ENABLED:-false}"
+      COINSCOPE_STRATEGY_LIFECYCLE_PREVIEW_TTL_SECONDS: "${COINSCOPE_STRATEGY_LIFECYCLE_PREVIEW_TTL_SECONDS:-300}"
+      COINSCOPE_STRATEGY_LIFECYCLE_MAX_BUDGET_RENEWAL_DAYS: "${COINSCOPE_STRATEGY_LIFECYCLE_MAX_BUDGET_RENEWAL_DAYS:-366}"
+      COINSCOPE_STRATEGY_LIFECYCLE_MAX_VERSIONS: "${COINSCOPE_STRATEGY_LIFECYCLE_MAX_VERSIONS:-500}"
+    ports: !override
+      - "127.0.0.1:${BACKEND_PORT:?Set BACKEND_PORT to an isolated loopback port}:8080"
+
+  frontend:
+    image: "${FRONTEND_IMAGE:?Set FRONTEND_IMAGE to an immutable frontend image reference}"
+    pull_policy: never
+    restart: unless-stopped
+    environment:
+      PORT: "5173"
+      NODE_ENV: production
+      VITE_API_PROXY_TARGET: "${FRONTEND_API_TARGET:?Set FRONTEND_API_TARGET}"
+      VITE_RESEARCH_API_PROXY_TARGET: "${FRONTEND_RESEARCH_API_TARGET:?Set FRONTEND_RESEARCH_API_TARGET}"
+      VITE_DOCKER_WATCH_POLLING: "true"
+      VITE_OKX_WS_URL: "${FRONTEND_WS_URL:?Set FRONTEND_WS_URL}"
+      VITE_OKX_WS_PROXY_TARGET: "${FRONTEND_WS_TARGET:?Set FRONTEND_WS_TARGET}"
+      OKX_WS_HTTP_PROXY: "${FRONTEND_OKX_WS_HTTP_PROXY:-}"
+    ports: !override
+      - "127.0.0.1:${FRONTEND_PORT:?Set FRONTEND_PORT to an isolated loopback port}:5173"

@@ -1,0 +1,69 @@
+{
+  "schemaVersion": 1,
+  "releaseId": "v12-23-backtest-20261218",
+  "task": "23",
+  "status": "CANDIDATE_NOT_DEPLOYABLE",
+  "platform": "linux/amd64",
+  "target": {
+    "composeProject": "coinscope-v12-23-isolated",
+    "backendService": "backend",
+    "frontendService": "frontend",
+    "loopbackOnly": true
+  },
+  "change": {
+    "affectedServices": ["backend", "frontend", "research-quant"],
+    "migrations": ["V12_23__quant_research_job.sql"],
+    "restartTradingCore": false,
+    "tradingImpact": "Research-only historical backtests. New routes require operator authentication, freeze public market inputs in the Java job ledger, and never read trading credentials, call private exchange APIs, start strategy sessions, place orders or change leverage. research-quant has no host port or exchange credentials; the existing quant:8091 and /live/* routes remain unchanged."
+  },
+  "compatibility": {
+    "taskType": "BACKTEST",
+    "algorithmVersion": "coinscope-backtest-v1",
+    "javaEndpoints": [
+      "POST /api/quant/research/backtests",
+      "GET /api/quant/research/backtests",
+      "GET /api/quant/research/backtests/{id}",
+      "GET /api/quant/research/backtests/{id}/events",
+      "POST /api/quant/research/backtests/{id}/cancel",
+      "GET /api/quant/research/backtests/{id}/export",
+      "GET /api/quant/research/backtests/instruments/{instId}",
+      "POST /api/quant/research/backtests/types/BACKTEST/enable",
+      "POST /api/quant/research/backtests/types/BACKTEST/disable"
+    ],
+    "featureFlags": {
+      "RESEARCH_JOBS_ENABLED": false,
+      "RESEARCH_SCHEDULE_ENABLED": false,
+      "RESEARCH_BACKTEST_ENABLED": false
+    },
+    "upstream": {
+      "preservesQuant8091": true,
+      "preservesLiveRoutes": true,
+      "matchingRule": "next-bar-open-ohlc-no-intrabar-ordering-v1"
+    }
+  },
+  "images": {
+    "backend": {"service": "backend", "reference": "coinscope-backend:v12-23-20261218", "imageId": null, "digest": null},
+    "frontend": {"service": "frontend", "reference": "coinscope-frontend:v12-23-20261218", "imageId": null, "digest": null},
+    "researchQuant": {"service": "research-quant", "reference": "coinscope-research-quant:v12-23-20261218", "imageId": null, "digest": null}
+  },
+  "migrations": [{
+    "id": "V12_23__quant_research_job.sql",
+    "file": "migrations/V12_23__quant_research_job.sql",
+    "sha256": null,
+    "statement": "CREATE quant_research_job, quant_research_job_event and quant_research_type_setting"
+  }],
+  "verification": {
+    "backendTargetedTests": null,
+    "backendFullPackage": null,
+    "frontendTypecheck": null,
+    "frontendUnitTests": null,
+    "frontendBuild": null,
+    "browserTests": null,
+    "migrationDdlRehearsal": null,
+    "dockerAvailable": null,
+    "isolatedDeploy": null,
+    "rollbackRehearsal": null,
+    "deployable": false,
+    "notes": "Fill values from actual isolated evidence only."
+  }
+}

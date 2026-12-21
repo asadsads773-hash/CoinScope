@@ -8,7 +8,6 @@
 **/target/
 **/__pycache__/
 **/*.pyc
-ml-service/models/
 **/*.log
 .idea/
 .vscode/

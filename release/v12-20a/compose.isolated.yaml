@@ -1,0 +1,14 @@
+# TEST ONLY. Never load this file for a shared or production stack.
+#
+# It maps a loopback-only port and opens the diagnostics endpoint so an isolated
+# comparison run can reach research-api. The shipped compose.release.yaml
+# publishes no host port and keeps diagnostics closed.
+
+services:
+  research-api:
+    environment:
+      RESEARCH_V12_DIAGNOSTICS_ENABLED: "true"
+      RESEARCH_V12_DIAGNOSTICS_TOKEN: "${RESEARCH_V12_DIAGNOSTICS_TOKEN:?Set RESEARCH_V12_DIAGNOSTICS_TOKEN for the isolated diagnostics stack}"
+      RESEARCH_V12_DIAGNOSTICS_MAX_CONCURRENCY: "${RESEARCH_V12_DIAGNOSTICS_MAX_CONCURRENCY:-1}"
+    ports: !override
+      - "127.0.0.1:${RESEARCH_V12_TEST_PORT:?Set RESEARCH_V12_TEST_PORT to an isolated loopback port}:8100"

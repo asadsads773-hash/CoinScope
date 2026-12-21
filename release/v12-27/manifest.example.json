@@ -1,0 +1,58 @@
+{
+  "schemaVersion": 1,
+  "releaseId": "v12-27-strategy-competition-20261218",
+  "task": "27",
+  "status": "CANDIDATE_NOT_DEPLOYABLE",
+  "platform": "linux/amd64",
+  "target": "isolated Compose backend + frontend",
+  "change": {
+    "affectedServices": ["backend", "frontend"],
+    "restartTradingCore": false,
+    "tradingImpact": "No order, cancel, close, leverage, session or strategy-start route is added or changed. The existing quant:8091 service and /live/* routes stay in place; Python research receives only frozen public research input and returns readonly evidence.",
+    "rollbackStrategy": "Disable COINSCOPE_STRATEGY_COMPETITION_ENABLED and the STRATEGY_COMPETITION task type, restore previous backend and frontend images, and retain every quant_research_job, quant_research_job_event and quant_research_type_setting row."
+  },
+  "source": {
+    "commit": "",
+    "branch": "",
+    "dirty": true,
+    "inputDigest": ""
+  },
+  "compatibility": {
+    "taskType": "STRATEGY_COMPETITION",
+    "taskRegistryTaskType": "BACKTEST",
+    "requiresMigration": "backend/src/main/resources/db/migration/V12_23__quant_research_job.sql",
+    "featureFlags": {
+      "COINSCOPE_STRATEGY_COMPETITION_ENABLED": false,
+      "RESEARCH_JOBS_ENABLED": false
+    },
+    "referenceTaskTypes": ["BACKTEST", "FACTOR_MINING", "FUSION_EXPERIMENT", "OUT_OF_SAMPLE"]
+  },
+  "images": {
+    "backend": {"reference": "", "imageId": null, "digest": null},
+    "backendRollback": {"reference": "", "imageId": null, "digest": null},
+    "frontend": {"reference": "", "imageId": null, "digest": null},
+    "frontendRollback": {"reference": "", "imageId": null, "digest": null}
+  },
+  "artifacts": [],
+  "migrations": [
+    {
+      "file": "backend/src/main/resources/db/migration/V12_23__quant_research_job.sql",
+      "mode": "prerequisite-existing",
+      "sha256": ""
+    }
+  ],
+  "verification": {
+    "backendTargetedTests": {"passed": 13, "failed": 0, "errors": 0, "skipped": 0},
+    "pythonTargetedTests": {"passed": 23, "failed": 0, "errors": 0, "skipped": 0},
+    "frontendTypecheck": true,
+    "frontendUnitTests": {"passed": 513, "failed": 0, "skipped": 0},
+    "frontendBuild": true,
+    "browserTests": false,
+    "migrationDdlRehearsal": false,
+    "dockerAvailable": false,
+    "isolatedDeploy": false,
+    "rollbackRehearsal": false,
+    "reUpgradeRehearsal": false,
+    "deployable": false
+  }
+}

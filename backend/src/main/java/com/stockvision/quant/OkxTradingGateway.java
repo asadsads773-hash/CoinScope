@@ -20,15 +20,29 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.locks.ReentrantReadWriteLock;
+import java.util.function.Supplier;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.server.ResponseStatusException;
 
 /** OKX REST execution with an environment fixed at construction. */
 class OkxTradingGateway {
+    record CredentialCheck(boolean readable, List<String> permissions, boolean tradePermission,
+            String accountLevel, String positionMode, String accountHint, Instant checkedAt) { }
+    record BillBinding(String environment, String uid, String credentialVersion, long credentialRevision) { }
+
+    static final class BillBindingPendingException extends RuntimeException {
+        BillBindingPendingException(String message) {
+            super(message);
+        }
+    }
+
     /** Only safe GET transport failures; never an uncertain exchange write. */
     static final class TransientReadException extends com.stockvision.common.TransientReadException {
         TransientReadException(String message) { super(message); }
@@ -39,16 +53,20 @@ class OkxTradingGateway {
     private final HttpClient client;
     private final HttpClient publicClient;
     private final URI base;
-    private final OkxRestAuthentication authentication;
+    private volatile OkxRestAuthentication authentication;
     private final Clock clock;
     private final OkxTradingEnvironment environment;
     private final Map<String, CachedInstrument> instruments = new ConcurrentHashMap<>();
     private final Object billRequestLock = new Object();
+    private final ReentrantReadWriteLock accountLock = new ReentrantReadWriteLock();
     private long lastBillRequestNanos;
+    private final Object fillRequestLock = new Object();
+    private long lastFillRequestNanos;
     private volatile boolean connected;
     private volatile String positionMode;
     private volatile String accountLevel;
     private volatile boolean tradePermission;
+    private volatile String accountUid;
 
     static HttpClient publicHttpClient(String configuredProxy) {
         return httpClient(OkxMarketConfiguration.parseHttpProxy(configuredProxy), false);
@@ -88,10 +106,52 @@ class OkxTradingGateway {
 
     public boolean configured() { return authentication.configured(); }
 
+    private volatile long accountRevision;
+    long accountRevision() { return accountRevision; }
+
+    void replaceAuthentication(OkxRestAuthentication replacement) {
+        var lock = accountLock.writeLock();
+        lock.lock();
+        try {
+            authentication = replacement;
+            accountRevision++;
+            accountUid = null;
+            connected = false;
+            tradePermission = false;
+            positionMode = null;
+            accountLevel = null;
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    private BigDecimal legLeverage(JsonNode leg) {
+        ObjectNode value = mapper.createObjectNode();
+        numeric(value, "leverage", leg, "lever");
+        if (!value.path("leverage").isNumber() || value.path("leverage").decimalValue().compareTo(BigDecimal.ONE)<0)
+            throw upstream("双向逐仓杠杆无效。");
+        return value.path("leverage").decimalValue();
+    }
     BigDecimal isolatedLeverage(String rawInstId) {
         String instId = symbol(rawInstId);
         JsonNode rows = privateRequest("GET", "/api/v5/account/leverage-info?instId=" + instId + "&mgnMode=" + MARGIN_MODE, null);
         JsonNode row = first(rows, "逐仓杠杆");
+        String mode = positionMode;
+        if (environment == OkxTradingEnvironment.DEMO && mode != null
+                && !mode.equals(rows.size() == 2 ? "long_short_mode" : "net_mode")) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "模拟盘持仓模式与逐仓杠杆明细不一致，请重新核对账户。");
+        }
+        if (environment == OkxTradingEnvironment.DEMO && rows.size() == 2) {
+            var sides = new java.util.HashSet<String>();
+            for (JsonNode leg : rows) {
+                if (!instId.equals(leg.path("instId").asText()) || !MARGIN_MODE.equals(leg.path("mgnMode").asText())
+                        || !Set.of("long","short").contains(leg.path("posSide").asText())
+                        || !sides.add(leg.path("posSide").asText())
+                        || legLeverage(leg).compareTo(legLeverage(row)) != 0)
+                    throw new ResponseStatusException(HttpStatus.CONFLICT,"双向模拟策略要求多空逐仓杠杆一致，请先在 OKX 核对。");
+            }
+            return legLeverage(row);
+        }
         if (rows.size() != 1 || !instId.equals(row.path("instId").asText()) || !MARGIN_MODE.equals(row.path("mgnMode").asText())) {
             throw upstream("OKX 返回的逐仓杠杆与请求不符。");
         }
@@ -105,6 +165,8 @@ class OkxTradingGateway {
     }
 
     void setIsolatedLeverage(String rawInstId, BigDecimal leverage) {
+        if (environment == OkxTradingEnvironment.DEMO && "long_short_mode".equals(positionMode))
+            throw new ResponseStatusException(HttpStatus.CONFLICT,"双向模拟盘使用交易所现有逐仓杠杆，不自动修改。");
         if (!QuantLiveRequest.allowsLeverage(leverage)) throw bad("逐仓杠杆必须在 1 至 " + QuantLiveRequest.MAX_LEVERAGE + " 倍之间。");
         ObjectNode body = mapper.createObjectNode().put("instId", symbol(rawInstId)).put("mgnMode", MARGIN_MODE)
                 .put("lever", leverage.stripTrailingZeros().toPlainString());
@@ -113,6 +175,22 @@ class OkxTradingGateway {
 
     /** Read-only bills, isolated from execution polling and its latency budget. */
     JsonNode incomeBills(long begin, long end, String after) {
+        return bills(begin,end,after,"instType=SWAP&ctType=linear&ccy=USDT&", null);
+    }
+
+    JsonNode incomeBills(long begin, long end, String after, BillBinding binding) {
+        return bills(begin,end,after,"instType=SWAP&ctType=linear&ccy=USDT&", binding);
+    }
+
+    JsonNode transferBills(long begin, long end, String after) {
+        return bills(begin,end,after,"ccy=USDT&type=1&", null);
+    }
+
+    JsonNode transferBills(long begin, long end, String after, BillBinding binding) {
+        return bills(begin,end,after,"ccy=USDT&type=1&", binding);
+    }
+
+    private JsonNode bills(long begin, long end, String after, String filters, BillBinding binding) {
         if (after != null && !after.matches("[0-9]{1,40}")) throw bad("账单游标无效。");
         synchronized (billRequestLock) {
             // OKX allows five account bill requests per second per user.
@@ -127,8 +205,41 @@ class OkxTradingGateway {
                 }
             }
             lastBillRequestNanos = System.nanoTime();
-            return privateRequest("GET", "/api/v5/account/bills?instType=SWAP&ctType=linear&ccy=USDT&begin=" + begin
+            String path = "/api/v5/account/bills?" + filters + "begin=" + begin
+                    + "&end=" + end + "&limit=100" + (after == null ? "" : "&after=" + after);
+            if (binding == null) return privateRequest("GET", path, null);
+            OkxRestAuthentication credentials = credentialsFor(binding);
+            JsonNode rows;
+            try {
+                rows = request("GET", path, null, credentials, false);
+            } catch (RuntimeException exception) {
+                requireBillBinding(binding);
+                throw exception;
+            }
+            requireBillBinding(binding);
+            return rows;
+        }
+    }
+
+    JsonNode fillHistory(long begin, long end, String after) {
+        if (after != null && !after.matches("[0-9]{1,40}")) throw bad("成交游标无效。");
+        synchronized (fillRequestLock) {
+            if (lastFillRequestNanos != 0) {
+                long remaining = Duration.ofMillis(250).toNanos() - (System.nanoTime() - lastFillRequestNanos);
+                if (remaining > 0) {
+                    try { Thread.sleep(Duration.ofNanos(remaining)); }
+                    catch (InterruptedException exception) {
+                        Thread.currentThread().interrupt();
+                        throw unavailable("成交历史读取已中断，请稍后重试。");
+                    }
+                }
+            }
+            lastFillRequestNanos = System.nanoTime();
+            JsonNode rows = privateRequest("GET", "/api/v5/trade/fills-history?instType=SWAP&begin=" + begin
                     + "&end=" + end + "&limit=100" + (after == null ? "" : "&after=" + after), null);
+            ArrayNode result = mapper.createArrayNode();
+            for (JsonNode row : rows) result.add(trade(row));
+            return result;
         }
     }
 
@@ -143,12 +254,31 @@ class OkxTradingGateway {
         return result;
     }
 
+    // Read-only batches. Finish every request before returning to the execution lock's caller.
+    private JsonNode[] snapshotReads(String... paths) {
+        try (var scope = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()) {
+            var reads = java.util.Arrays.stream(paths)
+                    .map(path -> scope.submit(() -> privateRequest("GET", path, null))).toList();
+            JsonNode[] result = new JsonNode[paths.length];
+            for (int i = 0; i < paths.length; i++) result[i] = reads.get(i).get();
+            return result;
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            throw unavailable("账户读取已中断，请稍后重试。");
+        } catch (java.util.concurrent.ExecutionException failure) {
+            if (failure.getCause() instanceof RuntimeException cause) throw cause;
+            throw unavailable("账户读取失败，请稍后重试。");
+        }
+    }
+
     public JsonNode state() {
         ObjectNode result = emptyState();
         if (!configured()) return result;
         try {
             readAccountConfiguration();
-            JsonNode balances = first(privateRequest("GET", "/api/v5/account/balance?ccy=USDT", null), "账户余额");
+            JsonNode[] current = snapshotReads("/api/v5/account/balance?ccy=USDT",
+                    "/api/v5/account/positions?instType=SWAP", "/api/v5/trade/orders-pending?instType=SWAP&limit=100");
+            JsonNode balances = first(current[0], "账户余额");
             JsonNode currency = mapper.createObjectNode();
             for (JsonNode detail : balances.path("details")) if ("USDT".equals(detail.path("ccy").asText())) currency = detail;
             ObjectNode account = (ObjectNode) result.path("account");
@@ -160,21 +290,183 @@ class OkxTradingGateway {
             numeric(account, "totalEquityUsd", balances, "totalEq");
             account.put("valuationComplete", presentNumber(currency, "eq"));
             ArrayNode positions = (ArrayNode) result.path("positions");
-            for (JsonNode item : privateRequest("GET", "/api/v5/account/positions?instType=SWAP", null)) positions.add(position(item));
+            for (JsonNode item : current[1]) positions.add(position(item));
             Map<String, JsonNode> uniqueOrders = new LinkedHashMap<>();
-            for (JsonNode item : privateRequest("GET", "/api/v5/trade/orders-pending?instType=SWAP&limit=100", null))
-                uniqueOrders.put(item.path("ordId").asText(), item);
-            for (JsonNode item : privateRequest("GET", "/api/v5/trade/orders-history?instType=SWAP&limit=100", null))
-                uniqueOrders.putIfAbsent(item.path("ordId").asText(), item);
+            for (JsonNode item : current[2]) mergeSnapshotOrder(uniqueOrders, item);
+            // Read history after pending orders so transitions cannot fall between the two reads.
+            JsonNode[] recent = snapshotReads("/api/v5/trade/orders-history?instType=SWAP&limit=100",
+                    "/api/v5/trade/fills?instType=SWAP&limit=100");
+            for (JsonNode item : recent[0]) mergeSnapshotOrder(uniqueOrders, item);
             ArrayNode orders = (ArrayNode) result.path("orders");
             for (JsonNode item : uniqueOrders.values()) orders.add(normalizeOrder(item));
             ArrayNode trades = (ArrayNode) result.path("trades");
-            for (JsonNode item : privateRequest("GET", "/api/v5/trade/fills?instType=SWAP&limit=100", null)) trades.add(trade(item));
+            for (JsonNode item : recent[1]) trades.add(trade(item));
             connected = true;
             result.set("connection", connection());
             result.put("orderCount", orders.size()).put("tradeCount", trades.size());
             result.put("snapshotLimit", 100);
-            result.put("snapshotNote", "展示最近 100 笔成交与最近订单；策略执行按委托 ID 单独核对。");
+            result.put("pendingLimitReached", current[2].size() >= 100)
+                    .put("historyLimitReached", recent[0].size() >= 100)
+                    .put("possiblyTruncated", current[2].size() >= 100 || recent[0].size() >= 100);
+            result.put("snapshotNote", "展示最近 100 笔成交与最近挂单；策略执行按委托 ID 单独核对。未进入最近挂单的历史订单及无法判定的状态均不视为活动委托。");
+            return result;
+        } catch (RuntimeException exception) {
+            connected = false;
+            throw exception;
+        }
+    }
+
+    OkxTradingEnvironment environment() {
+        return environment;
+    }
+
+    String stableAccountId() {
+        String value = accountUid;
+        return value == null || value.isBlank() ? null : value;
+    }
+
+    BillBinding requireBillBinding() {
+        if (!configured()) throw unavailable("尚未配置 OKX " + environment.label() + "只读账单凭证。");
+        OkxRestAuthentication credentials;
+        long revision;
+        var read = accountLock.readLock();
+        read.lock();
+        try {
+            credentials = authentication;
+            revision = accountRevision;
+        } finally {
+            read.unlock();
+        }
+        JsonNode config;
+        try {
+            config = first(request("GET", "/api/v5/account/config", null, credentials, false), "账户配置");
+        } catch (RuntimeException exception) {
+            if (credentialsChanged(credentials, revision))
+                throw new BillBindingPendingException("OKX " + environment.label()
+                        + "账户身份待核对：读取配置失败且凭证已切换。");
+            throw exception;
+        }
+        var write = accountLock.writeLock();
+        write.lock();
+        try {
+            if (revision != accountRevision || credentials != authentication)
+                throw new BillBindingPendingException("OKX " + environment.label() + "账户身份待核对：读取配置期间凭证已切换。");
+            applyAccountConfiguration(config);
+            if (accountUid == null)
+                throw new BillBindingPendingException("OKX " + environment.label() + "账户身份待核对：未取得可信交易所 UID。");
+            return new BillBinding(environment.name(), accountUid, credentials.credentialVersion(), revision);
+        } finally {
+            write.unlock();
+        }
+    }
+
+    void requireBillBinding(BillBinding binding) {
+        var lock = accountLock.readLock();
+        lock.lock();
+        try {
+            requireBillBindingLocked(binding);
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    <T> T withBillBinding(BillBinding binding, Supplier<T> action) {
+        var lock = accountLock.readLock();
+        lock.lock();
+        try {
+            requireBillBindingLocked(binding);
+            return action.get();
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    private OkxRestAuthentication credentialsFor(BillBinding binding) {
+        var lock = accountLock.readLock();
+        lock.lock();
+        try {
+            requireBillBindingLocked(binding);
+            return authentication;
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    private boolean credentialsChanged(OkxRestAuthentication credentials, long revision) {
+        var lock = accountLock.readLock();
+        lock.lock();
+        try {
+            return revision != accountRevision || credentials != authentication;
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    private void requireBillBindingLocked(BillBinding binding) {
+        if (binding == null || !environment.name().equals(binding.environment())
+                || !Objects.equals(accountUid, binding.uid())
+                || accountRevision != binding.credentialRevision()
+                || authentication == null
+                || !authentication.credentialVersion().equals(binding.credentialVersion()))
+            throw new BillBindingPendingException("OKX " + environment.label()
+                    + "账户身份或凭证版本已变化，账单页待核对，未写入账本。");
+    }
+
+    /** Read-only balance and position snapshot used by the background equity sampler. */
+    JsonNode equitySnapshot() {
+        ObjectNode result = mapper.createObjectNode();
+        result.put("connected", false);
+        result.putNull("accountId");
+        result.putNull("equityUsdt");
+        result.put("valuationComplete", false);
+        result.putNull("marginUsedUsdt");
+        result.put("marginComplete", false);
+        result.putNull("marginSource");
+        result.putArray("positions");
+        if (!configured()) return result;
+        try {
+            readAccountConfiguration();
+            JsonNode[] current = snapshotReads("/api/v5/account/balance?ccy=USDT",
+                    "/api/v5/account/positions?instType=SWAP");
+            JsonNode balances = first(current[0], "账户余额");
+            JsonNode currency = null;
+            for (JsonNode detail : balances.path("details")) {
+                if ("USDT".equals(detail.path("ccy").asText())) {
+                    currency = detail;
+                    break;
+                }
+            }
+            BigDecimal equity = currency == null ? null : decimalOrNull(currency, "eq");
+            BigDecimal margin = currency == null ? null : decimalOrNull(currency, "imr");
+            result.put("connected", true);
+            if (accountUid == null) result.putNull("accountId"); else result.put("accountId", accountUid);
+            if (equity == null) result.putNull("equityUsdt"); else result.put("equityUsdt", equity);
+            result.put("valuationComplete", equity != null);
+            if (margin == null || margin.signum() < 0) {
+                result.putNull("marginUsedUsdt");
+                result.put("marginComplete", false);
+                result.putNull("marginSource");
+            } else {
+                result.put("marginUsedUsdt", margin);
+                result.put("marginComplete", true);
+                result.put("marginSource", "OKX_BALANCE_USDT_IMR");
+            }
+            ArrayNode positions = (ArrayNode) result.path("positions");
+            for (JsonNode item : current[1]) {
+                ObjectNode position = positions.addObject()
+                        .put("instId", item.path("instId").asText())
+                        .put("posSide", item.path("posSide").asText())
+                        .put("marginMode", item.path("mgnMode").asText());
+                for (String field : List.of("imr", "mmr", "mgnRatio")) {
+                    String target = switch (field) {
+                        case "imr" -> "initialMarginUsdt";
+                        case "mmr" -> "maintenanceMarginUsdt";
+                        default -> "marginRatio";
+                    };
+                    BigDecimal value = decimalOrNull(item, field);
+                    if (value == null) position.putNull(target); else position.put(target, value);
+                }
+            }
             return result;
         } catch (RuntimeException exception) {
             connected = false;
@@ -190,7 +482,7 @@ class OkxTradingGateway {
         if (!instId.equals(item.path("instId").asText()) || !"SWAP".equals(item.path("instType").asText()))
             throw upstream("OKX 返回的合约规格与请求不符。");
         ObjectNode result = mapper.createObjectNode().put("instId", instId);
-        for (String key : new String[]{"tickSz", "lotSz", "minSz", "ctVal"}) numeric(result, key, item, key);
+        for (String key : new String[]{"tickSz", "lotSz", "minSz", "ctVal", "ctMult"}) numeric(result, key, item, key);
         numeric(result, "maxLeverage", item, "lever");
         for (String key : new String[]{"ctValCcy", "settleCcy", "ctType", "state"}) result.put(key, item.path(key).asText());
         for (String key : new String[]{"tickSz", "lotSz", "minSz", "ctVal"})
@@ -199,6 +491,27 @@ class OkxTradingGateway {
         if (!"USDT".equals(result.path("settleCcy").asText()) || !"linear".equals(result.path("ctType").asText()))
             throw bad("仅支持 OKX USDT 结算的线性永续合约。");
         instruments.put(instId, new CachedInstrument(result.deepCopy(), clock.instant().plusSeconds(3600)));
+        return result;
+    }
+
+    /** Public spot constraints for reproducible research inputs; never reads account state. */
+    public JsonNode spotInstrument(String rawInstId) {
+        if (!QuantInstruments.spot(rawInstId)) throw bad("请选择有效的 OKX USDT 现货品种。");
+        JsonNode item = first(request("GET", "/api/v5/public/instruments?instType=SPOT&instId=" + rawInstId,
+                null, false, false), "现货规格");
+        if (!rawInstId.equals(item.path("instId").asText()) || !"SPOT".equals(item.path("instType").asText()))
+            throw upstream("OKX 返回的现货规格与请求不符。");
+        ObjectNode result = mapper.createObjectNode().put("instId", rawInstId).put("instType", "SPOT");
+        for (String key : new String[]{"tickSz", "lotSz", "minSz"}) numeric(result, key, item, key);
+        for (String key : new String[]{"baseCcy", "quoteCcy", "state"}) result.put(key, item.path(key).asText());
+        for (String key : new String[]{"tickSz", "lotSz", "minSz"}) {
+            JsonNode value = result.path(key);
+            if (!value.isNumber() || value.decimalValue().compareTo(new BigDecimal("0.00000001")) < 0
+                    || value.decimalValue().compareTo(new BigDecimal("100000000")) > 0)
+                throw upstream("OKX 现货规格缺少有效的价格精度、数量步长或最小下单量。");
+        }
+        if (!"USDT".equals(result.path("quoteCcy").asText()) || !"live".equals(result.path("state").asText()))
+            throw upstream("所选 OKX 现货品种当前不可用。");
         return result;
     }
 
@@ -367,6 +680,10 @@ class OkxTradingGateway {
         String offset = intent.path("offset").asText();
         if (intent.has("exchangeReduceOnly") && !intent.path("exchangeReduceOnly").isBoolean()) throw bad("exchangeReduceOnly 必须是布尔值。");
         boolean reduceOnly = "CLOSE".equals(offset);
+        String posSide = intent.path("posSide").asText("net");
+        boolean hedge = environment == OkxTradingEnvironment.DEMO && !"net".equals(posSide);
+        if (!"net".equals(posSide) && (!hedge || !posSide.equals(("LONG".equals(direction) != reduceOnly) ? "long" : "short")))
+            throw bad("模拟委托的方向与持仓侧不一致。");
         if ("ioc".equals(orderType) && !reduceOnly) throw bad("保护平仓只接受只减仓委托。");
         if ("fok".equals(orderType) && reduceOnly) throw bad("入场 IOC/FOK 委托方向无效。");
         if (!"LIMIT".equals(type)) throw bad("策略仅支持限价挂单。");
@@ -380,6 +697,7 @@ class OkxTradingGateway {
                     || !MARGIN_MODE.equals(existing.path("marginMode").asText())
                     || existing.path("volume").isNull() || volume.compareTo(existing.path("volume").decimalValue()) != 0
                     || existing.path("price").isNull() || price.compareTo(existing.path("price").decimalValue()) != 0
+                    || !posSide.equals(existing.path("posSide").asText("net"))
                     || (reduceOnly != existing.path("reduceOnly").asBoolean())
                     || !orderType.equals(existing.path("exchangeOrderType").asText()))
                 throw new ResponseStatusException(HttpStatus.CONFLICT, "clientOrderId 已用于另一笔委托。");
@@ -397,14 +715,14 @@ class OkxTradingGateway {
         readAccountConfiguration();
         if (environment == OkxTradingEnvironment.REAL ? !"2".equals(accountLevel) : !Set.of("2", "3").contains(accountLevel))
             throw new ResponseStatusException(HttpStatus.CONFLICT, "请先在 OKX 官方" + environment.label() + "切换为支持逐仓永续合约的账户模式。");
-        if (!"net_mode".equals(positionMode))
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "请先在 OKX 官方" + environment.label() + "将持仓模式设置为单向持仓（net_mode）。");
+        if (!(hedge ? "long_short_mode" : "net_mode").equals(positionMode))
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "委托与 OKX 持仓模式不一致，禁止发送。");
         if (environment == OkxTradingEnvironment.REAL && !tradePermission) throw bad("实盘 API Key 缺少交易权限。");
         ObjectNode body = mapper.createObjectNode().put("instId", instId).put("tdMode", MARGIN_MODE)
-                .put("posSide", "net").put("side", "LONG".equals(direction) ? "buy" : "sell")
+                .put("posSide", posSide).put("side", "LONG".equals(direction) ? "buy" : "sell")
                 .put("ordType", orderType).put("px", price.stripTrailingZeros().toPlainString())
-                .put("sz", volume.stripTrailingZeros().toPlainString()).put("clOrdId", clOrdId)
-                .put("reduceOnly", reduceOnly);
+                .put("sz", volume.stripTrailingZeros().toPlainString()).put("clOrdId", clOrdId);
+        if (!hedge) body.put("reduceOnly", reduceOnly);
         if ("fok".equals(orderType)) {
             if (!clock.instant().plusSeconds(5).isBefore(Instant.parse(intent.path("entryDeadline").asText()))) throw bad("确认后的开盘窗口已结束。");
             body.put("stpMode","cancel_taker");
@@ -438,24 +756,194 @@ class OkxTradingGateway {
     }
 
     private void readAccountConfiguration() {
-        JsonNode config = first(privateRequest("GET", "/api/v5/account/config", null), "账户配置");
+        OkxRestAuthentication credentials;
+        long revision;
+        var read = accountLock.readLock();
+        read.lock();
+        try {
+            credentials = authentication;
+            revision = accountRevision;
+        } finally {
+            read.unlock();
+        }
+        JsonNode config;
+        try {
+            config = first(request("GET", "/api/v5/account/config", null, credentials, false), "账户配置");
+        } catch (RuntimeException exception) {
+            if (credentialsChanged(credentials, revision))
+                throw new BillBindingPendingException("OKX " + environment.label()
+                        + "账户身份待核对：读取配置失败且凭证已切换。");
+            throw exception;
+        }
+        var write = accountLock.writeLock();
+        write.lock();
+        try {
+            if (revision != accountRevision || credentials != authentication)
+                throw new BillBindingPendingException("OKX " + environment.label() + "账户身份待核对：读取配置期间凭证已切换。");
+            applyAccountConfiguration(config);
+        } finally {
+            write.unlock();
+        }
+    }
+
+    private void applyAccountConfiguration(JsonNode config) {
         positionMode = config.path("posMode").asText("");
         accountLevel = config.path("acctLv").asText("");
         tradePermission = java.util.Arrays.asList(config.path("perm").asText("").split(",")).contains("trade");
+        String uid = config.path("uid").asText("");
+        accountUid = uid.matches("[A-Za-z0-9_-]{1,64}") ? uid : null;
     }
 
     private boolean terminal(JsonNode order) { return Set.of("ALLTRADED", "CANCELLED").contains(order.path("status").asText()); }
+
+    private void mergeSnapshotOrder(Map<String, JsonNode> orders, JsonNode item) {
+        String id = item.path("ordId").asText();
+        if (id.isBlank() || !id.matches("[0-9]+")) throw upstream("OKX 订单缺少可信交易所编号。");
+        String instId = item.path("instId").asText();
+        if (instId.isBlank()) throw upstream("OKX 订单缺少合约。");
+        String key = instId + "/" + id;
+        JsonNode previous = orders.get(key);
+        if (previous == null) {
+            String otherScope = orders.entrySet().stream()
+                    .filter(entry -> !entry.getKey().equals(key) && entry.getKey().endsWith("/" + id))
+                    .map(Map.Entry::getKey).findFirst().orElse(null);
+            if (otherScope != null) {
+                markScopeConflict(orders, otherScope);
+                markScopeConflict(orders, key, item);
+                return;
+            }
+            orders.put(key, item);
+            return;
+        }
+        orders.put(key, reconcileSnapshotOrders(previous, item));
+    }
+
+    private void markScopeConflict(Map<String, JsonNode> orders, String key) {
+        JsonNode existing = orders.get(key);
+        if (existing != null) orders.put(key, markConflict(existing, "SAME_ORDER_ID_DIFFERENT_SCOPE"));
+    }
+
+    private void markScopeConflict(Map<String, JsonNode> orders, String key, JsonNode incoming) {
+        orders.put(key, markConflict(incoming, "SAME_ORDER_ID_DIFFERENT_SCOPE"));
+    }
+
+    private JsonNode markConflict(JsonNode order, String reason) {
+        ObjectNode conflict = order.deepCopy();
+        conflict.put("state", "needs_reconciliation");
+        conflict.put("status", "NEEDS_RECONCILIATION");
+        conflict.put("conflictReason", reason);
+        return conflict;
+    }
+
+    private JsonNode reconcileSnapshotOrders(JsonNode previous, JsonNode incoming) {
+        if (previous.equals(incoming)) return previous;
+        if (orderTime(previous, "uTime") == null || orderTime(incoming, "uTime") == null)
+            return markConflict(previous, "MISSING_UPDATE_TIME");
+        JsonNode selected = newerSnapshotOrder(previous, incoming);
+        JsonNode rejected = selected == previous ? incoming : previous;
+        if (orderFactsConflict(selected, rejected)) return markConflict(selected, "CONTRADICTORY_ORDER_STATE");
+        return selected;
+    }
+
+    private JsonNode newerSnapshotOrder(JsonNode first, JsonNode second) {
+        Long firstTime = orderTime(first, "uTime");
+        Long secondTime = orderTime(second, "uTime");
+        if (firstTime == null || secondTime == null || firstTime.equals(secondTime)) return first;
+        return secondTime > firstTime ? second : first;
+    }
+
+    private Long orderTime(JsonNode order, String field) {
+        String value = order.path(field).asText();
+        if (!value.matches("[0-9]{1,19}")) return null;
+        try { return Long.parseLong(value); }
+        catch (NumberFormatException exception) { return null; }
+    }
+
+    private boolean orderFactsConflict(JsonNode selected, JsonNode rejected) {
+        String selectedStatus = snapshotStatus(selected);
+        String rejectedStatus = snapshotStatus(rejected);
+        if ("NEEDS_RECONCILIATION".equals(selectedStatus) || "NEEDS_RECONCILIATION".equals(rejectedStatus)) return true;
+        String selectedClient = selected.path("clOrdId").asText();
+        String rejectedClient = rejected.path("clOrdId").asText();
+        if (!selectedClient.isBlank() && !rejectedClient.isBlank() && !selectedClient.equals(rejectedClient)) return true;
+        for (String field : new String[]{"side", "ordType"}) {
+            String selectedValue = selected.path(field).asText();
+            String rejectedValue = rejected.path(field).asText();
+            if (!selectedValue.isBlank() && !rejectedValue.isBlank() && !selectedValue.equals(rejectedValue)) return true;
+        }
+        BigDecimal selectedSize = decimalOrNull(selected, "sz");
+        BigDecimal rejectedSize = decimalOrNull(rejected, "sz");
+        if (selectedSize != null && rejectedSize != null && selectedSize.compareTo(rejectedSize) != 0) return true;
+        if (selectedSize == null && !selected.path("sz").asText("").isBlank()) return true;
+        if (rejectedSize == null && !rejected.path("sz").asText("").isBlank()) return true;
+        BigDecimal selectedFilled = decimalOrNull(selected, "accFillSz");
+        BigDecimal rejectedFilled = decimalOrNull(rejected, "accFillSz");
+        if (selectedFilled != null && rejectedFilled != null && selectedFilled.compareTo(rejectedFilled) < 0) return true;
+        if (selectedStatus.equals(rejectedStatus)) return false;
+        if ("PARTTRADED".equals(selectedStatus) && "NOTTRADED".equals(rejectedStatus)) {
+            return selectedFilled == null || selectedFilled.signum() <= 0
+                    || rejectedFilled != null && selectedFilled.compareTo(rejectedFilled) <= 0;
+        }
+        if (Set.of("ALLTRADED", "CANCELLED").contains(selectedStatus)
+                && Set.of("NOTTRADED", "PARTTRADED").contains(rejectedStatus)) {
+            if ("CANCELLED".equals(selectedStatus)
+                    && "NOTTRADED".equals(rejectedStatus)
+                    && (selectedFilled == null || selectedFilled.signum() == 0)
+                    && (rejectedFilled == null || rejectedFilled.signum() == 0)) return false;
+            if (selectedFilled == null || selectedFilled.signum() <= 0) return true;
+            if (rejectedFilled != null && selectedFilled.compareTo(rejectedFilled) < 0) return true;
+            if (rejectedFilled == null && "PARTTRADED".equals(rejectedStatus)) return true;
+            if ("ALLTRADED".equals(selectedStatus)) {
+                BigDecimal volume = decimalOrNull(selected, "sz");
+                if (volume == null || selectedFilled.compareTo(volume) < 0) return true;
+            }
+            return false;
+        }
+        if (Set.of("ALLTRADED", "CANCELLED").contains(rejectedStatus)
+                && Set.of("NOTTRADED", "PARTTRADED").contains(selectedStatus)) return true;
+        return true;
+    }
+
+    private String snapshotStatus(JsonNode order) {
+        if (order.path("status").isTextual()) return order.path("status").asText();
+        return switch (order.path("state").asText()) {
+            case "live" -> "NOTTRADED";
+            case "partially_filled" -> "PARTTRADED";
+            case "filled" -> "ALLTRADED";
+            case "canceled", "mmp_canceled" -> "CANCELLED";
+            default -> "";
+        };
+    }
 
     private JsonNode privateRequest(String method, String path, JsonNode body) { return request(method, path, body, true, false); }
 
     private JsonNode request(String method, String path, JsonNode body, boolean authenticated, boolean expiring) {
         if (authenticated) requireConfigured();
+        return request(method, path, body, authenticated ? authentication : null, expiring);
+    }
+
+    CredentialCheck verifyCredentials(OkxRestAuthentication candidate) {
+        JsonNode config = first(request("GET", "/api/v5/account/config", null, candidate, false), "账户配置");
+        List<String> permissions = java.util.Arrays.stream(config.path("perm").asText("").split(","))
+                .map(String::trim).filter(value -> value.matches("[a-z_]{1,32}")).distinct().sorted().toList();
+        return new CredentialCheck(true, permissions, permissions.contains("trade"),
+                config.path("acctLv").asText(""), config.path("posMode").asText(""),
+                candidate.hint(), clock.instant());
+    }
+
+    CredentialCheck inspectCredentials() {
+        if (!configured()) throw bad("尚未配置 OKX 官方" + environment.label() + " API 凭据。");
+        return verifyCredentials(authentication);
+    }
+
+    private JsonNode request(String method, String path, JsonNode body, OkxRestAuthentication credentials, boolean expiring) {
+        boolean authenticated = credentials != null;
         try {
             String serialized = body == null ? "" : mapper.writeValueAsString(body);
             HttpRequest.Builder builder = HttpRequest.newBuilder(base.resolve(path)).timeout(Duration.ofSeconds(12))
                     .header("Accept", "application/json").header("Content-Type", "application/json");
             if (environment == OkxTradingEnvironment.DEMO) builder.header("x-simulated-trading", "1");
-            if (authenticated) authentication.sign(builder, clock.instant(), method, path, serialized);
+            if (authenticated) credentials.sign(builder, clock.instant(), method, path, serialized);
             if (expiring) builder.header("expTime", Long.toString(clock.millis() + 5000));
             builder.method(method, serialized.isEmpty() ? HttpRequest.BodyPublishers.noBody()
                     : HttpRequest.BodyPublishers.ofString(serialized, StandardCharsets.UTF_8));
@@ -512,6 +1000,9 @@ class OkxTradingGateway {
                 .put("posSide", item.path("posSide").asText()).put("gatewayName", environment.gatewayName())
                 .put("marginMode", item.path("mgnMode").asText());
         numeric(result, "volume", item, "pos"); numeric(result, "available", item, "availPos");
+        if (environment == OkxTradingEnvironment.DEMO && "short".equals(item.path("posSide").asText())
+                && result.path("volume").isNumber())
+            result.put("volume", result.path("volume").decimalValue().abs().negate());
         numeric(result, "averagePrice", item, "avgPx"); numeric(result, "lastPrice", item, "markPx");
         numeric(result, "unrealizedPnl", item, "upl"); timestamp(result, "quoteTime", item, "uTime");
         result.putNull("frozen"); result.putNull("marketValue");
@@ -520,7 +1011,9 @@ class OkxTradingGateway {
 
     private ObjectNode normalizeOrder(JsonNode item) {
         String state = item.path("state").asText();
+        if ("needs_reconciliation".equals(state)) state = item.path("status").asText();
         String status = switch (state) {
+            case "NEEDS_RECONCILIATION" -> "NEEDS_RECONCILIATION";
             case "live" -> "NOTTRADED"; case "partially_filled" -> "PARTTRADED";
             case "filled" -> "ALLTRADED"; case "canceled", "mmp_canceled" -> "CANCELLED";
             default -> throw upstream("OKX 委托状态无法识别，请重新同步。");
@@ -534,9 +1027,16 @@ class OkxTradingGateway {
                 .put("status", status).put("offset", "NONE").put("gatewayName", environment.gatewayName())
                 .put("reduceOnly", item.path("reduceOnly").asBoolean())
                 .put("marginMode", item.path("tdMode").asText());
+        String posSide = item.path("posSide").asText("net");
+        result.put("posSide", posSide);
+        if (environment == OkxTradingEnvironment.DEMO && Set.of("long","short").contains(posSide)) {
+            boolean close = "long".equals(posSide) != "buy".equals(item.path("side").asText());
+            result.put("offset", close ? "CLOSE" : "OPEN").put("reduceOnly",close);
+        }
         numeric(result, "price", item, presentNumber(item, "px") ? "px" : "avgPx");
         numeric(result, "averageFillPrice", item, "avgPx");
         if (item.path("attachAlgoOrds").isArray()) result.set("attachments",item.path("attachAlgoOrds"));
+        if (item.hasNonNull("conflictReason")) result.put("conflictReason", item.path("conflictReason").asText());
         numeric(result, "volume", item, "sz"); numeric(result, "traded", item, "accFillSz");
         numeric(result, "fee", item, "fee"); result.put("feeCcy", item.path("feeCcy").asText());
         timestamp(result, "createdAt", item, "cTime"); timestamp(result, "updatedAt", item, "uTime");
@@ -544,13 +1044,20 @@ class OkxTradingGateway {
     }
 
     private ObjectNode trade(JsonNode item) {
-        ObjectNode result = mapper.createObjectNode().put("tradeId", item.path("instId").asText() + ":" + item.path("tradeId").asText())
+        String exchangeTradeId = item.path("tradeId").asText();
+        String billId = item.path("billId").asText("");
+        ObjectNode result = mapper.createObjectNode().put("tradeId", item.path("instId").asText() + ":" + exchangeTradeId)
+                .put("exchangeTradeId", exchangeTradeId)
+                .put("billId", billId.isBlank() ? null : billId)
                 .put("orderId", item.path("ordId").asText()).put("clientOrderId", restoreClientId(item.path("clOrdId").asText()))
                 .put("instId", item.path("instId").asText()).put("direction", side(item.path("side").asText()))
+                .put("side", item.path("side").asText().toUpperCase())
+                .put("posSide", item.path("posSide").asText("net").toUpperCase())
                 .put("feeCcy", item.path("feeCcy").asText()).put("gatewayName", environment.gatewayName());
         numeric(result, "price", item, "fillPx"); numeric(result, "volume", item, "fillSz"); numeric(result, "fee", item, "fee");
         numeric(result, "realizedPnl", item, "fillPnl"); result.putNull("notional");
         timestamp(result, "datetime", item, item.path("fillTime").asText().isBlank() ? "ts" : "fillTime");
+        timestamp(result, "exchangeTs", item, "ts");
         return result;
     }
 
@@ -563,6 +1070,12 @@ class OkxTradingGateway {
         String raw = source.path(field).asText("");
         if (raw.isBlank()) { target.putNull(key); return; }
         try { target.put(key, new BigDecimal(raw)); }
+        catch (NumberFormatException exception) { throw upstream("OKX 接口包含无效数值。"); }
+    }
+    private BigDecimal decimalOrNull(JsonNode source, String field) {
+        String raw = source.path(field).asText("");
+        if (raw.isBlank()) return null;
+        try { return new BigDecimal(raw); }
         catch (NumberFormatException exception) { throw upstream("OKX 接口包含无效数值。"); }
     }
     private boolean presentNumber(JsonNode source, String key) { return !source.path(key).asText("").isBlank(); }

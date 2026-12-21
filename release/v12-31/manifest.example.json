@@ -1,0 +1,57 @@
+{
+  "schemaVersion": "v12.release-manifest.v1",
+  "releaseId": "v12-31-ai-autonomous-research",
+  "task": "31",
+  "status": "CANDIDATE_NOT_DEPLOYABLE",
+  "platform": {
+    "os": "linux",
+    "arch": "amd64"
+  },
+  "target": {
+    "project": "replace-with-isolated-project",
+    "baseCompose": "compose.yaml plus the audited 20C/30 base files",
+    "upgradeFrom": "audited predecessor containing 30 AI audit and the 23–27 research task APIs"
+  },
+  "change": {
+    "affectedServices": ["backend", "frontend", "research-validator", "research-migrate", "research-api", "research-worker"],
+    "restartTradingCore": false,
+    "tradingImpact": "不重启 quant:8091 交易服务；更新 Java 后端前仍需只读核对活动策略会话与在途任务。",
+    "rollbackStrategy": "先关闭 AI 自主研究 enabled/schedule-enabled 与研究 intake/claim 门禁，恢复旧 backend/frontend/research-runtime 镜像，保留研究任务表和全部编号审计记录。"
+  },
+  "source": {
+    "gitCommit": "uncommitted-worktree",
+    "buildInputs": [],
+    "buildInputDigest": "replace-after-packaging"
+  },
+  "compatibility": {
+    "java": "21",
+    "pythonValidator": "3.12+ stdlib",
+    "database": "MySQL 8.4 or isolated H2 MySQL-mode test",
+    "upstreams": ["30 AI gateway audit", "20C/23–27 authorized research job adapter"]
+  },
+  "images": {
+    "backend": {"imageId": null, "digest": null},
+    "frontend": {"imageId": null, "digest": null},
+    "research-validator": {"imageId": null, "digest": null},
+    "research-runtime": {"imageId": null, "digest": null}
+  },
+  "artifacts": [],
+  "migrations": [
+    {
+      "file": "migrations/V12_31__ai_autonomous_research.sql",
+      "sha256": "replace-after-packaging"
+    }
+  ],
+  "verification": {
+    "backendTargetedTests": {"passed": 21, "failed": 0, "errors": 0},
+    "pythonValidatorTests": {"passed": 14, "failed": 0, "errors": 0},
+    "pythonProposalCoreTests": {"passed": 37, "failed": 0, "errors": 0},
+    "frontendUnitTests": {"passed": 513, "failed": 0},
+    "frontendBuild": true,
+    "dockerAvailable": false,
+    "isolatedDeploy": false,
+    "rollbackRehearsal": false,
+    "providerLive": false,
+    "serverLive": false
+  }
+}

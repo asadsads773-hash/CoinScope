@@ -1,0 +1,18 @@
+services:
+  review:
+    image: "${MONTHLY_IMAGE:?Set MONTHLY_IMAGE to an immutable monthly review image reference}"
+    pull_policy: never
+    restart: unless-stopped
+    environment:
+      COINSCOPE_AI_JAVA_URL: "${COINSCOPE_AI_JAVA_URL:-http://backend:8080}"
+      COINSCOPE_AI_GATEWAY_TOKEN: "${COINSCOPE_AI_GATEWAY_TOKEN:-}"
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8093/health', timeout=2).read()"
+      interval: 15s
+      timeout: 5s
+      retries: 4
+      start_period: 10s

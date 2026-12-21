@@ -14,34 +14,76 @@ def compare(payload):
     selections, bar = payload.get("cases"), payload.get("bar")
     if not isinstance(selections, list) or not 1 <= len(selections) <= 15 or not isinstance(bar, str):
         raise InputError("候选复测需要有效周期与 1 至 15 套策略。")
-    if any(not isinstance(item, dict) or not isinstance(item.get("templateId"), str)
-           or item["templateId"] == "test-strategy" or item["templateId"] not in SPECS
-           or bar not in SPECS[item["templateId"]]["allowedBars"] or not isinstance(item.get("parameters"), dict)
-           for item in selections):
-        raise InputError("候选复测包含无效模板或参数。")
-    ids = {item["templateId"] for item in selections}
-    if len(ids) != len(selections):
-        raise InputError("复测策略不能重复。")
-    shared_warmup = max(warmup_count(SPECS[item["templateId"]], bar) for item in selections)
+    normalized = []
+    ids = set()
+    for item in selections:
+        if (not isinstance(item, dict) or not isinstance(item.get("templateId"), str)
+                or item["templateId"] == "test-strategy" or item["templateId"] not in SPECS
+                or bar not in SPECS[item["templateId"]]["allowedBars"]
+                or not isinstance(item.get("parameters"), dict)):
+            raise InputError("候选复测包含无效模板或参数。")
+        candidate_id = item.get("candidateId", item["templateId"])
+        if not isinstance(candidate_id, str) or not candidate_id or candidate_id in ids:
+            raise InputError("候选唯一 ID 缺失或重复。")
+        ids.add(candidate_id)
+        derived = item.get("derivedKind")
+        if derived is not None and (derived != "breakout-filter" or item["templateId"] != "double-ma"):
+            raise InputError("派生候选类型无效。")
+        version = item.get("strategyVersion")
+        if version is None:
+            version = "cand-" + sha256(json.dumps({
+                "candidateId": candidate_id, "templateId": item["templateId"],
+                "parameters": item["parameters"], "derivedKind": derived,
+                "instId": payload.get("instId"), "bar": bar, "capital": payload.get("capital"),
+            }, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()).hexdigest()[:16]
+        normalized.append({**item, "candidateId": candidate_id, "strategyVersion": version,
+                           "derivedKind": derived})
+    candidate_versions = payload.get("candidateVersions")
+    if candidate_versions is not None:
+        if not isinstance(candidate_versions, dict) or set(candidate_versions) != ids:
+            raise InputError("候选版本集合与冻结请求不一致。")
+        for item in normalized:
+            if candidate_versions[item["candidateId"]] != item["strategyVersion"]:
+                raise InputError("候选策略版本与冻结请求不一致。")
+    registered_cases = payload.get("registeredCases")
+    if registered_cases is not None:
+        if not isinstance(registered_cases, list) or len(registered_cases) != len(normalized):
+            raise InputError("登记候选与冻结请求数量不一致。")
+        expected = {item["candidateId"]: item for item in normalized}
+        for item in registered_cases:
+            if not isinstance(item, dict) or item.get("candidateId") not in expected:
+                raise InputError("存在未登记的额外候选。")
+            current = expected[item["candidateId"]]
+            if (item.get("templateId") != current["templateId"]
+                    or item.get("parameters") != current["parameters"]
+                    or item.get("strategyVersion") != current["strategyVersion"]):
+                raise InputError("登记候选身份、参数或版本与冻结请求不一致。")
+    derived_cases = [item for item in normalized if item.get("derivedKind") == "breakout-filter"]
+    breakout = payload.get("breakoutWindow")
+    if breakout is None and derived_cases:
+        raise InputError("已登记派生候选缺少对应派生参数。")
+    if breakout is not None:
+        if len(derived_cases) != 1:
+            raise InputError("额外派生候选必须先在请求中登记。")
+        breakout = number(breakout, "突破周期", 2, 99, integer=True)
+        if not any(item["templateId"] == "double-ma" and item.get("derivedKind") is None
+                   for item in normalized):
+            raise InputError("突破因子需要双均线对照组。")
+    shared_warmup = max(warmup_count(SPECS[item["templateId"]], bar) for item in normalized)
     funding = tuple((int(row["time"]) // 1000, number(row["rate"], "实际资金费率", -1, 1))
                     for row in payload.get("funding", []))
-    inputs = [{**item, "id": item["templateId"], "name": SPECS[item["templateId"]]["name"]}
-              for item in selections]
-    breakout = payload.get("breakoutWindow")
-    if breakout is not None:
-        breakout = number(breakout, "突破周期", 2, 99, integer=True)
-        if "double-ma" not in ids:
-            raise InputError("突破因子需要双均线对照组。")
-        base = next(item for item in inputs if item["id"] == "double-ma")
-        inputs.append({**base, "id": "breakout-filter", "name": "双均线 + 突破因子"})
+    inputs = [{**item, "id": item["candidateId"],
+               "name": ("双均线 + 突破因子" if item.get("derivedKind") == "breakout-filter"
+                        else SPECS[item["templateId"]]["name"])}
+              for item in normalized]
     digest = sha256(json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()).hexdigest()
     rows = []
     for item in inputs:
         request = {**payload, "templateId": item["templateId"], "parameters": item["parameters"]}
         result = {"id": item["id"], "templateId": item["templateId"], "name": item["name"],
-                  "parameters": item["parameters"]}
+                  "parameters": item["parameters"], "strategyVersion": item["strategyVersion"]}
         factor = None
-        if result["id"] == "breakout-filter":
+        if item.get("derivedKind") == "breakout-filter":
             factor = type("SelectedBreakout", (BreakoutFilteredDoubleMa,), {"breakout_window": breakout})
         try:
             paths = {key: run_robustness(request, engine_type=engine, shared_warmup=shared_warmup,

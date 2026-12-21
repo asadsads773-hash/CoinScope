@@ -1,91 +1,132 @@
 package com.stockvision.quant;
 
 import com.fasterxml.jackson.databind.JsonNode;
-import java.net.http.HttpClient;
 import java.nio.charset.StandardCharsets;
-import java.time.Duration;
-import org.springframework.beans.factory.annotation.Value;
+import java.time.Instant;
 import org.springframework.http.CacheControl;
-import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
+import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
-import org.springframework.http.client.JdkClientHttpRequestFactory;
+import org.springframework.security.core.Authentication;
+import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
-import org.springframework.web.client.RestClient;
-import org.springframework.web.client.RestClientException;
-import org.springframework.web.client.RestClientResponseException;
-import org.springframework.web.server.ResponseStatusException;
 
 @RestController
 @RequestMapping("/api/system/llm")
 public class AiConnectionsController {
-    private final RestClient worker;
+    private final AiGatewayService gateway;
 
-    public AiConnectionsController(@Value("${BTC_MONTHLY_REVIEW_URL:http://btc-monthly-review:8093}") String baseUrl) {
-        var transport = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2)).build();
-        var factory = new JdkClientHttpRequestFactory(transport);
-        factory.setReadTimeout(Duration.ofSeconds(28));
-        worker = RestClient.builder().baseUrl(baseUrl).requestFactory(factory).build();
+    public AiConnectionsController(AiGatewayService gateway) {
+        this.gateway = gateway;
     }
 
     @GetMapping
     public ResponseEntity<JsonNode> settings() {
-        return forward(HttpMethod.GET, "/llm", null);
+        return ok(gateway.settings());
     }
 
     @PutMapping(consumes = MediaType.APPLICATION_JSON_VALUE)
     public ResponseEntity<JsonNode> save(@RequestBody JsonNode payload) {
-        return forward(HttpMethod.PUT, "/llm", body(payload, 4096));
-    }
-
-    @PostMapping(value = "/test", consumes = MediaType.APPLICATION_JSON_VALUE)
-    public ResponseEntity<JsonNode> testConnection(@RequestBody JsonNode payload) {
-        return forward(HttpMethod.POST, "/llm/test", body(payload, 16000));
-    }
-
-    @PostMapping(value = "/analyze", consumes = MediaType.APPLICATION_JSON_VALUE)
-    public ResponseEntity<JsonNode> analyze(@RequestBody JsonNode payload) {
-        return forward(HttpMethod.POST, "/llm/analyze", body(payload, 48000));
+        ensureSize(payload, 4096, "连接设置内容过长。");
+        return ok(gateway.save(payload));
     }
 
     @PostMapping(value = "/models", consumes = MediaType.APPLICATION_JSON_VALUE)
-    public ResponseEntity<JsonNode> listModels(@RequestBody JsonNode payload) {
-        return forward(HttpMethod.POST, "/llm/models", body(payload, 4096));
+    public ResponseEntity<JsonNode> models(@RequestBody JsonNode payload) {
+        ensureSize(payload, 4096, "模型查询内容过长。");
+        return ok(gateway.models(payload));
     }
 
-    private static byte[] body(JsonNode payload, int limit) {
-        byte[] bytes = payload.toString().getBytes(StandardCharsets.UTF_8);
-        if (bytes.length > limit) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "请求内容过长。");
-        return bytes;
+    @PostMapping(value = "/redact-preview", consumes = MediaType.APPLICATION_JSON_VALUE)
+    public ResponseEntity<JsonNode> preview(@RequestBody JsonNode payload) {
+        ensureSize(payload, 48000, "脱敏预览内容过长。");
+        return ok(gateway.preview(payload));
     }
 
-    private ResponseEntity<JsonNode> forward(HttpMethod method, String path, byte[] body) {
-        try {
-            var request = worker.method(method).uri(path);
-            if (body != null) request.contentType(MediaType.APPLICATION_JSON).contentLength(body.length).body(body);
-            JsonNode payload = request.retrieve().body(JsonNode.class);
-            return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(payload);
-        } catch (RestClientResponseException error) {
-            int status = error.getStatusCode().value();
-            if (status == 400 || status == 429 || status == 502) {
-                JsonNode response = error.getResponseBodyAs(JsonNode.class);
-                if (response != null && response.path("detail").isTextual()) {
-                    throw new ResponseStatusException(error.getStatusCode(), response.path("detail").asText());
-                }
-            }
-            throw unavailable();
-        } catch (RestClientException error) {
-            throw unavailable();
+    @PostMapping(value = "/test", consumes = MediaType.APPLICATION_JSON_VALUE)
+    public ResponseEntity<JsonNode> test(
+            @RequestBody JsonNode payload, Authentication authentication,
+            @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey) {
+        ensureSize(payload, 16000, "测试内容过长。");
+        return ok(gateway.test(payload, actor(authentication), idempotencyKey));
+    }
+
+    @PostMapping(value = "/analyze", consumes = MediaType.APPLICATION_JSON_VALUE)
+    public ResponseEntity<JsonNode> analyze(
+            @RequestBody JsonNode payload, Authentication authentication,
+            @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey) {
+        ensureSize(payload, 48000, "分析内容过长。");
+        return ok(gateway.analyze(payload, actor(authentication), idempotencyKey));
+    }
+
+    @GetMapping("/requests")
+    public ResponseEntity<JsonNode> requests(
+            @RequestParam(required = false) String requestId,
+            @RequestParam(defaultValue = "50") int limit) {
+        return ok(gateway.requests(requestId, limit));
+    }
+
+    @GetMapping("/requests/{requestId}")
+    public ResponseEntity<JsonNode> request(@PathVariable String requestId) {
+        JsonNode result = gateway.requests(requestId, 1);
+        if (result.path("requests").isEmpty()) {
+            throw new AiGatewayException(HttpStatus.NOT_FOUND, "AI_REQUEST_NOT_FOUND",
+                    "未找到对应的 AI 调用记录。", requestId, null, false);
         }
+        return ok(result);
     }
 
-    private static ResponseStatusException unavailable() {
-        return new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "AI 服务暂不可用，请稍后重试。");
+    @PostMapping("/requests/{requestId}/reconcile")
+    public ResponseEntity<JsonNode> reconcile(@PathVariable String requestId) {
+        return ok(gateway.reconcile(requestId));
+    }
+
+    @PostMapping(value = "/internal/complete", consumes = MediaType.APPLICATION_JSON_VALUE)
+    public ResponseEntity<JsonNode> internalComplete(
+            @RequestBody JsonNode payload,
+            @RequestHeader(value = "X-CoinScope-Internal-Token", required = false) String token) {
+        ensureSize(payload, 64000, "内部 AI 请求内容过长。");
+        return ok(gateway.completeInternal(payload, token));
+    }
+
+    @ExceptionHandler(AiGatewayException.class)
+    public ResponseEntity<ProblemDetail> gatewayFailure(AiGatewayException error) {
+        ProblemDetail problem = ProblemDetail.forStatusAndDetail(error.status(), error.getMessage());
+        problem.setTitle(error.status().toString());
+        problem.setProperty("code", error.code());
+        problem.setProperty("requestId", error.requestId());
+        if (error.callStatus() != null) problem.setProperty("callStatus", error.callStatus());
+        problem.setProperty("retryable", error.retryable());
+        problem.setProperty("timestamp", Instant.now());
+        return ResponseEntity.status(error.status())
+                .cacheControl(CacheControl.noStore())
+                .contentType(MediaType.APPLICATION_PROBLEM_JSON)
+                .body(problem);
+    }
+
+    private static ResponseEntity<JsonNode> ok(JsonNode payload) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(payload);
+    }
+
+    private static String actor(Authentication authentication) {
+        if (authentication == null || !authentication.isAuthenticated()) return "unknown";
+        return authentication.getName();
+    }
+
+    private static void ensureSize(JsonNode payload, int maximum, String message) {
+        byte[] body = payload.toString().getBytes(StandardCharsets.UTF_8);
+        if (body.length > maximum) {
+            throw new AiGatewayException(HttpStatus.BAD_REQUEST, "AI_REQUEST_TOO_LARGE",
+                    message, null, null, false);
+        }
     }
 }

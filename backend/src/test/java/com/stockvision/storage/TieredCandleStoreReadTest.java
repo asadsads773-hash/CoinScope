@@ -17,6 +17,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -38,6 +39,7 @@ class TieredCandleStoreReadTest {
         store = spy(new TieredCandleStore(jdbc, transaction, mock(MarketStorageSchema.class), cold, 2));
         // Isolate page reads from catalog registration; all data access remains mocked.
         doReturn(1L).when(store).instrument(INSTRUMENT);
+        doReturn(1L).when(store).existingInstrument(INSTRUMENT);
         doReturn(1).when(store).interval("1m");
     }
 
@@ -101,6 +103,30 @@ class TieredCandleStoreReadTest {
         assertThatThrownBy(() -> store.read(INSTRUMENT, "1m", null, 2))
                 .isInstanceOfSatisfying(ResponseStatusException.class,
                         exception -> assertThat(exception.getStatusCode()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE));
+    }
+
+    @Test
+    void confirmedCoverageUnionsMetadataTimesWithoutReadingPrices() {
+        when(jdbc.queryForList(eq("SELECT DISTINCT open_time FROM market_candle_hot"
+                + " WHERE instrument_id=? AND interval_id=? AND price_basis=0 AND state=2"
+                + " AND open_time>=? AND open_time<?"), eq(Long.class), eq(1L), eq(1), eq(120_000L), eq(360_000L)))
+                .thenReturn(List.of(180_000L, 240_000L));
+        when(cold.confirmedTimes(1L, 1, 120_000L, 360_000L))
+                .thenReturn(java.util.Set.of(240_000L, 300_000L));
+
+        assertThat(store.coverage(INSTRUMENT, "1m", 120_000L, 360_000L)).isEqualTo(3);
+        verify(jdbc, never()).update(anyString());
+    }
+
+    @Test
+    void coldCoverageFailureIsPropagatedInsteadOfReportingPartialCoverage() {
+        when(jdbc.queryForList(anyString(), eq(Long.class), any(), any(), any(), any()))
+                .thenReturn(List.of(180_000L));
+        when(cold.confirmedTimes(1L, 1, 120_000L, 360_000L))
+                .thenThrow(new IllegalStateException("cold unavailable"));
+
+        assertThatThrownBy(() -> store.coverage(INSTRUMENT, "1m", 120_000L, 360_000L))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("cold unavailable");
     }
 
     private void hot(List<StoredCandle> rows) {

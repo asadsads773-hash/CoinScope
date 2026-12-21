@@ -1,0 +1,24 @@
+{
+  "task": "18",
+  "name": "coinscope-income-calendar",
+  "version": "v12-18-income-calendar-20261218",
+  "extends": "原有 Spring Boot backend + 原收益页",
+  "services": ["backend", "frontend"],
+  "migration": {
+    "id": "v12-18-income-calendar-1",
+    "mode": "auto-create-if-absent",
+    "tables": ["quant_income_bill", "quant_income_sync_state"],
+    "drops": []
+  },
+  "compatibility": {
+    "requires": ["V12 15-16 收益账单口径", "MySQL 8 / H2 MySQL mode tests"],
+    "realTradingAuthorized": false,
+    "serverVerification": "UNKNOWN"
+  },
+  "buildInputs": [],
+  "artifacts": [],
+  "gaps": [
+    "未取得目标镜像摘要与隔离部署证据",
+    "未连接真实 OKX，模拟盘/实盘账单未核验"
+  ]
+}

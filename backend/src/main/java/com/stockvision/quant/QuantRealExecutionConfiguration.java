@@ -40,6 +40,15 @@ class QuantRealExecutionConfiguration {
     }
 
     @Bean
+    QuantIncomeAttributionService quantRealIncomeAttributionService(
+            @Qualifier("quantRealIncomeService") QuantIncomeService income,
+            @Qualifier("quantRealRepository") QuantLiveRepository repository,
+            JdbcTemplate jdbc, @Qualifier("quantRealGateway") OkxTradingGateway gateway, ObjectMapper mapper) {
+        return new QuantIncomeAttributionService(income, repository, jdbc, gateway, mapper, Clock.systemUTC(),
+                OkxTradingEnvironment.REAL);
+    }
+
+    @Bean
     ThreadPoolTaskScheduler quantRealScheduler() {
         var scheduler = new ThreadPoolTaskScheduler();
         scheduler.setPoolSize(1);

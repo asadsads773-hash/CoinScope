@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import vm from 'node:vm'
 import test from 'node:test'
-import { computed, effectScope, nextTick, reactive, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, effectScope, nextTick, reactive, ref, watch } from 'vue'
 import { researchInputRows, researchPercent, researchSignalValue, validStrategyResearch } from '../src/utils/strategyResearch.js'
 import { isResearchInstrument } from '../src/utils/researchInstruments.js'
 
@@ -21,7 +21,7 @@ function sample(instId = 'BTC-USDT-SWAP', bar = '15m') {
   }
 }
 
-function fixture() {
+function fixture(options, clock = { now: Date.now }) {
   let selected = { instId: 'BTC-USDT-SWAP', bar: '15m' }
   let mounted, unmount, watched, watchStopped = false, nextTimer = 0
   const timers = new Map(), listeners = new Map(), requests = []
@@ -29,8 +29,9 @@ function fixture() {
   const window = { setTimeout: (callback, delay) => { const id = ++nextTimer; timers.set(id, { callback, delay }); return id }, clearTimeout: id => timers.delete(id) }
   const api = { get: (path, config) => new Promise((resolve, reject) => requests.push({ path, config, resolve: data => resolve({ data }), reject })) }
   const context = vm.createContext({ ref, api, validStrategyResearch, isResearchInstrument, AbortController, document, window, onMounted: callback => { mounted = callback }, onBeforeUnmount: callback => { unmount = callback }, watch: (_, callback) => { watched = callback; return () => { watchStopped = true } } })
+  context.performance = clock
   vm.runInContext(`${source}\nglobalThis.useFeed = useStrategyResearch`, context, { filename })
-  const feed = context.useFeed(() => selected)
+  const feed = context.useFeed(() => selected, options)
   mounted()
   return { feed, requests, timers, listeners, unmount: () => unmount(), watchStopped: () => watchStopped,
     change(instId, bar) { selected = { instId, bar }; watched() },
@@ -130,22 +131,38 @@ test('research removes minute selection and normalizes old links without losing 
     .match(/<script setup>([\s\S]*?)<\/script>/)[1].replace(/^import .*$/gm, '')
   const route = reactive({ query: { instId: 'ETH-USDT-SWAP', bar: '1m', source: 'saved-link' } })
   const replacements = []
-  const context = vm.createContext({ computed, ref, watch, isResearchInstrument,
+  const context = vm.createContext({ computed, defineAsyncComponent, ref, watch, isResearchInstrument,
     useWatchlistPerpetuals: () => ({ options: ref([{ instId: 'ETH-USDT-SWAP' }]), status: ref(''), unavailable: ref(false), retry() {} }),
     useRoute: () => route, useRouter: () => ({ replace: target => { replacements.push(target); route.query = { ...target.query }; return Promise.resolve() } }),
     useMarketStore: () => ({ watchlist: [] }),
   })
   const scope = effectScope()
   try {
-    scope.run(() => vm.runInContext(`${view}\nglobalThis.view = { bars, bar, instId }`, context))
+    scope.run(() => vm.runInContext(`${view}\nglobalThis.view = { bars, bar, instId, fusion, section, updateSelection }`, context))
     await nextTick()
     assert.deepEqual(Array.from(context.view.bars, item => item.value), ['15m', '1H', '4H'])
     assert.equal(context.view.bar.value, '15m')
     assert.equal(context.view.instId.value, 'ETH-USDT-SWAP')
     assert.equal(route.query.bar, '15m')
     assert.equal(route.query.source, 'saved-link')
+    route.query = context.view.section('fusion').query
+    assert.equal(context.view.fusion.value, true)
+    assert.equal(route.query.instId, 'ETH-USDT-SWAP')
+    route.query = context.view.section(undefined).query
+    assert.equal(context.view.fusion.value, false)
+    assert.equal(route.query.source, 'saved-link')
     assert.equal(replacements.length, 1)
-    route.query = { ...route.query, bar: '4H' }
+    assert.equal(route.query.tab, 'market')
+    assert.equal(context.view.section('fusion').name, 'quant-research')
+    route.query = { ...route.query, marketBar: '4H', bar: '1H', templateId: 'sample' }
+    await nextTick()
+    assert.equal(context.view.bar.value, '4H')
+    await context.view.updateSelection('BTC-USDT-SWAP')
+    assert.equal(route.query.instId, 'ETH-USDT-SWAP')
+    assert.equal(route.query.bar, '1H')
+    assert.equal(route.query.marketInstId, 'BTC-USDT-SWAP')
+    assert.equal(route.query.marketBar, '4H')
+    route.query = { instId: 'ETH-USDT-SWAP', bar: '4H' }
     await nextTick()
     assert.equal(context.view.bar.value, '4H')
   } finally { scope.stop() }
@@ -184,5 +201,34 @@ test('new favourite contracts request real candles and preserve unsupported P2 w
   assert.equal(f.feed.data.value.research[2].signal, 'unsupported')
   assert.equal(researchSignalValue(data.research[2]), '暂无适用数据')
   assert.equal(validStrategyResearch({ ...data, signals: [{ ...data.signals[0], signal: 'unsupported', dataReady: false, value: null }, ...data.signals.slice(1)] }, data.instId, data.bar), false)
+  f.unmount()
+})
+
+test('read-only preview is revalidated, isolated by selection, invalidated on failure and expires', async () => {
+  let elapsed = 0
+  const f = fixture({previewScope:{}}, {now:()=>elapsed})
+  const current = () => ({...sample(),dataRange:{end:new Date((Math.floor(Date.now()/900000)-1)*900000).toISOString()}})
+  f.requests[0].resolve(current())
+  await settle()
+  f.change('ETH-USDT-SWAP','15m')
+  assert.equal(f.feed.data.value,null)
+  f.change('BTC-USDT-SWAP','4H')
+  assert.equal(f.feed.data.value,null)
+  f.change('BTC-USDT-SWAP','15m')
+  assert.equal(f.feed.data.value.instId,'BTC-USDT-SWAP')
+  assert.equal(f.feed.loading.value,true)
+  f.requests.at(-1).reject(new Error())
+  await settle()
+  f.change('BTC-USDT-SWAP','15m')
+  assert.equal(f.feed.data.value,null)
+  f.requests.at(-1).resolve(current())
+  await settle()
+  elapsed = 15001
+  f.change('BTC-USDT-SWAP','15m')
+  assert.equal(f.feed.data.value,null)
+  f.requests.at(-1).resolve({...sample(),dataRange:{end:new Date(Date.now()-3600000).toISOString()}})
+  await settle()
+  f.change('BTC-USDT-SWAP','15m')
+  assert.equal(f.feed.data.value,null)
   f.unmount()
 })

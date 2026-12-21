@@ -6,6 +6,7 @@ import static org.mockito.Mockito.*;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.stockvision.crypto.Candle;
 import com.stockvision.crypto.CryptoMarketDataService;
 import com.stockvision.crypto.CryptoMarketDataService.CandleHistoryPage;
@@ -205,6 +206,49 @@ class QuantTradingServiceTest {
         verifyNoInteractions(client);
     }
 
+    @Test void researchRangeLoadsTheSelectedClosedWindowInsteadOfTheLatestBars() throws Exception {
+        Instant start = Instant.parse("2026-01-01T00:00:00Z");
+        Instant end = start.plusSeconds(14_400L * 299);
+        long endExclusive = end.toEpochMilli() + 14_400_000L;
+        when(market.getQuantHistoryPage("BTC-USDT", "4H", endExclusive, 300, "database"))
+                .thenReturn(page(candles4h(start, 300), "database", false));
+        ObjectNode input = mapper.createObjectNode().put("templateId", "double-ma")
+                .put("instId", "BTC-USDT").put("bar", "4H").put("bars", 300)
+                .put("capital", 200).put("startAt", start.toString()).put("endAt", end.toString());
+        var parsed = QuantResearchBacktestRequest.parse(input, mapper);
+        var payload = service.prepareResearchBacktest(parsed);
+        assertEquals(300, payload.path("candles").size());
+        assertEquals(start.toString(), payload.path("dataRange").path("start").asText());
+        assertEquals(end.toString(), payload.path("dataRange").path("end").asText());
+        verify(market).getQuantHistoryPage("BTC-USDT", "4H", endExclusive, 300, "database");
+    }
+
+    @Test void researchRangeRejectsAnEndAfterTheLatestClosedBar() throws Exception {
+        Instant start = Instant.parse("2026-09-01T00:00:00Z");
+        Instant end = start.plusSeconds(14_400L * 299);
+        ObjectNode input = mapper.createObjectNode().put("templateId", "double-ma")
+                .put("instId", "BTC-USDT").put("bar", "4H").put("bars", 300)
+                .put("capital", 200).put("startAt", start.toString()).put("endAt", end.toString());
+        var parsed = QuantResearchBacktestRequest.parse(input, mapper);
+        var error = assertThrows(ResponseStatusException.class, () -> service.prepareResearchBacktest(parsed));
+        assertEquals(422, error.getStatusCode().value());
+        assertTrue(error.getReason().contains("尚未收盘"));
+        verifyNoInteractions(client);
+    }
+
+    @Test void frozenResearchBacktestUsesTheIsolatedResearchClient() throws Exception {
+        ObjectNode frozen = mapper.readTree("""
+                {"templateId":"double-ma","instId":"BTC-USDT-SWAP","bar":"4H","dataSource":"database",
+                 "actualBars":300,"dataRange":{"start":"2025-01-01T00:00:00Z","end":"2025-01-01T20:00:00Z"},
+                 "candles":[]}
+                """).deepCopy();
+        when(client.researchBacktest(any())).thenReturn(mapper.createObjectNode()
+                .put("templateId", "double-ma").put("instId", "BTC-USDT-SWAP").put("bar", "4H"));
+        service.executeFrozenBacktest(frozen);
+        verify(client).researchBacktest(frozen);
+        verify(client, never()).backtest(any());
+    }
+
     @Test void rejectsInvalidStrategyParametersBeforeDownloadingHistory() throws Exception {
         String[] parameters = {"{\"fast_window\":20}", "{\"slow_window\":10}",
                 "{\"fast_window\":10,\"slow_window\":10}", "{\"fast_window\":2.5}",
@@ -258,6 +302,11 @@ class QuantTradingServiceTest {
     private static List<Candle> candles(long newest, int count) {
         var result = new ArrayList<Candle>();
         for (int i = count - 1; i >= 0; i--) result.add(candle(newest - i * 900_000L, true));
+        return result;
+    }
+    private static List<Candle> candles4h(Instant start, int count) {
+        var result = new ArrayList<Candle>();
+        for (int i = 0; i < count; i++) result.add(candle(start.plusSeconds(14_400L * i).toEpochMilli(), true));
         return result;
     }
     private static Candle candle(long time, boolean confirmed) {

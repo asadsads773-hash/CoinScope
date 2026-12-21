@@ -1,0 +1,40 @@
+name: coinscope-alpha04
+services:
+  forward:
+    build:
+      context: .
+      dockerfile: quant/alpha4.Dockerfile
+      target: collector
+    read_only: true
+    user: "10001:10001"
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 384m
+    cpus: 0.5
+    volumes:
+      - ./output/alpha04/forward:/research/output/alpha04/forward
+    healthcheck:
+      test: ["CMD", "python", "-c", "from pathlib import Path;import time;assert max((p.stat().st_mtime for p in Path('output/alpha04/forward').glob('*/record.json')),default=0)>time.time()-5400"]
+      interval: 5m
+      timeout: 10s
+      retries: 2
+  audit:
+    profiles: ["offline"]
+    build:
+      context: .
+      dockerfile: quant/alpha4.Dockerfile
+      target: offline
+    user: "10001:10001"
+    network_mode: none
+    read_only: true
+    tmpfs: [/tmp]
+    mem_limit: 2g
+    cpus: 2
+    volumes:
+      - ./output/alpha02/dev:/research/output/alpha02/dev:ro
+      - ./output/alpha02/daily:/research/output/alpha02/daily:ro
+      - ./output/alpha02/spot:/research/output/alpha02/spot:ro
+      - ./output/alpha02/evidence.lock:/research/output/alpha02/evidence.lock:ro
+      - ./output/alpha03/dvol:/research/output/alpha03/dvol:ro
+      - ./output/alpha04:/research/output/alpha04
+      - ./output/alpha04/forward:/research/output/alpha04/forward:ro

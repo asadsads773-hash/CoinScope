@@ -16,9 +16,21 @@ BTC 双向趋势动量只用 BTC 永续的 15 分钟收盘数据。默认慢周�
 
 该模板在 OKX 模拟盘提供，运行时使用独立的 `quant-drift` 服务。止损、止盈和超时由项目根据行情判断。策略进程恢复失败时，后端按策略账本撤单并核对可平数量。在主项目 Compose 网络已启动时，可用 `docker compose -f compose.btc-drift.yaml up -d --build` 启动独立运行时。
 
-模拟盘量化页显示近 7 天 USDT 线性永续模拟账户的已实现净收益，读取 OKX 模拟盘账单，按带符号的成交及结算盈亏、手续费和资金费求和。该口径含手工交易，排除浮动盈亏和出入金。
+量化页显示近 7 天 USDT 线性永续模拟账户的已实现净收益，按带符号的成交及结算盈亏、手续费和资金费求和。该口径含手工交易，排除浮动盈亏；账户级 USDT 转入、转出单列，不计入已实现净收益。
 
-`GET /api/quant/live/income` 要求现有交易权限，只读账单、独立缓存60秒，不进入策略轮询或产生委托。固定时间窗分页、按billId去重，最多500笔；达到上限且无法确认完整时净收益返回null，缺失或无效金额不当作零。口径参考[OKX账单说明](https://www.okx.com/docs-v5/en/#trading-account-rest-api-get-bills-details-last-7-days)。
+`GET /api/quant/live/income` 要求现有交易权限，只读账单、独立缓存 60 秒，不进入策略轮询或产生委托。收益账单查询限定同环境的 `SWAP / linear / USDT`；转入转出另查同环境的账户级 USDT `type=1` 账单，不带 `instType` 或 `ctType`，只接受子类型 `11` 转入、`12` 转出，并按带符号 `balChg` 汇总。两种查询使用相同 `begin/end`、按 `billId` 去重；相同重复忽略，同一编号内容冲突直接拒绝。
+
+响应分开返回 `grossRealizedPnl`、`tradingFees`、`fundingPnl`、`netRealizedPnl` 与 `transfers`，并在 `reconciliation` 中返回分类笔数、公式差额、余额变动总额、未解释差额和按账单编号排序的 SHA-256 账单指纹。成交与资金费账单逐笔要求 `balChg = pnl + fee`，相反方向的单笔差额不能相互抵消后显示完整。分页共享 50 页、22 秒预算；分页未完成、存在未分类账单、所需 `balChg` 缺失、单笔或合计余额不平、公式不平衡、环境或范围不符时，`complete=false` 且所有金额保持 `null`，不以零补齐。口径参考 [OKX 账单说明](https://www.okx.com/docs-v5/en/#trading-account-rest-api-get-bills-details-last-7-days)。
+
+## 交易成本复算（2026-12-18）
+
+`GET /api/quant/live/trade-costs` 与 `/api/quant/real/trade-costs` 分别读取同环境的收益账单、完整 7 天成交历史和策略订单意图，供收益页从最近最多 50 笔成交账单中选择一笔复算。成交历史使用 `/api/v5/trade/fills-history` 按 `billId` 分页，窗口按交易所 `ts` 判断；`billId` 优先关联账单，仅当订单只存在唯一成交时才允许 `ordId` 兜底。成交与账单的手续费、已实现盈亏、价格和数量不一致时，该条目保留账单实际值但禁止成本估算。
+
+实际值只取 OKX 账单：`realizedPnl`、带符号 `feeSigned`、`balanceChange` 和 `netAfterFee = realizedPnl + feeSigned`；手续费与返佣只计一次。估算使用下单时持久化的 `costReference`（`source=ARRIVAL_BOOK`、买一、卖一、交易所时间），仅对 `FOK_ENTRY`、`IOC_EXIT` 且盘口不晚于成交、滞后不超过 65 秒的成交计算。`postOnly` 挂单、缺少盘口、旧订单或无法唯一匹配的成交不估算，也不回退当前行情。
+
+估算公式为：`baseQuantity = contracts × ctVal × ctMult`；`halfSpreadPrice = (ask − bid) / 2`；`slippagePrice = BUY ? fillPrice − ask : bid − fillPrice`；`totalDeviationPrice = halfSpreadPrice + slippagePrice`。三个 USDT 金额分别用对应价格差乘 `baseQuantity`，基点分别先乘 10,000 再除以下单时中价，正数表示不利成本、负数表示价格改善。`halfSpreadUsdt + slippageUsdt = totalDeviationUsdt`，`halfSpreadBps + slippageBps = totalDeviationBps`。
+
+估算滑点和价差已经反映在成交价及账单 `pnl` 中，只用于到达盘口分析，响应固定 `includedInActualNet=false`，不得再次从 `netAfterFee` 或账户净收益扣除。资金费仍由账户账单单独汇总，不强行分配到单笔成交。分页未完成、对账字段不完整、估算分项不等或环境/窗口不符时，金额保持 `null` 或整段隐藏。本次只完成本机实现与夹具验证，尚无当前模拟盘成交的线上复算证据；应用本次代码后的新订单才带 `costReference`，历史旧订单通常只能查看账单实际值。
 
 创建实时策略仅提供15分钟、1小时、4小时。仅支持1分钟输入的原模板不在创建列表显示，后端拒绝新建1分钟实时实例；已运行实例、历史数据和内部计算源码保留。双均线策略按反向交叉信号退出，没有独立价格止损。其他模板中的本地条件单依赖后台行情和服务，不能等同于交易所托管止损。
 
@@ -188,6 +200,7 @@ Python 每个实例仅保留最近 1,000 个终态订单和停止单，同时保
 | GET | `/api/quant/templates` | 可用模板的参数默认值和周期约束 |
 | GET | `/api/quant/live/state` | 策略实例、OKX 模拟账户快照、连接状态和合约规格 |
 | GET | `/api/quant/live/watchlist` | 共享模拟盘的策略选品 |
+| GET | `/api/quant/live/trade-costs` | 近 7 天成交与账单成本复算；只读，估算不并入实际净额 |
 | GET | `/api/quant/live/leverage/{instId}` | 当前合约的 OKX 模拟盘逐仓杠杆，需要交易权限 |
 | GET | `/api/crypto/{instId}/open-interest` | BTC / ETH 永续公共 OI，独立于私人模拟账户 |
 | POST | `/api/quant/live/sessions` | 启动并完成历史预热 |
@@ -203,6 +216,7 @@ Python 每个实例仅保留最近 1,000 个终态订单和停止单，同时保
 | --- | --- | --- |
 | GET | `/api/quant/real/account` | 实盘连接、账户配置及交易权限 |
 | GET | `/api/quant/real/state` | 实盘实例和账户快照 |
+| GET | `/api/quant/real/trade-costs` | 近 7 天实盘成交与账单成本复算；只读，估算不并入实际净额 |
 | POST | `/api/quant/real/sessions` | 接收策略模板、合约、周期、参数、价格步长、`unitNotionalUsdt`、`leverage` 和 `confirmReal: true`。仍兼容旧客户端使用固定 `presetId` 的请求 |
 | POST | `/api/quant/real/sessions/{sessionId}/stop` | 停止实盘实例并撤销归属挂单 |
 | POST | `/api/quant/real/reconciliation/{instId}/confirm-flat` | 重新核对实盘空仓后归档旧策略仓位 |

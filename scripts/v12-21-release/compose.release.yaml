@@ -1,0 +1,44 @@
+services:
+  backend:
+    image: "${BACKEND_IMAGE:?Set BACKEND_IMAGE to an immutable backend image reference}"
+    pull_policy: never
+    restart: unless-stopped
+    environment:
+      RESEARCH_API_URL: "${RESEARCH_API_URL:-http://research-api:8100}"
+      RESEARCH_API_TOKEN: "${RESEARCH_API_TOKEN:?Set RESEARCH_API_TOKEN from a protected file}"
+      RESEARCH_SERVICE_NAME: "${RESEARCH_SERVICE_NAME:-coinscope-research-api}"
+      COINSCOPE_RESEARCH_JOBS_ENABLED: "${RESEARCH_JOBS_ENABLED:-false}"
+      COINSCOPE_RESEARCH_SCHEDULE_ENABLED: "${RESEARCH_SCHEDULE_ENABLED:-false}"
+      RESEARCH_CLOSE_GRACE_MS: "${RESEARCH_CLOSE_GRACE_MS:-90000}"
+      RESEARCH_SCHEDULE_INITIAL_DELAY_MS: "${RESEARCH_SCHEDULE_INITIAL_DELAY_MS:-20000}"
+      RESEARCH_SCHEDULE_DELAY_MS: "${RESEARCH_SCHEDULE_DELAY_MS:-900000}"
+      # Keep the legacy quant:8091 routes untouched. No execution credential is sent to research-api.
+      QUANT_SERVICE_URL: http://quant:8091
+    ports: !override
+      - "127.0.0.1:${BACKEND_PORT:?Set BACKEND_PORT to an isolated loopback port}:8080"
+  frontend:
+    image: "${FRONTEND_IMAGE:?Set FRONTEND_IMAGE to an immutable frontend image reference}"
+    pull_policy: never
+    restart: unless-stopped
+    environment:
+      VITE_API_PROXY_TARGET: "http://backend:8080"
+      VITE_RESEARCH_API_PROXY_TARGET: "${FRONTEND_RESEARCH_API_TARGET:-http://backend:8080}"
+    ports: !override
+      - "127.0.0.1:${FRONTEND_PORT:?Set FRONTEND_PORT to an isolated loopback port}:5173"
+  research-migrate:
+    image: "${RESEARCH_V12_IMAGE:?Set RESEARCH_V12_IMAGE to the four-market research image}"
+    pull_policy: never
+  research-api:
+    image: "${RESEARCH_V12_IMAGE:?Set RESEARCH_V12_IMAGE to the four-market research image}"
+    pull_policy: never
+    environment:
+      RESEARCH_INTERNAL_TOKEN: "${RESEARCH_INTERNAL_TOKEN:?Set RESEARCH_INTERNAL_TOKEN from a protected file}"
+      RESEARCH_INTAKE_ENABLED: "${RESEARCH_JOBS_ENABLED:-false}"
+      RESEARCH_JOBS_DATABASE_REQUIRED: "true"
+      RESEARCH_V12_DIAGNOSTICS_ENABLED: "false"
+      RESEARCH_SERVICE_IDENTITY: "coinscope-research-api"
+  research-worker:
+    image: "${RESEARCH_V12_IMAGE:?Set RESEARCH_V12_IMAGE to the four-market research image}"
+    pull_policy: never
+    environment:
+      RESEARCH_CLAIM_ENABLED: "${RESEARCH_JOBS_ENABLED:-false}"

@@ -236,15 +236,19 @@ public class Jin10QuoteGateway implements AutoCloseable {
     private List<String> endpoints() {
         Set<String> values = new LinkedHashSet<>();
         String primary = properties.getGateway().getUrl();
-        if (primary != null && !primary.isBlank()) {
+        if (secureEndpoint(primary)) {
             values.add(primary.trim());
         }
         for (String fallback : properties.getGateway().getFallbackUrls()) {
-            if (fallback != null && !fallback.isBlank()) {
+            if (secureEndpoint(fallback)) {
                 values.add(fallback.trim());
             }
         }
         return new ArrayList<>(values);
+    }
+
+    private static boolean secureEndpoint(String endpoint) {
+        return endpoint != null && endpoint.regionMatches(true, 0, "wss://", 0, 6);
     }
 
     private void closeSocket() {

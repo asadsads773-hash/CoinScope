@@ -1,0 +1,6 @@
+**
+!quant/
+!quant/alpha*.py
+!quant/research_*.py
+!docs/
+!docs/Alpha04协议.md

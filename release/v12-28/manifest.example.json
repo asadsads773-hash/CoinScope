@@ -1,0 +1,66 @@
+{
+  "schemaVersion": "V12.28-release-candidate-1",
+  "releaseId": "v12-28-strategy-lifecycle-20261218",
+  "task": "28",
+  "status": "CANDIDATE_NOT_DEPLOYABLE",
+  "platform": "linux/amd64",
+  "target": {
+    "composeProject": "coinscope-v12-28-isolated",
+    "backendPort": 18080,
+    "frontendPort": 15173
+  },
+  "change": {
+    "affectedServices": ["backend", "frontend"],
+    "restartTradingCore": true,
+    "tradingImpact": "Java start/worker paths gain an optional lifecycle-version gate; existing unbound sessions keep prior behavior. Release preflight requires zero active sessions, positions and pending orders.",
+    "rollbackStrategy": "Disable lifecycle control plane, restore previous images, retain lifecycle tables and audit history."
+  },
+  "source": {
+    "gitRevision": "UNCOMMITTED_WORKTREE",
+    "buildInputDigest": null,
+    "notes": "Candidate only until immutable image IDs, isolated deployment and rollback evidence are available."
+  },
+  "compatibility": {
+    "previousVersion": "v12-27",
+    "database": "MySQL 8; additive tables only",
+    "liveTrading": "unchanged; lifecycle version id is rejected in REAL"
+  },
+  "images": {
+    "release": {
+      "backend": null,
+      "frontend": null
+    },
+    "rollback": {
+      "backend": null,
+      "frontend": null
+    }
+  },
+  "artifacts": {
+    "backendJar": null,
+    "frontendDist": null
+  },
+  "migrations": [
+    {
+      "path": "migrations/V12_28__quant_strategy_lifecycle.sql",
+      "sha256": "7938481a93d94dadae5256cbad582f8cd9ba9215d478e8d397c15947c1276365"
+    },
+    {
+      "path": "migrations/V12_28B__strategy_lifecycle_evidence.sql",
+      "sha256": "770c5953337be863eee55ace16db5272915bd42fd9c9d95f70a6c956cfada3fb"
+    }
+  ],
+  "verification": {
+    "backendTargetedTests": {"passed": 13, "failed": 0, "errors": 0},
+    "backendPackage": {"passed": 1090, "failed": 0, "errors": 0, "skipped": 4},
+    "backendFullPackage": true,
+    "frontendUnitTests": {"passed": 533, "failed": 0, "errors": 0},
+    "frontendTypecheck": true,
+    "frontendBuild": true,
+    "browserTests": false,
+    "migrationDdlRehearsal": true,
+    "dockerAvailable": false,
+    "isolatedDeploy": false,
+    "rollbackRehearsal": false,
+    "deployable": false
+  }
+}

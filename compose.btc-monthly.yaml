@@ -15,6 +15,8 @@ services:
       PYTHONDONTWRITEBYTECODE: "1"
       BTC_REVIEW_AI_PROXY: ${BTC_REVIEW_AI_PROXY:-}
       COINSCOPE_LLM_PRIVATE_ORIGINS: ${COINSCOPE_LLM_PRIVATE_ORIGINS:-}
+      COINSCOPE_AI_JAVA_URL: ${COINSCOPE_AI_JAVA_URL:-http://backend:8080}
+      COINSCOPE_AI_GATEWAY_TOKEN: ${COINSCOPE_AI_GATEWAY_TOKEN:-}
     tmpfs:
       - /tmp:rw,nosuid,noexec,size=32m
       - /app/.vntrader:rw,nosuid,noexec,size=8m,uid=10001,gid=10001,mode=0700

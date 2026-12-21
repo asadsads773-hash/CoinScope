@@ -9,9 +9,14 @@ server:
       cookie:
         name: COINSCOPE_SESSION
         http-only: true
-        secure: ${AUTH_COOKIE_SECURE:false}
+        secure: ${AUTH_COOKIE_SECURE:true}
         same-site: lax
         path: /
+
+quant:
+  service-url: ${QUANT_SERVICE_URL:http://localhost:8091}
+  research-service-url: ${QUANT_RESEARCH_SERVICE_URL:${QUANT_SERVICE_URL:http://localhost:8091}}
+  service-token: ${QUANT_SERVICE_TOKEN:}
 
 spring:
   lifecycle:
@@ -21,7 +26,7 @@ spring:
   datasource:
     url: ${SPRING_DATASOURCE_URL:jdbc:mysql://localhost:3306/stockvision?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC}
     username: ${SPRING_DATASOURCE_USERNAME:stockvision}
-    password: ${SPRING_DATASOURCE_PASSWORD:stockvision_dev}
+    password: ${SPRING_DATASOURCE_PASSWORD:}
     hikari:
       connection-init-sql: "SET time_zone = '+00:00'"
   jpa:
@@ -50,6 +55,149 @@ management:
         include: health,info
 
 coinscope:
+  build:
+    version: ${COINSCOPE_BUILD_VERSION:0.0.1-SNAPSHOT}
+    revision: ${COINSCOPE_BUILD_REVISION:unknown}
+    time: ${COINSCOPE_BUILD_TIME:unknown}
+  ai:
+    monthly-budget-usd: ${COINSCOPE_AI_MONTHLY_BUDGET_USD:0}
+    daily-budget-usd: ${COINSCOPE_AI_DAILY_BUDGET_USD:0}
+    max-call-cost-usd: ${COINSCOPE_AI_MAX_CALL_COST_USD:0.25}
+    max-caller-cost-usd: ${COINSCOPE_AI_MAX_CALLER_COST_USD:0.25}
+    cache-ttl-seconds: ${COINSCOPE_AI_CACHE_TTL_SECONDS:300}
+    max-input-bytes: ${COINSCOPE_AI_MAX_INPUT_BYTES:48000}
+    timeout-ms: ${COINSCOPE_AI_TIMEOUT_MS:12000}
+    recovery-after-ms: ${COINSCOPE_AI_RECOVERY_AFTER_MS:300000}
+    max-audit-rows: ${COINSCOPE_AI_MAX_AUDIT_ROWS:100}
+    gateway-token: ${COINSCOPE_AI_GATEWAY_TOKEN:}
+  health:
+    sample-delay-ms: ${COINSCOPE_HEALTH_SAMPLE_DELAY_MS:10000}
+    stale-after-ms: ${COINSCOPE_HEALTH_STALE_AFTER_MS:45000}
+    task-stale-after-ms: ${COINSCOPE_HEALTH_TASK_STALE_AFTER_MS:20000}
+    market-stale-after-ms: ${COINSCOPE_HEALTH_MARKET_STALE_AFTER_MS:120000}
+  workbench-opportunities:
+    initial-delay-ms: ${COINSCOPE_WORKBENCH_OPPORTUNITY_INITIAL_DELAY_MS:3000}
+    scan-delay-ms: ${COINSCOPE_WORKBENCH_OPPORTUNITY_SCAN_DELAY_MS:60000}
+    grace-ms: ${COINSCOPE_WORKBENCH_OPPORTUNITY_GRACE_MS:60000}
+    retry-ms: ${COINSCOPE_WORKBENCH_OPPORTUNITY_RETRY_MS:120000}
+  price-behavior:
+    read-enabled: ${COINSCOPE_PRICE_BEHAVIOR_READ_ENABLED:true}
+    run-enabled: ${COINSCOPE_PRICE_BEHAVIOR_RUN_ENABLED:true}
+    schedule-enabled: ${COINSCOPE_PRICE_BEHAVIOR_SCHEDULE_ENABLED:true}
+    forward-bars: ${COINSCOPE_PRICE_BEHAVIOR_FORWARD_BARS:6}
+    max-observations: ${COINSCOPE_PRICE_BEHAVIOR_MAX_OBSERVATIONS:200}
+    max-range-days: ${COINSCOPE_PRICE_BEHAVIOR_MAX_RANGE_DAYS:31}
+    lease-ms: ${COINSCOPE_PRICE_BEHAVIOR_LEASE_MS:120000}
+    max-attempts: ${COINSCOPE_PRICE_BEHAVIOR_MAX_ATTEMPTS:3}
+    initial-delay-ms: ${COINSCOPE_PRICE_BEHAVIOR_INITIAL_DELAY_MS:60000}
+    scan-delay-ms: ${COINSCOPE_PRICE_BEHAVIOR_SCAN_DELAY_MS:300000}
+  equity-snapshots:
+    sampling-enabled: ${COINSCOPE_EQUITY_SAMPLING_ENABLED:false}
+    real-sampling-enabled: ${COINSCOPE_EQUITY_REAL_SAMPLING_ENABLED:false}
+    read-enabled: ${COINSCOPE_EQUITY_READ_ENABLED:false}
+    bucket-seconds: ${COINSCOPE_EQUITY_BUCKET_SECONDS:300}
+    max-query-days: ${COINSCOPE_EQUITY_MAX_QUERY_DAYS:31}
+    max-flow-pages: ${COINSCOPE_EQUITY_MAX_FLOW_PAGES:50}
+    flow-scan-budget-ms: ${COINSCOPE_EQUITY_FLOW_SCAN_BUDGET_MS:22000}
+    initial-delay-ms: ${COINSCOPE_EQUITY_INITIAL_DELAY_MS:15000}
+    sample-delay-ms: ${COINSCOPE_EQUITY_SAMPLE_DELAY_MS:300000}
+  income-calendar:
+    read-enabled: ${COINSCOPE_INCOME_CALENDAR_READ_ENABLED:true}
+    sync-enabled: ${COINSCOPE_INCOME_CALENDAR_SYNC_ENABLED:false}
+    real-sync-enabled: ${COINSCOPE_INCOME_CALENDAR_REAL_SYNC_ENABLED:false}
+    initial-lookback-days: ${COINSCOPE_INCOME_CALENDAR_LOOKBACK_DAYS:90}
+    overlap-days: ${COINSCOPE_INCOME_CALENDAR_OVERLAP_DAYS:2}
+    max-pages: ${COINSCOPE_INCOME_CALENDAR_MAX_PAGES:200}
+    scan-budget-ms: ${COINSCOPE_INCOME_CALENDAR_SCAN_BUDGET_MS:120000}
+    max-day-items: ${COINSCOPE_INCOME_CALENDAR_MAX_DAY_ITEMS:500}
+    initial-delay-ms: ${COINSCOPE_INCOME_CALENDAR_INITIAL_DELAY_MS:60000}
+    scan-delay-ms: ${COINSCOPE_INCOME_CALENDAR_SCAN_DELAY_MS:900000}
+  capital-efficiency:
+    read-enabled: ${COINSCOPE_CAPITAL_EFFICIENCY_READ_ENABLED:false}
+    max-gap-seconds: ${COINSCOPE_CAPITAL_EFFICIENCY_MAX_GAP_SECONDS:600}
+    max-data-lag-seconds: ${COINSCOPE_CAPITAL_EFFICIENCY_MAX_DATA_LAG_SECONDS:1800}
+    max-query-days: ${COINSCOPE_CAPITAL_EFFICIENCY_MAX_QUERY_DAYS:31}
+  research:
+    api-url: ${RESEARCH_API_URL:}
+    api-token: ${RESEARCH_API_TOKEN:}
+    service-name: ${RESEARCH_SERVICE_NAME:coinscope-research-api}
+    jobs-enabled: ${COINSCOPE_RESEARCH_JOBS_ENABLED:${RESEARCH_JOBS_ENABLED:true}}
+    schedule-enabled: ${COINSCOPE_RESEARCH_SCHEDULE_ENABLED:${RESEARCH_SCHEDULE_ENABLED:true}}
+    connect-timeout-ms: ${RESEARCH_CONNECT_TIMEOUT_MS:2000}
+    read-timeout-ms: ${RESEARCH_READ_TIMEOUT_MS:10000}
+    schedule-initial-delay-ms: ${RESEARCH_SCHEDULE_INITIAL_DELAY_MS:20000}
+    schedule-delay-ms: ${RESEARCH_SCHEDULE_DELAY_MS:900000}
+    close-grace-ms: ${RESEARCH_CLOSE_GRACE_MS:90000}
+    schedule-max-catch-up-buckets: ${RESEARCH_SCHEDULE_MAX_CATCH_UP_BUCKETS:6}
+    schedule-max-attempts: ${RESEARCH_SCHEDULE_MAX_ATTEMPTS:6}
+    max-submit-bytes: ${RESEARCH_MAX_SUBMIT_BYTES:524288}
+  research-jobs:
+    enabled: ${RESEARCH_JOBS_ENABLED:true}
+    schedule-enabled: ${RESEARCH_SCHEDULE_ENABLED:true}
+    backtest-enabled: ${RESEARCH_BACKTEST_ENABLED:true}
+    initial-delay-ms: ${RESEARCH_JOB_INITIAL_DELAY_MS:3000}
+    worker-delay-ms: ${RESEARCH_JOB_WORKER_DELAY_MS:2000}
+    lease-ms: ${RESEARCH_JOB_LEASE_MS:600000}
+    max-attempts: ${RESEARCH_JOB_MAX_ATTEMPTS:2}
+  strategy-competition:
+    enabled: ${COINSCOPE_STRATEGY_COMPETITION_ENABLED:true}
+    lease-ms: ${COINSCOPE_STRATEGY_COMPETITION_LEASE_MS:120000}
+  strategy-lifecycle:
+    enabled: ${COINSCOPE_STRATEGY_LIFECYCLE_ENABLED:true}
+    preview-ttl-seconds: ${COINSCOPE_STRATEGY_LIFECYCLE_PREVIEW_TTL_SECONDS:300}
+    max-budget-renewal-days: ${COINSCOPE_STRATEGY_LIFECYCLE_MAX_BUDGET_RENEWAL_DAYS:366}
+    max-versions: ${COINSCOPE_STRATEGY_LIFECYCLE_MAX_VERSIONS:500}
+    evidence-ttl-seconds: ${COINSCOPE_STRATEGY_LIFECYCLE_EVIDENCE_TTL_SECONDS:2592000}
+  factor-tasks:
+    enabled: ${COINSCOPE_FACTOR_TASKS_ENABLED:true}
+    schedule-enabled: ${COINSCOPE_FACTOR_TASKS_SCHEDULE_ENABLED:true}
+    initial-delay-ms: ${COINSCOPE_FACTOR_TASKS_INITIAL_DELAY_MS:15000}
+    scan-delay-ms: ${COINSCOPE_FACTOR_TASKS_SCAN_DELAY_MS:5000}
+    lease-ms: ${COINSCOPE_FACTOR_TASKS_LEASE_MS:30000}
+    max-attempts: ${COINSCOPE_FACTOR_TASKS_MAX_ATTEMPTS:2}
+    max-hypotheses: ${COINSCOPE_FACTOR_TASKS_MAX_HYPOTHESES:24}
+    max-duration-ms: ${COINSCOPE_FACTOR_TASKS_MAX_DURATION_MS:15000}
+    default-bar: ${COINSCOPE_FACTOR_TASKS_DEFAULT_BAR:4H}
+    default-bars: ${COINSCOPE_FACTOR_TASKS_DEFAULT_BARS:300}
+    default-horizon: ${COINSCOPE_FACTOR_TASKS_DEFAULT_HORIZON:6}
+    default-instruments: ${COINSCOPE_FACTOR_TASKS_DEFAULT_INSTRUMENTS:BTC-USDT-SWAP,ETH-USDT-SWAP}
+  fusion-experiment:
+    enabled: ${COINSCOPE_FUSION_EXPERIMENT_ENABLED:true}
+    max-records: ${COINSCOPE_FUSION_EXPERIMENT_MAX_RECORDS:50}
+    lease-ms: ${COINSCOPE_FUSION_EXPERIMENT_LEASE_MS:180000}
+  out-of-sample:
+    enabled: ${COINSCOPE_OOS_ENABLED:true}
+  forward-validation:
+    read-enabled: ${COINSCOPE_FORWARD_VALIDATION_READ_ENABLED:true}
+    freeze-enabled: ${COINSCOPE_FORWARD_VALIDATION_FREEZE_ENABLED:true}
+    sampling-enabled: ${COINSCOPE_FORWARD_VALIDATION_SAMPLING_ENABLED:true}
+    max-observations: ${COINSCOPE_FORWARD_VALIDATION_MAX_OBSERVATIONS:100}
+    initial-delay-ms: ${COINSCOPE_FORWARD_VALIDATION_INITIAL_DELAY_MS:60000}
+    sample-delay-ms: ${COINSCOPE_FORWARD_VALIDATION_SAMPLE_DELAY_MS:300000}
+  autonomous-research:
+    enabled: ${COINSCOPE_AI_RESEARCH_ENABLED:true}
+    schedule-enabled: ${COINSCOPE_AI_RESEARCH_SCHEDULE_ENABLED:true}
+    schedule-interval-minutes: ${COINSCOPE_AI_RESEARCH_INTERVAL_MINUTES:240}
+    initial-delay-ms: ${COINSCOPE_AI_RESEARCH_INITIAL_DELAY_MS:60000}
+    poll-delay-ms: ${COINSCOPE_AI_RESEARCH_POLL_DELAY_MS:30000}
+    lease-timeout-ms: ${COINSCOPE_AI_RESEARCH_LEASE_TIMEOUT_MS:120000}
+    request-timeout-ms: ${COINSCOPE_AI_RESEARCH_REQUEST_TIMEOUT_MS:15000}
+    max-response-bytes: ${COINSCOPE_AI_RESEARCH_MAX_RESPONSE_BYTES:131072}
+    max-attempts: ${COINSCOPE_AI_RESEARCH_MAX_ATTEMPTS:2}
+    max-context-items: ${COINSCOPE_AI_RESEARCH_MAX_CONTEXT_ITEMS:8}
+    task-deadline-ms: ${COINSCOPE_AI_RESEARCH_TASK_DEADLINE_MS:1800000}
+    max-poll-backoff-ms: ${COINSCOPE_AI_RESEARCH_MAX_POLL_BACKOFF_MS:300000}
+    daily-budget-usd: ${COINSCOPE_AI_RESEARCH_DAILY_BUDGET_USD:5}
+    max-cost-per-run-usd: ${COINSCOPE_AI_RESEARCH_MAX_COST_PER_RUN_USD:1}
+    proposal-mode: ${COINSCOPE_AI_RESEARCH_PROPOSAL_MODE:ai-gateway}
+    proposal-url: ${COINSCOPE_AI_RESEARCH_PROPOSAL_URL:}
+    proposal-token: ${COINSCOPE_AI_RESEARCH_PROPOSAL_TOKEN:}
+    validator-url: ${COINSCOPE_AI_RESEARCH_VALIDATOR_URL:}
+    validator-token: ${COINSCOPE_AI_RESEARCH_VALIDATOR_TOKEN:}
+    context-url: ${COINSCOPE_AI_RESEARCH_CONTEXT_URL:}
+    context-token: ${COINSCOPE_AI_RESEARCH_CONTEXT_TOKEN:}
+    research-jobs-url: ${COINSCOPE_AI_RESEARCH_JOBS_URL:}
+    research-jobs-token: ${COINSCOPE_AI_RESEARCH_JOBS_TOKEN:}
   auth:
     bootstrap-username: ${AUTH_BOOTSTRAP_USERNAME:}
     bootstrap-password: ${AUTH_BOOTSTRAP_PASSWORD:}
@@ -76,9 +224,8 @@ coinscope:
     http-proxy: ${OKX_HTTP_PROXY:}
     timeout: 8s
   # 金十行情：官网无公开报价 REST，实时数据只能走交易侠 7201 自定义二进制网关。
-  # 网关鉴权只校验 gatewayKey。默认值是一枚公开游客 key（2026-11-25 实测可用），
-  # 上游游客注册/登录接口当前对新建账号返回 code 17，无法自动续期，失效时用
-  # JIN10_GATEWAY_KEY 覆盖，或恢复后由游客注册链路自动换取。
+  # 网关鉴权只校验 gatewayKey。密钥必须来自 JIN10_GATEWAY_KEY 或游客注册链路，
+  # 连接只允许使用加密的 wss:// 端点。
   jin10:
     enabled: ${JIN10_ENABLED:true}
     heartbeat-interval: 25s
@@ -86,8 +233,8 @@ coinscope:
     instruments: ${JIN10_INSTRUMENTS:XAUUSD.GOODS,XAGUSD.GOODS,USOIL.GOODS,DJI.INDEX,SPX.INDEX,NAS.INDEX,HSI.INDEX,DXY.NYF,EURUSD.NY$,USDJPY.NY$,GBPUSD.NY$,BTCUSD.RCT,ETHUSD.RCT}
     gateway:
       url: ${JIN10_GATEWAY_URL:wss://tm-qtg.jiaoyixia.com:7201}
-      fallback-urls: ${JIN10_GATEWAY_FALLBACK_URLS:ws://118.31.104.116:7201,ws://121.199.1.228:7201}
-      key: ${JIN10_GATEWAY_KEY:70d6d58e4681fb43cfd81535d523bd93}
+      fallback-urls: ${JIN10_GATEWAY_FALLBACK_URLS:}
+      key: ${JIN10_GATEWAY_KEY:}
       guest-id: ${JIN10_GUEST_ID:0}
       user-id: ${JIN10_USER_ID:0}
       hardware-id: ${JIN10_HARDWARE_ID:}

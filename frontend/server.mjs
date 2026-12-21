@@ -1,4 +1,5 @@
 import http from 'node:http'
+import { isIP } from 'node:net'
 import https from 'node:https'
 import { readFile, stat } from 'node:fs/promises'
 import { resolve, relative, extname } from 'node:path'
@@ -7,9 +8,11 @@ import { createHash } from 'node:crypto'
 import { promisify } from 'node:util'
 import { gzip } from 'node:zlib'
 import { createOkxWebSocketProxy } from './config/okxWebSocketProxy.js'
+import { isResearchTargetPath } from './config/proxyRoutes.js'
+import { reportPath, retiredAccountPath, roundReportRoute } from './config/roundOne.js'
 
 const mime = { '.html':'text/html; charset=utf-8', '.js':'text/javascript; charset=utf-8', '.css':'text/css; charset=utf-8', '.svg':'image/svg+xml', '.png':'image/png', '.ico':'image/x-icon', '.woff2':'font/woff2', '.json':'application/json' }
-const researchPath = path => /^\/api\/quant\/(?:research|factors\/scan)(?:\?|$)|^\/api\/quant\/live\/instruments\/|^\/api\/crypto\/watchlist(?:\/|\?|$)|^\/api\/crypto\/[^/]+\/(?:candle-outlook|order-flow|advanced-metrics|history(?:\/page)?)(?:\?|$)/.test(path)
+const eventStreamPath = path => /^\/api\/quant\/research\/jobs\/[^/]+\/events(?:\?|$)/.test(path)
 const contentSecurityPolicy = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' wss:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'"
 const compress = promisify(gzip)
 
@@ -24,11 +27,21 @@ async function readAsset(filename) {
 
 /** Static production assets, streaming authenticated API proxy and public market WS. */
 export function createProductionServer({
+  roundOneFile,
+  roundTwoFile,
+  roundThreeFile,
+  roundFourFile,
+  roundFiveFile,
+  roundSixFile,
+  roundSevenFile,
+  monitorFile = '/run/monitor10/monitor.json',
   root = resolve(fileURLToPath(new URL('./dist', import.meta.url))),
   apiTarget = process.env.VITE_API_PROXY_TARGET || 'http://localhost:8080',
   researchTarget = process.env.VITE_RESEARCH_API_PROXY_TARGET || apiTarget,
   wsTarget = process.env.VITE_OKX_WS_PROXY_TARGET || 'wss://ws.okx.com',
   wsProxy = process.env.OKX_WS_HTTP_PROXY,
+  trustedProxy = process.env.COINSCOPE_TRUSTED_PROXY,
+  publicHost = process.env.COINSCOPE_PUBLIC_HOST,
 } = {}) {
   const api = new URL(apiTarget), research = new URL(researchTarget), websocket = new URL(wsTarget)
   if (![api, research].every(url => ['http:', 'https:'].includes(url.protocol))) throw new Error('Invalid API target protocol')
@@ -37,6 +50,10 @@ export function createProductionServer({
   const httpAgent = new http.Agent({ keepAlive:true, maxSockets:64, maxFreeSockets:16 })
   const httpsAgent = new https.Agent({ keepAlive:true, maxSockets:64, maxFreeSockets:16 })
   const assets = new Map(), connections = new Set()
+  const serveReport = roundReportRoute(
+    api, roundOneFile, roundTwoFile, roundThreeFile, roundFourFile, roundFiveFile, roundSixFile,
+    roundSevenFile,
+  )
   const failure = response => {
     if (!response.headersSent) response.writeHead(502, { 'Content-Type':'application/problem+json', 'Cache-Control':'no-store' })
     response.end(JSON.stringify({ status:502, detail:'服务连接暂时不可用，请稍后重试。' }))
@@ -49,21 +66,56 @@ export function createProductionServer({
     response.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains')
     response.setHeader('Content-Security-Policy', contentSecurityPolicy)
     const path = request.url || '/'
+    if (reportPath(path) || retiredAccountPath(path)) return serveReport(request, response)
     if (path === '/api' || path.startsWith('/api/')) {
-      const target = researchPath(path) ? research : api
+      const target = isResearchTargetPath(path) ? research : api
+      const eventStream = eventStreamPath(path)
       const transport = target.protocol === 'https:' ? https : http
-      // This is the public ingress. Derive the client address from the socket,
-      // never from forwarding headers supplied by an untrusted visitor.
+      // Trust one explicitly configured HTTPS ingress only on loopback-published deployments.
+      const peer = request.socket.remoteAddress
+      const client = request.headers['x-forwarded-for']
+      const fromEdge = trustedProxy && publicHost && peer === trustedProxy &&
+        request.headers.host === publicHost && request.headers['x-forwarded-proto'] === 'https' &&
+        typeof client === 'string' && isIP(client)
       const headers = { ...request.headers, host:target.host }
       for (const key of Object.keys(headers)) {
         if (key === 'forwarded' || key === 'x-real-ip' || key.startsWith('x-forwarded-')) delete headers[key]
       }
-      headers['x-forwarded-for'] = request.socket.remoteAddress
-      const upstream = transport.request(new URL(path, target), {
+      headers['x-forwarded-for'] = fromEdge ? client : peer
+      if (fromEdge) {
+        headers.host = publicHost
+        headers['x-forwarded-proto'] = 'https'
+        headers['x-forwarded-port'] = '443'
+      }
+      const monitor = path === '/api/quant/research/monitor'
+      if (monitor && request.method !== 'GET') { response.writeHead(405); response.end(); return }
+      // Authorize through the existing operator-only controller. Never return the account body here.
+      const upstream = transport.request(new URL(monitor ? '/api/system/health' : path, target), {
         method:request.method, headers,
         agent:target.protocol === 'https:' ? httpsAgent : httpAgent,
-      }, incoming => {
+      }, async incoming => {
+        if (monitor) {
+          incoming.on('error', () => response.destroy())
+          incoming.resume()
+          response.setHeader('Cache-Control','no-store')
+          if (incoming.statusCode !== 200 || !incoming.headers['content-type']?.startsWith('application/json')) {
+            response.writeHead([401,403].includes(incoming.statusCode) ? incoming.statusCode : 503)
+            response.end()
+            return
+          }
+          try {
+            const file = monitorFile
+            if ((await stat(file)).size > 262144) throw Error()
+            const raw = await readFile(file)
+            if (JSON.parse(raw).version !== '10.6') throw Error()
+            response.writeHead(200, {'Content-Type':'application/json'})
+            response.end(raw)
+          } catch { failure(response) }
+          return
+        }
         response.writeHead(incoming.statusCode, incoming.headers)
+        if (eventStream) response.socket?.setNoDelay(true)
+        response.flushHeaders()
         incoming.pipe(response)
         incoming.on('error', () => response.destroy())
       })

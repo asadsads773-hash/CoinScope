@@ -11,4 +11,7 @@ public interface CryptoCandleHistoryRepository extends JpaRepository<CryptoCandl
     List<CryptoCandleHistory> findByInstIdAndBarAndCandleTimeBeforeOrderByCandleTimeDesc(
             String instId, String bar, Instant before, Pageable pageable);
     boolean existsByInstIdAndBarAndCandleTimeBefore(String instId, String bar, Instant before);
+
+    long countByInstIdAndBarAndConfirmedTrueAndCandleTimeGreaterThanEqualAndCandleTimeLessThan(
+            String instId, String bar, Instant start, Instant end);
 }

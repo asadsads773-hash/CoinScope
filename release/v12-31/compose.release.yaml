@@ -1,0 +1,152 @@
+services:
+  backend:
+    image: "${BACKEND_IMAGE:?Set BACKEND_IMAGE to an immutable backend image reference}"
+    pull_policy: never
+    environment:
+      COINSCOPE_AI_MONTHLY_BUDGET_USD: "${COINSCOPE_AI_MONTHLY_BUDGET_USD:-0}"
+      COINSCOPE_AI_MAX_CALL_COST_USD: "${COINSCOPE_AI_MAX_CALL_COST_USD:-0.25}"
+      COINSCOPE_AI_RESEARCH_ENABLED: "${COINSCOPE_AI_RESEARCH_ENABLED:-false}"
+      COINSCOPE_AI_RESEARCH_SCHEDULE_ENABLED: "${COINSCOPE_AI_RESEARCH_SCHEDULE_ENABLED:-false}"
+      COINSCOPE_AI_RESEARCH_INTERVAL_MINUTES: "${COINSCOPE_AI_RESEARCH_INTERVAL_MINUTES:-240}"
+      COINSCOPE_AI_RESEARCH_INITIAL_DELAY_MS: "${COINSCOPE_AI_RESEARCH_INITIAL_DELAY_MS:-60000}"
+      COINSCOPE_AI_RESEARCH_POLL_DELAY_MS: "${COINSCOPE_AI_RESEARCH_POLL_DELAY_MS:-30000}"
+      COINSCOPE_AI_RESEARCH_LEASE_TIMEOUT_MS: "${COINSCOPE_AI_RESEARCH_LEASE_TIMEOUT_MS:-120000}"
+      COINSCOPE_AI_RESEARCH_REQUEST_TIMEOUT_MS: "${COINSCOPE_AI_RESEARCH_REQUEST_TIMEOUT_MS:-15000}"
+      COINSCOPE_AI_RESEARCH_MAX_RESPONSE_BYTES: "${COINSCOPE_AI_RESEARCH_MAX_RESPONSE_BYTES:-131072}"
+      COINSCOPE_AI_RESEARCH_MAX_ATTEMPTS: "${COINSCOPE_AI_RESEARCH_MAX_ATTEMPTS:-2}"
+      COINSCOPE_AI_RESEARCH_MAX_CONTEXT_ITEMS: "${COINSCOPE_AI_RESEARCH_MAX_CONTEXT_ITEMS:-8}"
+      COINSCOPE_AI_RESEARCH_TASK_DEADLINE_MS: "${COINSCOPE_AI_RESEARCH_TASK_DEADLINE_MS:-1800000}"
+      COINSCOPE_AI_RESEARCH_MAX_POLL_BACKOFF_MS: "${COINSCOPE_AI_RESEARCH_MAX_POLL_BACKOFF_MS:-300000}"
+      COINSCOPE_AI_RESEARCH_DAILY_BUDGET_USD: "${COINSCOPE_AI_RESEARCH_DAILY_BUDGET_USD:-0}"
+      COINSCOPE_AI_RESEARCH_MAX_COST_PER_RUN_USD: "${COINSCOPE_AI_RESEARCH_MAX_COST_PER_RUN_USD:-0}"
+      COINSCOPE_AI_RESEARCH_PROPOSAL_MODE: "${COINSCOPE_AI_RESEARCH_PROPOSAL_MODE:-ai-gateway}"
+      COINSCOPE_AI_RESEARCH_PROPOSAL_URL: "${COINSCOPE_AI_RESEARCH_PROPOSAL_URL:-}"
+      COINSCOPE_AI_RESEARCH_PROPOSAL_TOKEN: "${COINSCOPE_AI_RESEARCH_PROPOSAL_TOKEN:-}"
+      COINSCOPE_AI_RESEARCH_VALIDATOR_URL: "${COINSCOPE_AI_RESEARCH_VALIDATOR_URL:-http://research-validator:8102/internal/v1/validate}"
+      COINSCOPE_AI_RESEARCH_VALIDATOR_TOKEN: "${COINSCOPE_AI_RESEARCH_VALIDATOR_TOKEN:-}"
+      COINSCOPE_AI_RESEARCH_CONTEXT_URL: "${COINSCOPE_AI_RESEARCH_CONTEXT_URL:-}"
+      COINSCOPE_AI_RESEARCH_CONTEXT_TOKEN: "${COINSCOPE_AI_RESEARCH_CONTEXT_TOKEN:-}"
+      COINSCOPE_AI_RESEARCH_JOBS_URL: "${COINSCOPE_AI_RESEARCH_JOBS_URL:-}"
+      COINSCOPE_AI_RESEARCH_JOBS_TOKEN: "${COINSCOPE_AI_RESEARCH_JOBS_TOKEN:-}"
+    networks:
+      - default
+      - ai-research-internal
+    ports: !override
+      - "127.0.0.1:${BACKEND_PORT:?Set BACKEND_PORT to an isolated loopback port}:8080"
+
+  frontend:
+    image: "${FRONTEND_IMAGE:?Set FRONTEND_IMAGE to an immutable frontend image reference}"
+    pull_policy: never
+    ports: !override
+      - "127.0.0.1:${FRONTEND_PORT:?Set FRONTEND_PORT to an isolated loopback port}:5173"
+
+  research-migrate:
+    image: "${AI_RESEARCH_RUNTIME_IMAGE:?Set AI_RESEARCH_RUNTIME_IMAGE to an immutable research runtime image}"
+    pull_policy: never
+    command: ["python", "-m", "research_v12.migrate"]
+    environment:
+      RESEARCH_DB_HOST: "${RESEARCH_DB_HOST:-mysql}"
+      RESEARCH_DB_PORT: "${RESEARCH_DB_PORT:-3306}"
+      RESEARCH_DB_NAME: "${RESEARCH_DB_NAME:-coinscope_research}"
+      RESEARCH_DB_USER: "${RESEARCH_MIGRATION_DB_USER:?Set RESEARCH_MIGRATION_DB_USER}"
+      RESEARCH_DB_PASSWORD: "${RESEARCH_MIGRATION_DB_PASSWORD:?Set RESEARCH_MIGRATION_DB_PASSWORD}"
+    read_only: true
+    tmpfs: ["/tmp:rw,noexec,nosuid,size=32m"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    networks: [default, ai-research-internal]
+    depends_on:
+      mysql:
+        condition: service_healthy
+
+  research-api:
+    image: "${AI_RESEARCH_RUNTIME_IMAGE:?Set AI_RESEARCH_RUNTIME_IMAGE to an immutable research runtime image}"
+    pull_policy: never
+    command: ["python", "-m", "uvicorn", "research_v12.api:app", "--host", "0.0.0.0", "--port", "8100"]
+    environment:
+      RESEARCH_DB_HOST: "${RESEARCH_DB_HOST:-mysql}"
+      RESEARCH_DB_PORT: "${RESEARCH_DB_PORT:-3306}"
+      RESEARCH_DB_NAME: "${RESEARCH_DB_NAME:-coinscope_research}"
+      RESEARCH_DB_USER: "${RESEARCH_API_DB_USER:?Set RESEARCH_API_DB_USER}"
+      RESEARCH_DB_PASSWORD: "${RESEARCH_API_DB_PASSWORD:?Set RESEARCH_API_DB_PASSWORD}"
+      RESEARCH_INTERNAL_TOKEN: "${RESEARCH_INTERNAL_TOKEN:?Set RESEARCH_INTERNAL_TOKEN}"
+      RESEARCH_INTAKE_ENABLED: "${RESEARCH_INTAKE_ENABLED:-false}"
+      RESEARCH_JOBS_DATABASE_REQUIRED: "true"
+      AI_RESEARCH_CONTEXT_FILE: "${AI_RESEARCH_CONTEXT_FILE:-}"
+    read_only: true
+    tmpfs: ["/tmp:rw,noexec,nosuid,size=64m"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    expose: ["8100"]
+    networks: [default, ai-research-internal]
+    depends_on:
+      mysql:
+        condition: service_healthy
+      research-migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8100/health/ready', timeout=3).read()"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+  research-worker:
+    image: "${AI_RESEARCH_RUNTIME_IMAGE:?Set AI_RESEARCH_RUNTIME_IMAGE to an immutable research runtime image}"
+    pull_policy: never
+    command: ["python", "-m", "research_v12.worker", "run"]
+    environment:
+      RESEARCH_DB_HOST: "${RESEARCH_DB_HOST:-mysql}"
+      RESEARCH_DB_PORT: "${RESEARCH_DB_PORT:-3306}"
+      RESEARCH_DB_NAME: "${RESEARCH_DB_NAME:-coinscope_research}"
+      RESEARCH_DB_USER: "${RESEARCH_WORKER_DB_USER:?Set RESEARCH_WORKER_DB_USER}"
+      RESEARCH_DB_PASSWORD: "${RESEARCH_WORKER_DB_PASSWORD:?Set RESEARCH_WORKER_DB_PASSWORD}"
+      RESEARCH_CLAIM_ENABLED: "${RESEARCH_CLAIM_ENABLED:-false}"
+      RESEARCH_WORKER_ID: "${RESEARCH_WORKER_ID:-research-worker}"
+      RESEARCH_LEASE_SECONDS: "30"
+      RESEARCH_HEARTBEAT_SECONDS: "10"
+      RESEARCH_POLL_SECONDS: "1.0"
+      RESEARCH_RETRY_BACKOFF_SECONDS: "5"
+      RESEARCH_TASK_TIMEOUT_SECONDS: "300"
+      RESEARCH_WORKER_HEARTBEAT_FILE: /tmp/research-worker-heartbeat
+    read_only: true
+    tmpfs: ["/tmp:rw,noexec,nosuid,size=64m"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    networks: [default, ai-research-internal]
+    depends_on:
+      mysql:
+        condition: service_healthy
+      research-migrate:
+        condition: service_completed_successfully
+
+  research-validator:
+    image: "${AI_RESEARCH_VALIDATOR_IMAGE:?Set AI_RESEARCH_VALIDATOR_IMAGE to an immutable image reference}"
+    pull_policy: never
+    command: ["python", "-B", "/validator/ai_research_validator.py", "--host", "0.0.0.0", "--port", "8102"]
+    environment:
+      AI_RESEARCH_VALIDATOR_TOKEN: "${COINSCOPE_AI_RESEARCH_VALIDATOR_TOKEN:?Set COINSCOPE_AI_RESEARCH_VALIDATOR_TOKEN}"
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 64
+    mem_limit: 128m
+    cpus: 0.25
+    expose:
+      - "8102"
+    networks:
+      - ai-research-internal
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8102/health/live', timeout=2)"]
+      interval: 15s
+      timeout: 3s
+      retries: 5
+      start_period: 5s
+
+networks:
+  ai-research-internal:
+    internal: true

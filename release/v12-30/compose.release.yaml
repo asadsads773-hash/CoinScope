@@ -1,0 +1,33 @@
+services:
+  backend:
+    image: "${BACKEND_IMAGE:?Set BACKEND_IMAGE to an immutable backend image reference}"
+    pull_policy: never
+    restart: unless-stopped
+    environment:
+      COINSCOPE_AI_MONTHLY_BUDGET_USD: "${COINSCOPE_AI_MONTHLY_BUDGET_USD:-0}"
+      COINSCOPE_AI_DAILY_BUDGET_USD: "${COINSCOPE_AI_DAILY_BUDGET_USD:-0}"
+      COINSCOPE_AI_MAX_CALL_COST_USD: "${COINSCOPE_AI_MAX_CALL_COST_USD:-0.25}"
+      COINSCOPE_AI_MAX_CALLER_COST_USD: "${COINSCOPE_AI_MAX_CALLER_COST_USD:-0.25}"
+      COINSCOPE_AI_CACHE_TTL_SECONDS: "${COINSCOPE_AI_CACHE_TTL_SECONDS:-300}"
+      COINSCOPE_AI_MAX_INPUT_BYTES: "${COINSCOPE_AI_MAX_INPUT_BYTES:-48000}"
+      COINSCOPE_AI_TIMEOUT_MS: "${COINSCOPE_AI_TIMEOUT_MS:-12000}"
+      COINSCOPE_AI_RECOVERY_AFTER_MS: "${COINSCOPE_AI_RECOVERY_AFTER_MS:-300000}"
+      COINSCOPE_AI_MAX_AUDIT_ROWS: "${COINSCOPE_AI_MAX_AUDIT_ROWS:-100}"
+      COINSCOPE_AI_GATEWAY_TOKEN: "${COINSCOPE_AI_GATEWAY_TOKEN:-}"
+    ports: !override
+      - "127.0.0.1:${BACKEND_PORT:?Set BACKEND_PORT to an isolated loopback port}:8080"
+  frontend:
+    image: "${FRONTEND_IMAGE:?Set FRONTEND_IMAGE to an immutable frontend image reference}"
+    pull_policy: never
+    restart: unless-stopped
+    environment:
+      PORT: "5173"
+      NODE_ENV: production
+      VITE_API_PROXY_TARGET: "${FRONTEND_API_TARGET:-http://backend:8080}"
+      VITE_RESEARCH_API_PROXY_TARGET: "${FRONTEND_RESEARCH_API_TARGET:-http://backend:8080}"
+      VITE_DOCKER_WATCH_POLLING: "true"
+      VITE_OKX_WS_URL: "${FRONTEND_WS_URL:-/okx-ws/ws/v5/public}"
+      VITE_OKX_WS_PROXY_TARGET: "${FRONTEND_WS_TARGET:-wss://ws.okx.com}"
+      OKX_WS_HTTP_PROXY: "${FRONTEND_OKX_WS_HTTP_PROXY:-}"
+    ports: !override
+      - "127.0.0.1:${FRONTEND_PORT:?Set FRONTEND_PORT to an isolated loopback port}:5173"

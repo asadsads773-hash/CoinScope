@@ -16,28 +16,24 @@ const signingOut = ref(false)
 const signoutError = ref('')
 const currentUser = computed(() => authSession.value.user)
 const accountInitials = computed(() => (currentUser.value?.username || 'CS').slice(0, 2).toUpperCase())
-const navGroups = [
-  { title: '工作台', items: [
-    { label: '总览', to: '/', icon: 'dashboard' },
-    { label: '自选', to: '/watchlist', icon: 'star' },
-    { label: '市场研究', to: '/market-research', icon: 'chart' },
-  ] },
-  { title: '投资练习', items: [
-    { label: '模拟盘量化', to: '/quant-strategies', icon: 'command' },
-    { label: '候选策略', to: '/quant-candidates', icon: 'chart' },
-    { label: '市场资讯', to: '/news', icon: 'compass' },
-  ] },
-  { title: '实盘', items: [
-    { label: '实盘量化', to: '/quant-real', icon: 'chart' },
-  ] },
-  { title: '系统', operatorOnly: true, items: [
-    { label: 'AI 服务', to: '/system/llm', icon: 'settings' },
-  ] },
+const navigation = [
+  { label:'交易工作台', to:'/', icon:'chart', pages:['dashboard','comparison','overview','watchlist','news','crypto-detail'] },
+  { label:'量化研究', to:'/quant-research', icon:'dashboard', pages:['quant-research'] },
+  { label:'自动交易', to:'/quant-strategies', icon:'command', pages:['quant-strategies','quant-real'] },
+  { label:'收益分析', to:'/income', icon:'wallet', pages:['income'], account:true },
+  { label:'系统管理', to:'/system', icon:'settings', pages:['system','okx-connections','ai-connections'], operator:true },
 ]
-const visibleNavGroups = computed(() => navGroups.filter(group =>
-  (!group.operatorOnly || currentUser.value?.canTrade === true)
-  && (!currentUser.value?.readOnly || group.title !== '实盘')))
+const visibleNav = computed(() => navigation.filter(item =>
+  (!item.operator || currentUser.value?.canTrade === true)
+  && (!item.account || currentUser.value?.canTrade === true || currentUser.value?.canTradeDemo === true)))
+const section = computed(() => visibleNav.value.find(item => item.pages.includes(route.name)))
 const pageTitle = computed(() => route.meta.label || '总览')
+
+function preloadResearch(path) {
+  if (path === '/quant-research' && route.path !== path && !navigator.connection?.saveData) {
+    void import('./views/QuantResearchView.vue').catch(() => {})
+  }
+}
 
 async function signOut() {
   if (signingOut.value) return
@@ -64,7 +60,14 @@ function submitSearch() {
   router.push({ name: 'crypto-detail', params: { instId } })
 }
 
+function dismissSearch(event) {
+  if (event.type === 'click' && event.composedPath().some(node => node.matches?.('.global-search, .mobile-search-toggle'))) return
+  searchError.value = ''
+  mobileSearchOpen.value = false
+}
+
 function toggleMobileSearch() {
+  searchError.value = ''
   mobileSearchOpen.value = !mobileSearchOpen.value
   if (mobileSearchOpen.value) nextTick(() => searchField.value?.focus())
 }
@@ -76,6 +79,8 @@ function clearSearch() {
 }
 
 function focusSearch(event) {
+  if (event.defaultPrevented || event.isComposing) return
+  if (event.key === 'Escape') return dismissSearch(event)
   if (event.key !== '/' || event.ctrlKey || event.metaKey || event.altKey || event.repeat) return
   if (event.target?.closest?.('input, textarea, select, [contenteditable="true"], [contenteditable=""]')) return
   event.preventDefault()
@@ -83,8 +88,14 @@ function focusSearch(event) {
   nextTick(() => searchField.value?.focus())
 }
 
-onMounted(() => document.addEventListener('keydown', focusSearch))
-onBeforeUnmount(() => document.removeEventListener('keydown', focusSearch))
+onMounted(() => {
+  document.addEventListener('keydown', focusSearch)
+  document.addEventListener('click', dismissSearch)
+})
+onBeforeUnmount(() => {
+  document.removeEventListener('keydown', focusSearch)
+  document.removeEventListener('click', dismissSearch)
+})
 </script>
 
 <template>
@@ -103,14 +114,11 @@ onBeforeUnmount(() => document.removeEventListener('keydown', focusSearch))
       <p v-if="signoutError" class="mobile-account-error" role="alert">{{ signoutError }}</p>
       <div class="sidebar-divider"></div>
       <nav aria-label="主导航">
-        <section v-for="group in visibleNavGroups" :key="group.title" class="nav-group">
-          <div class="nav-heading">{{ group.title }}</div>
-          <RouterLink v-for="item in group.items" :key="item.to" :to="item.to" class="nav-link" :class="{ 'nav-link-pending': item.badge }">
-            <AppIcon :name="item.icon" />
-            <span>{{ item.label }}</span>
-            <small v-if="item.badge">{{ item.badge }}</small>
-          </RouterLink>
-        </section>
+        <RouterLink v-for="item in visibleNav" :key="item.to" :to="item.to" class="nav-link"
+          :class="{ 'router-link-active': section === item }" :aria-current="section === item ? 'page' : undefined"
+          @pointerenter="preloadResearch(item.to)" @focus="preloadResearch(item.to)">
+          <AppIcon :name="item.icon" /><span>{{ item.label }}</span>
+        </RouterLink>
       </nav>
       <div class="sidebar-bottom">
         <RouterLink to="/profile" class="profile-link">
@@ -125,7 +133,7 @@ onBeforeUnmount(() => document.removeEventListener('keydown', focusSearch))
 
     <div class="main-column">
       <header id="app-search-bar" :class="['topbar', { 'is-mobile-search-open': mobileSearchOpen }]">
-        <div class="breadcrumb"><span>工作台</span><i>/</i><strong>{{ pageTitle }}</strong></div>
+        <div class="breadcrumb"><span>{{ section && section.label !== pageTitle ? section.label : 'CoinScope V12' }}</span><i>/</i><strong>{{ pageTitle }}</strong></div>
         <form class="global-search" role="search" @submit.prevent="submitSearch">
           <AppIcon name="search" />
           <input ref="searchField" v-model="query" type="search" placeholder="搜索币种或交易对，如 BTC" aria-label="搜索币种或交易对" maxlength="33" autocomplete="off" spellcheck="false" :aria-invalid="Boolean(searchError)" :aria-describedby="searchError ? 'global-search-error' : undefined" @input="searchError = ''" />
@@ -134,7 +142,20 @@ onBeforeUnmount(() => document.removeEventListener('keydown', focusSearch))
           <span v-if="searchError" id="global-search-error" class="search-error" role="alert">{{ searchError }}</span>
         </form>
       </header>
-      <main id="main-content" class="page-content" tabindex="-1"><RouterView /></main>
+      <main id="main-content" class="page-content" tabindex="-1">
+        <nav v-if="section?.to === '/'" class="module-tools" aria-label="行情工具">
+          <RouterLink to="/">行情与机会</RouterLink><RouterLink to="/comparison">四市场对比</RouterLink>
+          <RouterLink to="/overview">总览</RouterLink><RouterLink to="/watchlist">自选</RouterLink><RouterLink to="/news">市场资讯</RouterLink>
+        </nav>
+        <nav v-if="section?.to === '/quant-strategies'" class="module-tools" aria-label="自动交易环境">
+          <RouterLink to="/quant-strategies">OKX 模拟盘</RouterLink>
+          <RouterLink v-if="currentUser.canTrade && !currentUser.readOnly" class="real-tab" to="/quant-real">OKX 实盘 · 真钱</RouterLink>
+        </nav>
+        <nav v-if="section?.to === '/system'" class="module-tools" aria-label="系统管理">
+          <RouterLink to="/system">运行与通知</RouterLink><RouterLink to="/system/okx">OKX 交易凭证</RouterLink><RouterLink to="/system/llm">AI 服务</RouterLink>
+        </nav>
+        <RouterView />
+      </main>
     </div>
   </div>
 </template>

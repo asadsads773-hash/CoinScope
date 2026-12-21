@@ -1,0 +1,63 @@
+services:
+  research-quant:
+    image: "${QUANT_RESEARCH_IMAGE:?Set QUANT_RESEARCH_IMAGE to an immutable research quant image reference}"
+    pull_policy: never
+    init: true
+    restart: unless-stopped
+    read_only: true
+    user: "10001:10001"
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 128
+    cpus: 1.0
+    mem_limit: 1024m
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,size=64m
+      - /app/.vntrader:rw,nosuid,nodev,size=16m
+    expose:
+      - "8091"
+    environment:
+      PYTHONDONTWRITEBYTECODE: "1"
+      PYTHONUNBUFFERED: "1"
+      TZ: UTC
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8091/health', timeout=3).read()"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+  backend:
+    image: "${BACKEND_IMAGE:?Set BACKEND_IMAGE to an immutable backend image reference}"
+    pull_policy: never
+    restart: unless-stopped
+    depends_on:
+      research-quant:
+        condition: service_healthy
+    environment:
+      RESEARCH_JOBS_ENABLED: "${RESEARCH_JOBS_ENABLED:-false}"
+      RESEARCH_SCHEDULE_ENABLED: "${RESEARCH_SCHEDULE_ENABLED:-false}"
+      RESEARCH_BACKTEST_ENABLED: "${RESEARCH_BACKTEST_ENABLED:-false}"
+      RESEARCH_JOB_INITIAL_DELAY_MS: "${RESEARCH_JOB_INITIAL_DELAY_MS:-3000}"
+      RESEARCH_JOB_WORKER_DELAY_MS: "${RESEARCH_JOB_WORKER_DELAY_MS:-2000}"
+      RESEARCH_JOB_LEASE_MS: "${RESEARCH_JOB_LEASE_MS:-600000}"
+      RESEARCH_JOB_MAX_ATTEMPTS: "${RESEARCH_JOB_MAX_ATTEMPTS:-2}"
+      QUANT_RESEARCH_SERVICE_URL: "http://research-quant:8091"
+    ports: !override
+      - "127.0.0.1:${BACKEND_PORT:?Set BACKEND_PORT to an isolated loopback port}:8080"
+
+  frontend:
+    image: "${FRONTEND_IMAGE:?Set FRONTEND_IMAGE to an immutable frontend image reference}"
+    pull_policy: never
+    restart: unless-stopped
+    environment:
+      PORT: "5173"
+      NODE_ENV: production
+      VITE_API_PROXY_TARGET: "${FRONTEND_API_TARGET:-http://backend:8080}"
+      VITE_RESEARCH_API_PROXY_TARGET: "${FRONTEND_RESEARCH_API_TARGET:-http://backend:8080}"
+      VITE_DOCKER_WATCH_POLLING: "true"
+      VITE_OKX_WS_URL: "${FRONTEND_WS_URL:-/okx-ws/ws/v5/public}"
+      VITE_OKX_WS_PROXY_TARGET: "${FRONTEND_WS_TARGET:-wss://ws.okx.com}"
+      OKX_WS_HTTP_PROXY: "${FRONTEND_OKX_WS_HTTP_PROXY:-}"
+    ports: !override
+      - "127.0.0.1:${FRONTEND_PORT:?Set FRONTEND_PORT to an isolated loopback port}:5173"

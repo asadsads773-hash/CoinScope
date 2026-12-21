@@ -7,15 +7,20 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.stockvision.common.ApiExceptionHandler;
+import com.stockvision.crypto.WorkbenchOpportunityController;
+import com.stockvision.crypto.WorkbenchOpportunityService;
 import com.stockvision.paper.PaperTradingController;
 import com.stockvision.paper.PaperTradingService;
 import com.stockvision.quant.BtcMonthlyReviewController;
 import com.stockvision.quant.AiConnectionsController;
+import com.stockvision.quant.AiGatewayConfiguration;
 import com.sun.net.httpserver.HttpServer;
 import com.stockvision.quant.QuantLiveController;
 import com.stockvision.quant.QuantLiveService;
 import com.stockvision.quant.QuantIncomeController;
+import com.stockvision.quant.QuantIncomeAttributionService;
 import com.stockvision.quant.QuantIncomeService;
 import com.stockvision.quant.OkxRealAccountService;
 import com.stockvision.quant.QuantRealAccountController;
@@ -28,8 +33,15 @@ import com.stockvision.quant.QuantRobustnessController;
 import com.stockvision.quant.QuantRobustnessService;
 import com.stockvision.quant.QuantFactorScanController;
 import com.stockvision.quant.QuantFactorScanService;
+import com.stockvision.quant.QuantFactorTaskController;
+import com.stockvision.quant.QuantFactorTaskService;
+import com.stockvision.quant.QuantFusionExperimentController;
+import com.stockvision.quant.QuantFusionExperimentService;
 import com.stockvision.quant.QuantResearchController;
 import com.stockvision.quant.QuantResearchService;
+import com.stockvision.quant.QuantEmergencyService;
+import com.stockvision.quant.QuantSafetyController;
+import com.stockvision.quant.QuantSafetyService;
 import jakarta.servlet.http.Cookie;
 import java.util.List;
 import java.util.Base64;
@@ -78,7 +90,7 @@ import org.springframework.web.bind.annotation.RestController;
         "coinscope.auth.datasource.username=sa", "coinscope.auth.datasource.password=",
         "spring.jpa.hibernate.ddl-auto=none",
         "coinscope.auth.bootstrap-username=admin", "coinscope.auth.bootstrap-password=test-password-12345",
-        "coinscope.auth.guest-password=test-password-12345"
+        "coinscope.auth.guest-password=test-password-12345", "AUTH_COOKIE_SECURE=false"
 })
 @AutoConfigureMockMvc
 class AuthIntegrationTest {
@@ -88,19 +100,34 @@ class AuthIntegrationTest {
             QuantLiveController.class, QuantIncomeController.class, QuantTradingController.class,
             QuantRobustnessController.class, QuantResearchController.class, QuantRealAccountController.class,
             QuantRealExecutionController.class, QuantDemoWatchlistController.class, BtcMonthlyReviewController.class,
-            AiConnectionsController.class, QuantFactorScanController.class})
+            AiGatewayConfiguration.class, AiConnectionsController.class, QuantFactorScanController.class,
+            QuantFactorTaskController.class, QuantFusionExperimentController.class, WorkbenchOpportunityController.class,
+            QuantSafetyController.class})
     static class TestApplication {
         @Bean PaperTradingService paper() { return mock(PaperTradingService.class); }
         @Bean @Primary QuantLiveService live() { return mock(QuantLiveService.class); }
         @Bean QuantLiveService quantRealLiveService() { return mock(QuantLiveService.class); }
         @Bean QuantIncomeService quantIncomeService() { return mock(QuantIncomeService.class); }
         @Bean QuantIncomeService quantRealIncomeService() { return mock(QuantIncomeService.class); }
+        @Bean QuantIncomeAttributionService quantIncomeAttributionService() {
+            return mock(QuantIncomeAttributionService.class);
+        }
+        @Bean QuantIncomeAttributionService quantRealIncomeAttributionService() {
+            return mock(QuantIncomeAttributionService.class);
+        }
         @Bean OkxRealAccountService realAccount() { return mock(OkxRealAccountService.class); }
         @Bean QuantTradingService backtests() { return mock(QuantTradingService.class); }
         @Bean QuantRobustnessService robustness() { return mock(QuantRobustnessService.class); }
         @Bean QuantFactorScanService factorScan() { return mock(QuantFactorScanService.class); }
+        @Bean QuantFactorTaskService factorTasks() { return mock(QuantFactorTaskService.class); }
+        @Bean QuantFusionExperimentService fusionExperiment() { return mock(QuantFusionExperimentService.class); }
         @Bean QuantResearchService research() { return mock(QuantResearchService.class); }
         @Bean WatchlistRegistry watchlist() { return mock(WatchlistRegistry.class); }
+        @Bean WorkbenchOpportunityService opportunities() { return mock(WorkbenchOpportunityService.class); }
+        @Bean QuantEmergencyService quantDemoEmergencyService() { return mock(QuantEmergencyService.class); }
+        @Bean QuantEmergencyService quantRealEmergencyService() { return mock(QuantEmergencyService.class); }
+        @Bean QuantSafetyService quantDemoSafetyService() { return mock(QuantSafetyService.class); }
+        @Bean QuantSafetyService quantRealSafetyService() { return mock(QuantSafetyService.class); }
     }
 
     @RestController static class AccountEndpoint {
@@ -123,12 +150,21 @@ class AuthIntegrationTest {
     @Autowired @Qualifier("quantRealLiveService") QuantLiveService realExecution;
     @Autowired @Qualifier("quantIncomeService") QuantIncomeService income;
     @Autowired @Qualifier("quantRealIncomeService") QuantIncomeService realIncome;
+    @Autowired @Qualifier("quantIncomeAttributionService") QuantIncomeAttributionService attribution;
+    @Autowired @Qualifier("quantRealIncomeAttributionService") QuantIncomeAttributionService realAttribution;
     @Autowired OkxRealAccountService realAccount;
     @Autowired QuantTradingService backtests;
     @Autowired QuantRobustnessService robustness;
     @Autowired QuantFactorScanService factorScan;
+    @Autowired QuantFactorTaskService factorTasks;
+    @Autowired QuantFusionExperimentService fusionExperiment;
     @Autowired QuantResearchService research;
     @Autowired WatchlistRegistry watchlist;
+    @Autowired WorkbenchOpportunityService opportunities;
+    @Autowired @Qualifier("quantDemoEmergencyService") QuantEmergencyService demoEmergency;
+    @Autowired @Qualifier("quantRealEmergencyService") QuantEmergencyService realEmergency;
+    @Autowired @Qualifier("quantDemoSafetyService") QuantSafetyService demoSafety;
+    @Autowired @Qualifier("quantRealSafetyService") QuantSafetyService realSafety;
     private static HttpServer monthlyWorker;
 
     @DynamicPropertySource
@@ -136,6 +172,9 @@ class AuthIntegrationTest {
         monthlyWorker = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         monthlyWorker.start();
         registry.add("BTC_MONTHLY_REVIEW_URL", () -> "http://127.0.0.1:" + monthlyWorker.getAddress().getPort());
+        registry.add("coinscope.ai.monthly-budget-usd", () -> "1.00");
+        registry.add("coinscope.ai.max-call-cost-usd", () -> "0.25");
+        registry.add("coinscope.ai.gateway-token", () -> "fixture-gateway-token");
     }
 
     @AfterAll
@@ -148,10 +187,16 @@ class AuthIntegrationTest {
         monthlyWorker.createContext("/llm", exchange -> {
             try (exchange) {
                 String path = exchange.getRequestURI().getPath();
-                boolean modelTest = path.endsWith("/test");
+                boolean modelTest = path.endsWith("/complete");
                 if (!exchange.getRequestMethod().equals("GET")) observed.set(mapper.readTree(exchange.getRequestBody()));
-                String data = modelTest ? "{\"detail\": \"供应商拒绝了认证。\"}" : path.endsWith("/models")
-                        ? "{\"models\": [\"vendor/model\"], \"truncated\": false}" : "{\"profiles\": [], \"defaultProfileId\": null}";
+                String data = modelTest
+                        ? "{\"detail\": \"供应商拒绝了认证。\", \"errorCode\": \"PROVIDER_AUTH\"}"
+                        : path.endsWith("/models")
+                        ? "{\"models\": [\"vendor/model\"], \"truncated\": false}"
+                        : "{\"profiles\": [{\"id\":\"fixture\",\"name\":\"Fixture\",\"format\":\"chat\","
+                        + "\"baseUrl\":\"https://provider.example.com/v1\",\"model\":\"fixture-model\","
+                        + "\"maxTokensField\":\"max_tokens\",\"hasKey\":true,\"revision\":\"fixture-revision\"}],"
+                        + "\"defaultProfileId\":\"fixture\",\"formats\":[]}";
                 var bytes = data.getBytes(StandardCharsets.UTF_8);
                 exchange.getResponseHeaders().set("Content-Type", "application/json");
                 exchange.sendResponseHeaders(modelTest ? 502 : 200, bytes.length);
@@ -224,7 +269,7 @@ class AuthIntegrationTest {
                 .andExpect(header().doesNotExist("Content-Length"));
     }
 
-    @BeforeEach void clearTradingMocks() { reset(paper, live, income, realIncome, realAccount, realExecution, backtests, robustness, factorScan, research, watchlist); }
+    @BeforeEach void clearTradingMocks() { reset(paper, live, income, realIncome, attribution, realAttribution, realAccount, realExecution, backtests, robustness, factorScan, factorTasks, research, watchlist, opportunities, demoEmergency, realEmergency, demoSafety, realSafety, fusionExperiment); }
     private record Session(Cookie cookie, String csrf, JsonNode state) {}
     private record Route(String method, String path) {}
     private static final String RESOURCE = "00000000-0000-0000-0000-000000000001";
@@ -237,6 +282,28 @@ class AuthIntegrationTest {
             new Route("GET", "/api/quant/live/instruments/BTC-USDT-SWAP"),
             new Route("GET", "/api/quant/templates"), new Route("POST", "/api/quant/backtests"),
             new Route("POST", "/api/quant/robustness"), new Route("GET", "/api/quant/research"));
+    private static final List<Route> PHASE3_READ_ROUTES = List.of(
+            new Route("GET", "/api/quant/live/risk"), new Route("GET", "/api/quant/live/alerts"),
+            new Route("GET", "/api/quant/live/protection"), new Route("GET", "/api/quant/live/orders"),
+            new Route("GET", "/api/quant/live/sessions/" + RESOURCE + "/evidence"),
+            new Route("GET", "/api/quant/real/risk"), new Route("GET", "/api/quant/real/alerts"),
+            new Route("GET", "/api/quant/real/protection"), new Route("GET", "/api/quant/real/orders"),
+            new Route("GET", "/api/quant/real/sessions/" + RESOURCE + "/evidence"));
+    private static final List<Route> PHASE3_WRITE_ROUTES = List.of(
+            new Route("POST", "/api/quant/live/alerts/1/acknowledge"),
+            new Route("POST", "/api/quant/live/protection/preview"),
+            new Route("POST", "/api/quant/live/protection/confirm"),
+            new Route("POST", "/api/quant/live/protection/resume"),
+            new Route("POST", "/api/quant/live/sessions/close-batch/preview"),
+            new Route("POST", "/api/quant/live/sessions/close-batch"),
+            new Route("POST", "/api/quant/real/alerts/1/acknowledge"),
+            new Route("POST", "/api/quant/real/protection/preview"),
+            new Route("POST", "/api/quant/real/protection/confirm"),
+            new Route("POST", "/api/quant/real/protection/resume"),
+            new Route("POST", "/api/quant/real/sessions/close-batch/preview"),
+            new Route("POST", "/api/quant/real/sessions/close-batch"));
+    private static final List<Route> PHASE3_ROUTES = java.util.stream.Stream.concat(
+            PHASE3_READ_ROUTES.stream(), PHASE3_WRITE_ROUTES.stream()).toList();
     private static MockHttpServletRequestBuilder call(Route route) {
         var builder = request(HttpMethod.valueOf(route.method()), route.path());
         return route.method().equals("POST") ? builder.contentType("application/json").content("{}") : builder;
@@ -313,6 +380,115 @@ class AuthIntegrationTest {
                 .andExpect(status().isOk()).andExpect(jsonPath("$.methodVersion").value(1));
         verify(factorScan).scan(any());
     }
+    @Test void fusionRequiresRegularAccountCsrfAndUsesSessionOwner() throws Exception {
+        var anonymous = session();
+        var guest = login(anonymous, "guest");
+        var operator = login(session());
+        var accountId = operator.state().path("user").path("accountId").asText();
+        mvc.perform(get("/api/quant/research/fusion/experiments"))
+                .andExpect(status().isUnauthorized());
+        mvc.perform(get("/api/quant/research/fusion/experiments").cookie(guest.cookie()))
+                .andExpect(status().isForbidden());
+        when(fusionExperiment.list(org.mockito.ArgumentMatchers.eq(new AuthPrincipal("admin", accountId)),
+                org.mockito.ArgumentMatchers.eq(50))).thenReturn(
+                mapper.createObjectNode().set("tasks", mapper.createArrayNode()));
+        mvc.perform(get("/api/quant/research/fusion/experiments").cookie(operator.cookie()))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control", "no-store"));
+
+        var route = "/api/quant/research/fusion/experiments";
+        var body = """
+                {"instIds":["BTC-USDT-SWAP","ETH-USDT-SWAP"],"bar":"4H","bars":300,"horizon":6}
+                """;
+        mvc.perform(post(route).cookie(guest.cookie()).header("X-CSRF-TOKEN", guest.csrf())
+                        .contentType("application/json").content(body))
+                .andExpect(status().isForbidden());
+        mvc.perform(post(route).cookie(operator.cookie()).contentType("application/json").content(body))
+                .andExpect(status().isForbidden());
+        when(fusionExperiment.create(org.mockito.ArgumentMatchers.eq(new AuthPrincipal("admin", accountId)),
+                org.mockito.ArgumentMatchers.eq("fusion-key-auth"),
+                any(JsonNode.class))).thenReturn(mapper.createObjectNode()
+                .put("taskId", "11111111-1111-4111-8111-111111111111")
+                .put("status", "SUCCEEDED"));
+        mvc.perform(post(route).cookie(operator.cookie()).header("X-CSRF-TOKEN", operator.csrf())
+                        .header("Idempotency-Key", "fusion-key-auth")
+                        .contentType("application/json").content(body))
+                .andExpect(status().isCreated())
+                .andExpect(header().string("Cache-Control", "no-store"))
+                .andExpect(jsonPath("$.status").value("SUCCEEDED"));
+
+        when(fusionExperiment.setEnabled(org.mockito.ArgumentMatchers.eq(new AuthPrincipal("admin", accountId)),
+                any(JsonNode.class))).thenReturn(mapper.createObjectNode()
+                .put("configuredEnabled", true).put("operatorEnabled", false).put("enabled", false));
+        mvc.perform(put("/api/quant/research/fusion/settings").cookie(operator.cookie())
+                        .header("X-CSRF-TOKEN", operator.csrf())
+                        .contentType("application/json").content("{\"enabled\":false}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.enabled").value(false));
+    }
+    @Test void factorTasksRequireOperatorCsrfAndUseSessionOwner() throws Exception {
+        new AuthStore(jdbc, encoder, authTransactions, "factor-viewer", "test-password-12345", "").initialize();
+        var viewer = login(session(), "factor-viewer");
+        var anonymous = session();
+        var guest = login(anonymous, "guest");
+        var operator = login(session());
+        String accountId = operator.state().path("user").path("accountId").asText();
+        String jobs = "/api/quant/research/factor-scan/jobs";
+        String schedule = "/api/quant/research/factor-scan/schedule";
+
+        mvc.perform(get(jobs).param("type", "FACTOR_SCAN")).andExpect(status().isUnauthorized());
+        mvc.perform(get(jobs).param("type", "FACTOR_SCAN").cookie(guest.cookie())).andExpect(status().isForbidden());
+        mvc.perform(get(jobs).param("type", "FACTOR_SCAN").cookie(viewer.cookie())).andExpect(status().isForbidden());
+        ObjectNode listed = mapper.createObjectNode();
+        listed.set("tasks", mapper.createArrayNode());
+        listed.set("schedule", mapper.createObjectNode().put("enabled", false).put("workerEnabled", true));
+        when(factorTasks.list(accountId, "FACTOR_SCAN")).thenReturn(listed);
+        mvc.perform(get(jobs).param("type", "FACTOR_SCAN").cookie(operator.cookie()))
+                .andExpect(status().isOk()).andExpect(header().string("Cache-Control", "no-store"))
+                .andExpect(jsonPath("$.schedule.workerEnabled").value(true));
+
+        String body = """
+                {"instIds":["BTC-USDT-SWAP","ETH-USDT-SWAP"],"bar":"4H","bars":300,"horizon":6}
+                """;
+        mvc.perform(post(jobs).cookie(guest.cookie()).header("X-CSRF-TOKEN", guest.csrf())
+                        .header("Idempotency-Key", "factor-key-auth")
+                        .contentType("application/json").content(body))
+                .andExpect(status().isForbidden());
+        mvc.perform(post(jobs).cookie(viewer.cookie()).header("X-CSRF-TOKEN", viewer.csrf())
+                        .header("Idempotency-Key", "factor-key-auth")
+                        .contentType("application/json").content(body))
+                .andExpect(status().isForbidden());
+        mvc.perform(post(jobs).cookie(operator.cookie()).header("Idempotency-Key", "factor-key-auth")
+                        .contentType("application/json").content(body))
+                .andExpect(status().isForbidden());
+        verify(factorTasks, never()).submit(anyString(), anyString(), any(JsonNode.class));
+        when(factorTasks.submit(org.mockito.ArgumentMatchers.eq(accountId),
+                org.mockito.ArgumentMatchers.eq("factor-key-auth"), any(JsonNode.class)))
+                .thenReturn(mapper.createObjectNode().put("id", "task-auth-1").put("status", "QUEUED"));
+        mvc.perform(post(jobs).cookie(operator.cookie()).header("X-CSRF-TOKEN", operator.csrf())
+                        .header("Idempotency-Key", "factor-key-auth")
+                        .contentType("application/json").content(body))
+                .andExpect(status().isAccepted()).andExpect(header().string("Cache-Control", "no-store"))
+                .andExpect(jsonPath("$.id").value("task-auth-1"));
+        verify(factorTasks).submit(org.mockito.ArgumentMatchers.eq(accountId),
+                org.mockito.ArgumentMatchers.eq("factor-key-auth"), any(JsonNode.class));
+
+        when(factorTasks.setSchedule(true, accountId)).thenReturn(mapper.createObjectNode()
+                .put("enabled", true).put("updatedBy", accountId).put("updatedAt", "2026-12-18T08:00:00Z"));
+        mvc.perform(post(schedule).cookie(guest.cookie()).header("X-CSRF-TOKEN", guest.csrf())
+                        .contentType("application/json").content("{\"enabled\":true}"))
+                .andExpect(status().isForbidden());
+        mvc.perform(post(schedule).cookie(viewer.cookie()).header("X-CSRF-TOKEN", viewer.csrf())
+                        .contentType("application/json").content("{\"enabled\":true}"))
+                .andExpect(status().isForbidden());
+        mvc.perform(post(schedule).cookie(operator.cookie()).contentType("application/json")
+                        .content("{\"enabled\":true}")).andExpect(status().isForbidden());
+        mvc.perform(post(schedule).cookie(operator.cookie()).header("X-CSRF-TOKEN", operator.csrf())
+                        .contentType("application/json").content("{\"enabled\":true}"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.enabled").value(true));
+        verify(factorTasks).setSchedule(true, accountId);
+    }
+
     @Test void longUsernameHasAFieldSpecificProblem() throws Exception {
         var anonymous = session();
         mvc.perform(post("/api/auth/login").cookie(anonymous.cookie()).header("X-CSRF-TOKEN", anonymous.csrf())
@@ -416,6 +592,11 @@ class AuthIntegrationTest {
             mvc.perform(call(route).cookie(authenticated.cookie()).header("X-CSRF-TOKEN", anonymous.csrf()))
                     .andExpect(status().isForbidden());
         }
+        var verifyCredentials = new Route("POST", "/api/system/okx/demo/verify");
+        mvc.perform(call(verifyCredentials).cookie(authenticated.cookie())).andExpect(status().isForbidden());
+        mvc.perform(call(verifyCredentials).cookie(authenticated.cookie())
+                        .header("X-CSRF-TOKEN", anonymous.csrf()))
+                .andExpect(status().isForbidden());
         verifyNoInteractions(paper, live, backtests, robustness, research);
     }
 
@@ -454,6 +635,11 @@ class AuthIntegrationTest {
                     .andExpect(allowed ? status().isOk() : status().isForbidden());
         }
         mvc.perform(get("/api/quant/live/income").cookie(guest.cookie())).andExpect(status().isOk());
+        mvc.perform(get("/api/quant/live/trade-costs").cookie(guest.cookie())).andExpect(status().isOk());
+        mvc.perform(get("/api/quant/live/income-attribution").cookie(guest.cookie())).andExpect(status().isOk());
+        mvc.perform(get("/api/quant/live/overview").cookie(guest.cookie())).andExpect(status().isOk());
+        mvc.perform(get("/api/quant/real/overview").cookie(guest.cookie())).andExpect(status().isForbidden());
+        mvc.perform(get("/api/system/health").cookie(guest.cookie())).andExpect(status().isForbidden());
         when(watchlist.instrumentIds(operatorId)).thenReturn(List.of("XAU-USDT-SWAP"));
         mvc.perform(get("/api/quant/live/watchlist").cookie(guest.cookie()).header("X-Paper-Account", guestId))
                 .andExpect(status().isOk()).andExpect(jsonPath("$[0]").value("XAU-USDT-SWAP"));
@@ -466,6 +652,7 @@ class AuthIntegrationTest {
         for (var route : List.of(new Route("GET", "/api/crypto/watchlist"), new Route("POST", "/api/crypto/watchlist/migrate"),
                 new Route("DELETE", "/api/crypto/watchlist/BTC-USDT"), new Route("POST", "/api/crypto/history/import"),
                 new Route("POST", "/api/crypto/stream/archive"), new Route("GET", "/api/system/llm"),
+                new Route("GET", "/api/system/okx"), new Route("POST", "/api/system/okx/demo/verify"),
                 new Route("POST", "/api/crypto/tickers"), new Route("GET", "/api/test/account"),
                 new Route("POST", "/api/quant/live/unlisted"))) {
             mvc.perform(call(route).cookie(guest.cookie()).header("X-CSRF-TOKEN", guest.csrf()))
@@ -482,11 +669,165 @@ class AuthIntegrationTest {
         verify(live).leverage(guestId, "BTC-USDT-SWAP");
         verify(live).instrument("BTC-USDT-SWAP");
         verify(income).income();
+        verify(income).costAnalysis();
+        verify(income).overview();
+        verify(attribution).attribution(operatorId);
         verify(watchlist).instrumentIds(operatorId);
-        verifyNoMoreInteractions(paper, live, realAccount, realExecution, income, backtests, robustness, research, watchlist);
+        verifyNoMoreInteractions(paper, live, realAccount, realExecution, income, attribution, backtests, robustness, research, watchlist);
         mvc.perform(post("/api/auth/logout").cookie(guest.cookie()).header("X-CSRF-TOKEN", guest.csrf()))
                 .andExpect(status().isNoContent());
         mvc.perform(get("/api/crypto/tickers").cookie(guest.cookie())).andExpect(status().isUnauthorized());
+    }
+
+    @Test void opportunityObservationsRequireSessionAndAllowGuests() throws Exception {
+        var response = mapper.createObjectNode().put("role", "OBSERVATION_ONLY")
+                .put("timeframe", "4H").put("algorithmVersion", "zones-v1");
+        response.putArray("items");
+        when(opportunities.latest(org.mockito.ArgumentMatchers.isNull(), eq("4H"), eq(8)))
+                .thenReturn(response);
+
+        mvc.perform(get("/api/crypto/opportunities")).andExpect(status().isUnauthorized());
+        verifyNoInteractions(opportunities);
+        var guest = login(session(), "guest");
+        mvc.perform(get("/api/crypto/opportunities").cookie(guest.cookie()))
+                .andExpect(status().isOk()).andExpect(header().string("Cache-Control", "no-store"))
+                .andExpect(jsonPath("$.role").value("OBSERVATION_ONLY"))
+                .andExpect(jsonPath("$.items").isArray());
+        verify(opportunities).latest(null, "4H", 8);
+    }
+
+    @Test void guestSafetyControlsUseSharedDemoOwnerAndNeverReachRealAccount() throws Exception {
+        var operator = login(session());
+        String owner = operator.state().path("user").path("accountId").asText();
+        var response = mapper.createObjectNode().put("environment", "DEMO").put("accountId", owner)
+                .put("active", false);
+        when(demoSafety.risk(owner)).thenReturn(response);
+        when(demoSafety.alerts(eq(owner), isNull(), isNull(), eq(50))).thenReturn(response);
+        when(demoSafety.orders(eq(owner), isNull(), isNull(), eq(100))).thenReturn(response);
+        when(demoSafety.evidence(owner, RESOURCE)).thenReturn(response);
+        when(demoSafety.acknowledge(eq(owner), eq(1L), anyString())).thenReturn(response);
+        when(demoEmergency.status(owner)).thenReturn(response);
+        when(demoEmergency.preview(eq(owner), any())).thenReturn(response);
+        when(demoEmergency.confirm(eq(owner), any(), anyString())).thenReturn(response);
+        when(demoEmergency.resume(eq(owner), any(), anyString())).thenReturn(response);
+        when(live.previewCloseBatch(eq(owner), any())).thenReturn(response);
+        when(live.closeBatch(eq(owner), any())).thenReturn(response);
+
+        mvc.perform(get("/api/quant/live/risk")).andExpect(status().isUnauthorized());
+        var guest = login(session(), "guest");
+        mvc.perform(get("/api/quant/live/risk").cookie(guest.cookie()))
+                .andExpect(status().isOk()).andExpect(header().string("Cache-Control", "no-store"))
+                .andExpect(jsonPath("$.accountId").value(owner));
+        mvc.perform(get("/api/quant/live/alerts").cookie(guest.cookie())).andExpect(status().isOk());
+        mvc.perform(get("/api/quant/live/orders").cookie(guest.cookie())).andExpect(status().isOk());
+        mvc.perform(get("/api/quant/live/protection").cookie(guest.cookie())).andExpect(status().isOk());
+        mvc.perform(get("/api/quant/live/sessions/" + RESOURCE + "/evidence").cookie(guest.cookie()))
+                .andExpect(status().isOk());
+        mvc.perform(post("/api/quant/live/protection/preview").cookie(guest.cookie())
+                        .header("X-CSRF-TOKEN", guest.csrf()).contentType("application/json")
+                        .content("{\"reason\":\"受控测试\"}"))
+                .andExpect(status().isOk());
+        mvc.perform(post("/api/quant/live/protection/confirm").cookie(guest.cookie())
+                        .header("X-CSRF-TOKEN", guest.csrf()).contentType("application/json")
+                        .content("{\"previewId\":\"" + RESOURCE + "\",\"reason\":\"受控测试\",\"confirm\":true}"))
+                .andExpect(status().isOk());
+        mvc.perform(post("/api/quant/live/protection/resume").cookie(guest.cookie())
+                        .header("X-CSRF-TOKEN", guest.csrf()).contentType("application/json")
+                        .content("{\"confirmResume\":true}"))
+                .andExpect(status().isOk());
+        mvc.perform(post("/api/quant/live/alerts/1/acknowledge").cookie(guest.cookie())
+                        .header("X-CSRF-TOKEN", guest.csrf()).contentType("application/json").content("{}"))
+                .andExpect(status().isOk());
+        mvc.perform(post("/api/quant/live/sessions/close-batch/preview").cookie(guest.cookie())
+                        .header("X-CSRF-TOKEN", guest.csrf()).contentType("application/json").content("{}"))
+                .andExpect(status().isOk());
+        mvc.perform(post("/api/quant/live/sessions/close-batch").cookie(guest.cookie())
+                        .header("X-CSRF-TOKEN", guest.csrf()).contentType("application/json").content("{}"))
+                .andExpect(status().isOk());
+        for (var route : PHASE3_READ_ROUTES) if (route.path().startsWith("/api/quant/real/")) {
+            mvc.perform(call(route).cookie(guest.cookie())).andExpect(status().isForbidden());
+        }
+        for (var route : PHASE3_WRITE_ROUTES) if (route.path().startsWith("/api/quant/real/")) {
+            mvc.perform(call(route).cookie(guest.cookie()).header("X-CSRF-TOKEN", guest.csrf()))
+                    .andExpect(status().isForbidden());
+        }
+        verify(demoSafety).risk(owner);
+        verify(demoSafety).alerts(owner, null, null, 50);
+        verify(demoSafety).orders(owner, null, null, 100);
+        verify(demoSafety).evidence(owner, RESOURCE);
+        verify(demoSafety).acknowledge(eq(owner), eq(1L), anyString());
+        verify(demoEmergency).status(owner);
+        verify(demoEmergency).preview(eq(owner), any());
+        verify(demoEmergency).confirm(eq(owner), any(), anyString());
+        verify(demoEmergency).resume(eq(owner), any(), anyString());
+        verify(live).previewCloseBatch(eq(owner), any());
+        verify(live).closeBatch(eq(owner), any());
+        verifyNoInteractions(realSafety, realEmergency, realExecution);
+    }
+
+    @Test void phaseThreeSafetyRoutesRequireLoginAndFreshCsrf() throws Exception {
+        var anonymous = session();
+        for (var route : PHASE3_ROUTES) {
+            mvc.perform(call(route).cookie(anonymous.cookie()).header("X-CSRF-TOKEN", anonymous.csrf())
+                            .header("X-Paper-Account", UUID.randomUUID()))
+                    .andExpect(status().isUnauthorized());
+        }
+        var operator = login(anonymous);
+        for (var route : PHASE3_WRITE_ROUTES) {
+            mvc.perform(call(route).cookie(operator.cookie())).andExpect(status().isForbidden());
+            mvc.perform(call(route).cookie(operator.cookie()).header("X-CSRF-TOKEN", anonymous.csrf()))
+                    .andExpect(status().isForbidden());
+        }
+        verifyNoInteractions(demoSafety, realSafety, demoEmergency, realEmergency, live, realExecution);
+    }
+
+    @Test void phaseThreeSafetyRoutesSeparateDemoAndRealPermissionsWithNoStoreReads() throws Exception {
+        var operator = login(session());
+        String owner = operator.state().path("user").path("accountId").asText();
+        new AuthStore(jdbc, encoder, authTransactions, "phase-three-viewer", "test-password-12345", "").initialize();
+        var viewer = login(session(), "phase-three-viewer");
+        var demoResponse = mapper.createObjectNode().put("environment", "DEMO").put("accountId", owner);
+        var realResponse = mapper.createObjectNode().put("environment", "REAL").put("accountId", owner);
+
+        when(demoSafety.risk(anyString())).thenReturn(demoResponse);
+        when(demoSafety.alerts(anyString(), nullable(String.class), nullable(String.class), anyInt())).thenReturn(demoResponse);
+        when(demoSafety.orders(anyString(), nullable(String.class), nullable(String.class), anyInt())).thenReturn(demoResponse);
+        when(demoSafety.evidence(anyString(), anyString())).thenReturn(demoResponse);
+        when(demoSafety.acknowledge(anyString(), anyLong(), nullable(String.class))).thenReturn(demoResponse);
+        when(demoEmergency.status(anyString())).thenReturn(demoResponse);
+        when(demoEmergency.preview(anyString(), any())).thenReturn(demoResponse);
+        when(demoEmergency.confirm(anyString(), any(), nullable(String.class))).thenReturn(demoResponse);
+        when(demoEmergency.resume(anyString(), any(), nullable(String.class))).thenReturn(demoResponse);
+        when(live.previewCloseBatch(anyString(), any())).thenReturn(demoResponse);
+        when(live.closeBatch(anyString(), any())).thenReturn(demoResponse);
+
+        when(realSafety.risk(anyString())).thenReturn(realResponse);
+        when(realSafety.alerts(anyString(), nullable(String.class), nullable(String.class), anyInt())).thenReturn(realResponse);
+        when(realSafety.orders(anyString(), nullable(String.class), nullable(String.class), anyInt())).thenReturn(realResponse);
+        when(realSafety.evidence(anyString(), anyString())).thenReturn(realResponse);
+        when(realSafety.acknowledge(anyString(), anyLong(), nullable(String.class))).thenReturn(realResponse);
+        when(realEmergency.status(anyString())).thenReturn(realResponse);
+        when(realEmergency.preview(anyString(), any())).thenReturn(realResponse);
+        when(realEmergency.confirm(anyString(), any(), nullable(String.class))).thenReturn(realResponse);
+        when(realEmergency.resume(anyString(), any(), nullable(String.class))).thenReturn(realResponse);
+        when(realExecution.previewCloseBatch(anyString(), any())).thenReturn(realResponse);
+        when(realExecution.closeBatch(anyString(), any())).thenReturn(realResponse);
+
+        for (var route : PHASE3_READ_ROUTES) {
+            mvc.perform(call(route).cookie(operator.cookie()))
+                    .andExpect(status().isOk()).andExpect(header().string("Cache-Control", "no-store"));
+            mvc.perform(call(route).cookie(viewer.cookie()).header("X-CSRF-TOKEN", viewer.csrf()))
+                    .andExpect(status().isForbidden());
+        }
+        for (var route : PHASE3_WRITE_ROUTES) {
+            mvc.perform(call(route).cookie(operator.cookie()).header("X-CSRF-TOKEN", operator.csrf()))
+                    .andExpect(status().isOk());
+            mvc.perform(call(route).cookie(viewer.cookie()).header("X-CSRF-TOKEN", viewer.csrf()))
+                    .andExpect(status().isForbidden());
+        }
+        verify(demoSafety, atLeastOnce()).risk(owner);
+        verify(realSafety, atLeastOnce()).risk(owner);
+        verify(realExecution, atLeastOnce()).closeBatch(eq(owner), any());
     }
 
     @Test void guestPasswordCanBeDisabledAndGuestUsernameCannotBecomeOperator() {
@@ -562,7 +903,10 @@ class AuthIntegrationTest {
         var guest = login(session(), "guest");
         when(realIncome.income()).thenReturn(mapper.createObjectNode().put("environment", "REAL"));
         when(realIncome.strategyIncome()).thenReturn(mapper.createObjectNode().put("scope", "REAL_STRATEGIES_7D"));
-        for (String route : List.of("/api/quant/real/income", "/api/quant/real/strategy-income")) {
+        when(realIncome.costAnalysis()).thenReturn(mapper.createObjectNode().put("environment", "REAL"));
+        when(realAttribution.attribution(anyString())).thenReturn(mapper.createObjectNode().put("environment", "REAL"));
+        for (String route : List.of("/api/quant/real/income", "/api/quant/real/strategy-income",
+                "/api/quant/real/trade-costs", "/api/quant/real/income-attribution")) {
             mvc.perform(get(route)).andExpect(status().isUnauthorized());
             mvc.perform(get(route).cookie(guest.cookie())).andExpect(status().isForbidden());
             mvc.perform(get(route).cookie(operator.cookie())).andExpect(status().isOk());
@@ -570,8 +914,10 @@ class AuthIntegrationTest {
         }
         verify(realIncome).income();
         verify(realIncome).strategyIncome();
+        verify(realIncome).costAnalysis();
+        verify(realAttribution).attribution(anyString());
         verifyNoMoreInteractions(realIncome);
-        verifyNoInteractions(income, live, realExecution);
+        verifyNoInteractions(income, attribution, live, realExecution);
     }
 
     @Test void operatorRoutesUseSessionIdentityForEveryReadStartStopAndPaperMutation() throws Exception {

@@ -8,9 +8,7 @@ import hashlib
 import json
 from pathlib import Path
 
-from instruments import valid_swap
-from maker_stress import HighFirstMaker, LowFirstMaker
-from runner import SPECS, _run_validated, engine_info, validate, warmup_count
+from trade_ledger import decimal
 
 
 SYMBOL = 'BTC-USDT-SWAP'
@@ -41,23 +39,34 @@ def candle(row):
 
 def validate_snapshot(data):
     spec = data['instrument']
-    assert spec['instId'] == SYMBOL and spec['ctType'] == 'linear' and spec['settleCcy'] == 'USDT'
-    assert spec['ctValCcy'] == 'BTC' and spec['state'] == 'live'
+    if (spec['instId'], spec['ctType'], spec['settleCcy'], spec['ctValCcy'], spec['state']) != (
+            SYMBOL, 'linear', 'USDT', 'BTC', 'live'):
+        raise ValueError('Expected the active BTC linear USDT perpetual contract')
+    if any(decimal(spec[key]) <= 0 for key in ('ctVal', 'tickSz', 'lotSz', 'minSz')):
+        raise ValueError('Contract value and increments must be positive')
     start, end = data['start'], data['end']
-    assert end - start == WINDOW * 3 * STEP and end <= data['asOf']
-    assert [int(row[0]) for row in data['candles']] == list(range(start-WARM_RESERVE*STEP, end, STEP))
-    assert all(row[8] == '1' for row in data['candles'])
-    marks = {int(row[0]): Decimal(row[1]) for row in data['markCandles'] if row[5] == '1'}
-    assert len(marks) == len(data['markCandles']) and sorted(marks) == list(range(start, end, STEP))
-    assert all(mark.is_finite() and mark > 0 for mark in marks.values())
-    funding = {int(row['fundingTime']): Decimal(row['realizedRate']) for row in data['funding']}
-    assert len(funding) == len(data['funding']) and all(row['instId'] == SYMBOL for row in data['funding'])
-    assert all(start <= key < end and key % STEP == 0 and key in marks for key in funding)
-    assert all(rate.is_finite() and abs(rate) < 1 for rate in funding.values())
+    if end % STEP or end - start != WINDOW * 3 * STEP or end > data['asOf']:
+        raise ValueError('Invalid closed 4H window')
+    if [int(row[0]) for row in data['candles']] != list(range(start-WARM_RESERVE*STEP, end, STEP)):
+        raise ValueError('Missing, duplicate or out-of-order candles')
+    for row in data['candles']:
+        if len(row) < 9 or row[8] != '1':
+            raise ValueError('Expected confirmed candles')
+        opening, high, low, close, volume = map(decimal, row[1:6])
+        if low <= 0 or volume < 0 or not (low <= opening <= high and low <= close <= high):
+            raise ValueError('Invalid OHLC or volume in snapshot')
+    marks = {int(row[0]): decimal(row[1]) for row in data['markCandles'] if row[5] == '1'}
+    if (len(marks) != len(data['markCandles']) or sorted(marks) != list(range(start, end, STEP))
+            or any(mark <= 0 for mark in marks.values())):
+        raise ValueError('Missing, duplicate or invalid confirmed marks')
+    funding = {int(row['fundingTime']): decimal(row['realizedRate']) for row in data['funding']}
+    if (not funding or len(funding) != len(data['funding']) or any(row['instId'] != SYMBOL for row in data['funding'])
+            or any(stamp not in marks or abs(rate) >= 1 for stamp, rate in funding.items())):
+        raise ValueError('Missing, duplicate or invalid funding settlements')
     # BTC in this snapshot settles every eight hours. Require coverage of each observed phase.
     first = min(funding)
-    assert first - start < 2 * STEP
-    assert list(sorted(funding)) == list(range(first, end, 2*STEP)), 'Funding history has a gap or a changed schedule'
+    if first - start >= 2 * STEP or sorted(funding) != list(range(first, end, 2*STEP)):
+        raise ValueError('Funding history has a gap or a changed schedule')
     return funding, marks
 
 
@@ -86,7 +95,8 @@ def ledger(trades, bars, multiplier, funding, marks, cost_bps):
         equity = cash + position * current.close_price + carry - fees
         peak = max(peak, equity)
         drawdown = max(drawdown, peak-equity)
-    assert not fills, 'Fill time lies outside the study window'
+    if fills:
+        raise ValueError('Fill time lies outside the study window')
     exit_cost = abs(position) * bars[-1].close_price * rate
     net = equity - exit_cost
     return {'netUsdt': round(net, 6), 'fundingUsdt': round(carry, 6), 'costUsdt': round(fees + exit_cost, 6),
@@ -94,6 +104,10 @@ def ledger(trades, bars, multiplier, funding, marks, cost_bps):
 
 
 def evaluate(template, rows, first, spec, funding, marks, engine_type, *, strategy_class=None):
+    # Keep the snapshot reader and scheduler independent of the trading engine.
+    from instruments import valid_swap
+    from runner import SPECS, _run_validated, validate, warmup_count
+
     warm = warmup_count(SPECS[template], BAR)
     history = max(warm, SPECS[template]['minimumBars'][BAR]-WINDOW)
     request = {'templateId': template, 'instId': SYMBOL, 'bar': BAR, 'parameters': OVERRIDES.get(template, {}),
@@ -106,7 +120,8 @@ def evaluate(template, rows, first, spec, funding, marks, engine_type, *, strate
     lot, minimum, contract = Decimal(spec['lotSz']), Decimal(spec['minSz']), Decimal(spec['ctVal'])
     raw_units = TARGET_NOTIONAL / (contract * Decimal(str(bars[warm].open_price)))
     contracts = (raw_units / lot).to_integral_value(rounding=ROUND_DOWN) * lot
-    assert minimum <= contracts <= 25, 'Reference size outside the shared safe contract bounds'
+    if not minimum <= contracts <= 25:
+        raise ValueError('Reference size outside the shared safe contract bounds')
     settings['size'] = float(contracts * contract)
     settings['capital'] = 10_000
     result = _run_validated(request, strategy, bars, settings, warm,
@@ -116,6 +131,9 @@ def evaluate(template, rows, first, spec, funding, marks, engine_type, *, strate
 
 
 def compare(data, input_sha, cases):
+    from maker_stress import HighFirstMaker, LowFirstMaker
+    from runner import engine_info
+
     rates, marks = validate_snapshot(data)
     rows = [candle(row) for row in data['candles']]
     outcomes = []
@@ -146,6 +164,8 @@ def compare(data, input_sha, cases):
 
 
 def run(data, input_sha):
+    from runner import SPECS
+
     cases = [(template, template, SPECS[template]['name'], None) for template in STRATEGIES]
     return compare(data, input_sha, cases)
 

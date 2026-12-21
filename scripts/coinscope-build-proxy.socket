@@ -1,0 +1,9 @@
+[Unit]
+Description=CoinScope private market proxy socket
+
+[Socket]
+ListenStream=172.17.0.1:17891
+FreeBind=true
+
+[Install]
+WantedBy=multi-user.target

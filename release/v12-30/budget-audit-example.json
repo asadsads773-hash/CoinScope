@@ -1,0 +1,36 @@
+{
+  "schemaVersion": "v12.ai.budget-audit.example.v1",
+  "synthetic": true,
+  "providerCalls": 0,
+  "scenarios": [
+    {
+      "name": "reservation-0.080-actual-0.100",
+      "requestId": "00000000-0000-4000-8000-000000000030",
+      "action": "TEST",
+      "reservedUsd": 0.08000000,
+      "estimatedUsd": 0.08000000,
+      "committedUsd": 0.10000000,
+      "costUsd": 0.10000000,
+      "costStatus": "KNOWN",
+      "status": "AI_OVER_RESERVATION",
+      "recoveryState": "OVER_LIMIT",
+      "errorCode": "AI_OVERAGE_CIRCUIT_OPEN",
+      "costReason": "实际费用超过预留：0.10000000 > 0.08000000",
+      "nextPaidCall": "BUDGET_REJECTED"
+    },
+    {
+      "name": "restart-after-dispatch-outcome-unknown",
+      "requestId": "00000000-0000-4000-8000-000000000031",
+      "action": "ANALYZE",
+      "reservedUsd": 0.08000000,
+      "committedUsd": 0.08000000,
+      "costUsd": null,
+      "costStatus": "UNKNOWN",
+      "status": "AI_OUTCOME_UNKNOWN",
+      "recoveryState": "OUTCOME_UNKNOWN",
+      "errorCode": "AI_RESTART_OUTCOME_UNKNOWN",
+      "costReason": "崩溃恢复：无法证明供应商结果，保留预留并不重新派发",
+      "replayProviderCalls": 0
+    }
+  ]
+}

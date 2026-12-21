@@ -10,9 +10,7 @@ export function chartPriceWindow(candles, zoom, price) {
   }
   const centerPrice = zoom.end >= 99.99 ? price : (recentHigh + recentLow) / 2
   const span = Math.max(recentHigh - recentLow, Math.abs(centerPrice) * 0.001, Number.EPSILON)
-  let min = centerPrice - span * 0.55
-  let max = centerPrice + span * 0.45
-  if (min > recentLow) min = recentLow - span * 0.05
-  if (max < recentHigh) max = recentHigh + span * 0.05
+  const min = Math.min(centerPrice - span * 0.55, recentLow - span * 0.05)
+  const max = Math.max(centerPrice + span * 0.45, recentHigh + span * 0.05)
   return { min, max }
 }

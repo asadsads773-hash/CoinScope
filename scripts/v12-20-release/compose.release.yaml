@@ -1,0 +1,27 @@
+services:
+  backend:
+    image: "${BACKEND_IMAGE:?Set BACKEND_IMAGE to an immutable backend image reference}"
+    pull_policy: never
+    restart: unless-stopped
+    environment:
+      COINSCOPE_CAPITAL_EFFICIENCY_READ_ENABLED: "${CAPITAL_EFFICIENCY_READ_ENABLED:-false}"
+      COINSCOPE_CAPITAL_EFFICIENCY_MAX_GAP_SECONDS: "${CAPITAL_EFFICIENCY_MAX_GAP_SECONDS:-600}"
+      COINSCOPE_CAPITAL_EFFICIENCY_MAX_DATA_LAG_SECONDS: "${CAPITAL_EFFICIENCY_MAX_DATA_LAG_SECONDS:-1800}"
+      COINSCOPE_CAPITAL_EFFICIENCY_MAX_QUERY_DAYS: "${CAPITAL_EFFICIENCY_MAX_QUERY_DAYS:-31}"
+    ports: !override
+      - "127.0.0.1:${BACKEND_PORT:?Set BACKEND_PORT to an isolated loopback port}:8080"
+  frontend:
+    image: "${FRONTEND_IMAGE:?Set FRONTEND_IMAGE to an immutable frontend image reference}"
+    pull_policy: never
+    restart: unless-stopped
+    environment:
+      PORT: "5173"
+      NODE_ENV: production
+      VITE_API_PROXY_TARGET: "${FRONTEND_API_TARGET:-http://backend:8080}"
+      VITE_RESEARCH_API_PROXY_TARGET: "${FRONTEND_RESEARCH_API_TARGET:-http://backend:8080}"
+      VITE_DOCKER_WATCH_POLLING: "true"
+      VITE_OKX_WS_URL: "${FRONTEND_WS_URL:-/okx-ws/ws/v5/public}"
+      VITE_OKX_WS_PROXY_TARGET: "${FRONTEND_WS_TARGET:-wss://ws.okx.com}"
+      OKX_WS_HTTP_PROXY: "${FRONTEND_OKX_WS_HTTP_PROXY:-}"
+    ports: !override
+      - "127.0.0.1:${FRONTEND_PORT:?Set FRONTEND_PORT to an isolated loopback port}:5173"

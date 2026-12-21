@@ -34,8 +34,10 @@ function fixture(pages = []) {
       requests.push({ path, params: { ...config.params }, signal: config.signal })
       return { data: pages[requests.length - 1] || { candles: [], hasMore: false } }
     } },
-    echarts: { use() {} }, CandlestickChart: {}, BarChart: {}, GridComponent: {}, TooltipComponent: {},
-    AxisPointerComponent: {}, DataZoomInsideComponent: {}, CanvasRenderer: {},
+    echarts: { use(components) {
+      assert.ok(components.includes(context.DataZoomInsideComponent), 'inside zoom must be registered for both grids')
+    } }, CandlestickChart: {}, BarChart: {}, GridComponent: {}, TooltipComponent: {},
+    AxisPointerComponent: {}, DataZoomInsideComponent: {}, CanvasRenderer: {}, MarkAreaComponent: {},
     // Exercise the real loaders explicitly; browser mounting, events and automatic
     // watch scheduling belong to the browser integration checks.
     watch() {}, onMounted() {}, onBeforeUnmount() {},

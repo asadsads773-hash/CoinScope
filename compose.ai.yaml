@@ -1,0 +1,26 @@
+services:
+  btc-monthly-review:
+    build:
+      context: ./quant
+      dockerfile: Dockerfile.monthly
+      args:
+        QUANT_BASE: real-time-quotes-quant:latest
+    image: coinscope-btc-monthly:local
+    init: true
+    restart: unless-stopped
+    environment:
+      COINSCOPE_AI_JAVA_URL: http://backend:8080
+      COINSCOPE_AI_GATEWAY_TOKEN: ${COINSCOPE_AI_GATEWAY_TOKEN:-}
+      COINSCOPE_LLM_PRIVATE_ORIGINS: https://ws-b37vbwur1x962raq.cn-beijing.maas.aliyuncs.com
+    volumes:
+      - ./state/ai-review:/observe
+      - ./state/ai-secrets:/run/coinscope-monthly:ro
+    networks:
+      default:
+        aliases:
+          - btc-monthly-review
+    logging:
+      driver: json-file
+      options:
+        max-size: "5m"
+        max-file: "2"

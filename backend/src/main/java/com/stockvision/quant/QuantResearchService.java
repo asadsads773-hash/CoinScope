@@ -43,11 +43,10 @@ public class QuantResearchService {
     }
 
     public JsonNode research(String rawInstId, String rawBar) {
-        String instId = rawInstId == null ? "" : rawInstId.trim().toUpperCase(Locale.ROOT);
-        if (!QuantInstruments.swap(instId)) throw invalid("策略研究需要有效的 OKX USDT 永续合约。");
-        String bar = rawBar == null ? "" : rawBar.trim();
-        Long interval = QuantBacktestRequest.intervalMillis(bar);
-        if (interval == null) throw invalid("策略研究周期仅支持 15m、1H、4H。");
+        Selection selection = selection(rawInstId, rawBar);
+        String instId = selection.instId();
+        String bar = selection.bar();
+        long interval = selection.interval();
         if (cache.size() >= 128) {
             cache.entrySet().removeIf(entry -> !clock.instant().isBefore(entry.getValue().expiresAt()));
             if (cache.size() >= 128) cache.keySet().stream().findFirst().ifPresent(cache::remove);
@@ -69,7 +68,125 @@ public class QuantResearchService {
         return result.value().deepCopy();
     }
 
+    /**
+     * Freezes the same validated public-market input used by the read-only research adapter,
+     * without invoking the legacy quant runtime. The returned tree contains no account data.
+     */
+    public ObjectNode frozenInput(String rawInstId, String rawBar) {
+        Selection selection = selection(rawInstId, rawBar);
+        Input input = collect(selection.instId(), selection.bar(), selection.interval());
+        ObjectNode frozen = input.payload().deepCopy();
+        frozen.put("dataSource", input.selected().path("dataSource").asText("unknown"))
+                .put("dataScope", "OKX 当前永续合约；配对研究仅使用 BTC / ETH，同步的已收盘行情。")
+                .put("actualBars", input.candles().size())
+                .put("pairedInstId", input.pairedInstId());
+        frozen.putObject("dataRange").put("start", input.candles().get(0).path("datetime").asText())
+                .put("end", input.candles().get(input.candles().size() - 1).path("datetime").asText());
+        if (input.pairedSource() == null) frozen.putNull("pairedDataSource");
+        else frozen.put("pairedDataSource", input.pairedSource());
+        if (input.selected().hasNonNull("dataWarning")) frozen.set("dataWarning", input.selected().get("dataWarning"));
+        return frozen;
+    }
+
+    /**
+     * Freezes a historical 4H window using only candles already closed at the original cutoff.
+     * Live order flow and funding are deliberately excluded because they cannot be reconstructed
+     * for a missed close without introducing later information.
+     */
+    public ObjectNode frozenInput(String rawInstId, String rawBar, Instant closedAt) {
+        Selection selection = selection(rawInstId, rawBar);
+        if (closedAt == null || Math.floorMod(closedAt.toEpochMilli(), selection.interval()) != 0) {
+            throw invalid("原收盘时间未对齐研究周期，无法冻结历史输入。");
+        }
+        String instId = selection.instId();
+        long interval = selection.interval();
+        QuantBacktestRequest request = new QuantBacktestRequest("adx-regime", instId, selection.bar(), BARS,
+                mapper.createObjectNode().put("templateId", "adx-regime").put("instId", instId)
+                        .put("bar", selection.bar()).put("bars", BARS));
+        ObjectNode selected = history.prepareClosedHistory(request, closedAt);
+        ArrayNode candles = candleArray(selected);
+        requireCutoff(candles, closedAt, interval);
+
+        String pairedInstId = "BTC-USDT-SWAP".equals(instId) ? "ETH-USDT-SWAP"
+                : "ETH-USDT-SWAP".equals(instId) ? "BTC-USDT-SWAP" : null;
+        ArrayNode checks = mapper.createArrayNode();
+        check(checks, "candles", "ready", "按原收盘时间冻结 300 根连续已收盘 K 线，不包含截止时间后的数据。");
+        ArrayNode pairedCandles = mapper.createArrayNode();
+        String pairedSource = null;
+        if (pairedInstId == null) {
+            check(checks, "pairedCandles", "unsupported", "配对模型仅研究 BTC / ETH；当前合约仍可计算 P0 / P1 行情信号。");
+        } else try {
+            QuantBacktestRequest pairedRequest = new QuantBacktestRequest("adx-regime", pairedInstId,
+                    selection.bar(), BARS, mapper.createObjectNode().put("templateId", "adx-regime")
+                            .put("instId", pairedInstId).put("bar", selection.bar()).put("bars", BARS));
+            ObjectNode paired = history.prepareClosedHistory(pairedRequest, closedAt);
+            pairedCandles = candleArray(paired);
+            requireCutoff(pairedCandles, closedAt, interval);
+            for (int index = 0; index < candles.size(); index++) {
+                if (!candles.get(index).path("datetime").asText()
+                        .equals(pairedCandles.get(index).path("datetime").asText())) {
+                    throw new IllegalArgumentException();
+                }
+            }
+            pairedSource = paired.path("dataSource").asText("unknown");
+            check(checks, "pairedCandles", "ready", "BTC / ETH 使用同一原截止时间的已收盘窗口。");
+        } catch (RuntimeException exception) {
+            pairedCandles = mapper.createArrayNode();
+            check(checks, "pairedCandles", stale(exception) ? "stale" : "unavailable",
+                    "配对品种在原截止时间的历史行情不足或窗口未对齐。");
+        }
+        check(checks, "orderFlow", "unavailable", "历史补查不引用原截止时间之后的实时订单流。");
+        check(checks, "funding", "unavailable", "历史补查不引用原截止时间之后的实时资金费率。");
+
+        ObjectNode payload = mapper.createObjectNode().put("instId", instId).put("bar", selection.bar())
+                .put("pairedInstId", pairedInstId).put("observedAt", closedAt.toString());
+        payload.set("candles", candles);
+        payload.set("pairedCandles", pairedCandles);
+        payload.putNull("orderFlow");
+        payload.putNull("funding");
+        payload.set("dataChecks", checks);
+        ObjectNode frozen = payload.deepCopy();
+        frozen.put("dataSource", selected.path("dataSource").asText("unknown"))
+                .put("dataScope", "按原 4H 收盘时间冻结的历史研究输入；不引用截止时间后的主动成交或资金费率。")
+                .put("actualBars", candles.size())
+                .put("pairedInstId", pairedInstId);
+        frozen.putObject("dataRange")
+                .put("start", candles.get(0).path("datetime").asText())
+                .put("end", candles.get(candles.size() - 1).path("datetime").asText());
+        if (pairedSource == null) frozen.putNull("pairedDataSource"); else frozen.put("pairedDataSource", pairedSource);
+        return frozen;
+    }
+
     private Loaded load(String instId, String bar, long interval) {
+        Input input = collect(instId, bar, interval);
+        ObjectNode payload = input.payload();
+        ArrayNode candles = input.candles();
+        JsonNode flow = input.flow();
+        JsonNode rate = input.rate();
+        JsonNode result = runtime.research(payload);
+        if (result == null || !result.isObject() || !instId.equals(result.path("instId").asText())
+                || !bar.equals(result.path("bar").asText())) {
+            throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "量化服务返回了无效策略研究结果。");
+        }
+        ObjectNode response = result.deepCopy();
+        response.put("dataSource", input.selected().path("dataSource").asText("unknown"))
+                .put("dataScope", "OKX 当前永续合约；配对研究仅使用 BTC / ETH，同步的已收盘行情。")
+                .put("actualBars", candles.size()).put("executionMode", "research");
+        response.putObject("dataRange").put("start", candles.get(0).path("datetime").asText())
+                .put("end", candles.get(candles.size() - 1).path("datetime").asText());
+        response.put("pairedInstId", input.pairedInstId());
+        if (input.pairedSource() == null) response.putNull("pairedDataSource"); else response.put("pairedDataSource", input.pairedSource());
+        if (input.selected().hasNonNull("dataWarning")) response.set("dataWarning", input.selected().get("dataWarning"));
+        Instant sourceExpiresAt = null;
+        if (flow != null) sourceExpiresAt = Instant.parse(flow.path("updatedAt").asText()).plusSeconds(600);
+        if (rate != null && !rate.path("stale").asBoolean()) {
+            Instant fundingExpiresAt = Instant.parse(rate.path("datetime").asText()).plusSeconds(120);
+            if (sourceExpiresAt == null || fundingExpiresAt.isBefore(sourceExpiresAt)) sourceExpiresAt = fundingExpiresAt;
+        }
+        return new Loaded(response, sourceExpiresAt);
+    }
+
+    private Input collect(String instId, String bar, long interval) {
         ObjectNode selected = history(instId, bar);
         ArrayNode candles = candleArray(selected);
         requireCurrent(candles, interval);
@@ -136,27 +253,16 @@ public class QuantResearchService {
         payload.set("orderFlow", flow == null ? mapper.nullNode() : flow);
         payload.set("funding", rate == null ? mapper.nullNode() : rate);
         payload.set("dataChecks", checks);
-        JsonNode result = runtime.research(payload);
-        if (result == null || !result.isObject() || !instId.equals(result.path("instId").asText())
-                || !bar.equals(result.path("bar").asText())) {
-            throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "量化服务返回了无效策略研究结果。");
-        }
-        ObjectNode response = result.deepCopy();
-        response.put("dataSource", selected.path("dataSource").asText("unknown"))
-                .put("dataScope", "OKX 当前永续合约；配对研究仅使用 BTC / ETH，同步的已收盘行情。")
-                .put("actualBars", candles.size()).put("executionMode", "research");
-        response.putObject("dataRange").put("start", candles.get(0).path("datetime").asText())
-                .put("end", candles.get(candles.size() - 1).path("datetime").asText());
-        response.put("pairedInstId", pairedInstId);
-        if (pairedSource == null) response.putNull("pairedDataSource"); else response.put("pairedDataSource", pairedSource);
-        if (selected.hasNonNull("dataWarning")) response.set("dataWarning", selected.get("dataWarning"));
-        Instant sourceExpiresAt = null;
-        if (flow != null) sourceExpiresAt = Instant.parse(flow.path("updatedAt").asText()).plusSeconds(600);
-        if (rate != null && !rate.path("stale").asBoolean()) {
-            Instant fundingExpiresAt = Instant.parse(rate.path("datetime").asText()).plusSeconds(120);
-            if (sourceExpiresAt == null || fundingExpiresAt.isBefore(sourceExpiresAt)) sourceExpiresAt = fundingExpiresAt;
-        }
-        return new Loaded(response, sourceExpiresAt);
+        return new Input(payload, selected, candles, pairedInstId, pairedSource, flow, rate);
+    }
+
+    private static Selection selection(String rawInstId, String rawBar) {
+        String instId = rawInstId == null ? "" : rawInstId.trim().toUpperCase(Locale.ROOT);
+        if (!QuantInstruments.swap(instId)) throw invalid("策略研究需要有效的 OKX USDT 永续合约。");
+        String bar = rawBar == null ? "" : rawBar.trim();
+        Long interval = QuantBacktestRequest.intervalMillis(bar);
+        if (interval == null) throw invalid("策略研究周期仅支持 15m、1H、4H。");
+        return new Selection(instId, bar, interval);
     }
 
     private ObjectNode history(String instId, String bar) {
@@ -179,6 +285,18 @@ public class QuantResearchService {
             if (returned == latestClosed(interval, clock.instant())) return;
         } catch (RuntimeException ignored) { /* Report an explicit data error instead of passing malformed history. */ }
         throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY, "最近已收盘 K 线尚未同步，策略研究暂不可用，请稍后重试。");
+    }
+
+    private static void requireCutoff(ArrayNode candles, Instant closedAt, long interval) {
+        try {
+            Instant expected = closedAt.minusMillis(interval);
+            Instant returned = Instant.parse(candles.get(candles.size() - 1).path("datetime").asText());
+            if (returned.equals(expected)) return;
+        } catch (RuntimeException ignored) {
+            // Fall through to an explicit input error.
+        }
+        throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY,
+                "原收盘时间之前的已收盘 K 线尚未同步，稍后按原截止时间重试。");
     }
 
     private boolean recent(String value, long ageSeconds) {
@@ -205,4 +323,7 @@ public class QuantResearchService {
     private static ResponseStatusException invalid(String detail) { return new ResponseStatusException(HttpStatus.BAD_REQUEST, detail); }
     private record Cached(ObjectNode value, long closedBarMillis, Instant expiresAt) { }
     private record Loaded(ObjectNode value, Instant sourceExpiresAt) { }
+    private record Selection(String instId, String bar, long interval) { }
+    private record Input(ObjectNode payload, ObjectNode selected, ArrayNode candles, String pairedInstId,
+            String pairedSource, JsonNode flow, JsonNode rate) { }
 }

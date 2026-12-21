@@ -1,0 +1,14 @@
+scripts/install-forward10.sh text eol=lf
+scripts/publish-structure10.sh text eol=lf
+scripts/research-daily10.sh text eol=lf
+scripts/publish-live11.sh text eol=lf
+scripts/backup-monitor10.sh text eol=lf
+scripts/publish-monitor10.sh text eol=lf
+# The running shadow ledger is pinned to the exact bytes of these sources.
+quant/research_forward10.py -text
+quant/unified12.py text eol=lf
+quant/reconcile12.py text eol=lf
+quant/evidence12.py text eol=lf
+scripts/*v12*.sh text eol=lf
+scripts/coinscope-recovery.service text eol=lf
+scripts/coinscope-build-proxy.socket text eol=lf

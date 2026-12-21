@@ -58,6 +58,43 @@ public class QuantTradingService {
         return response;
     }
 
+    ObjectNode prepareResearchBacktest(QuantResearchBacktestRequest research) {
+        QuantBacktestRequest request = new QuantBacktestRequest(research.templateId(), research.instId(),
+                research.bar(), research.bars(), research.payload());
+        History history = loadHistory(request);
+        ObjectNode payload = historyPayload(request, history);
+        payload.putObject("dataRange").put("start", history.candles().getFirst().datetime())
+                .put("end", history.candles().getLast().datetime());
+        if (!history.warnings().isEmpty()) payload.put("dataWarning", String.join("；", history.warnings()));
+        return payload;
+    }
+
+    JsonNode executeFrozenBacktest(ObjectNode frozen) {
+        String template = frozen.path("templateId").asText();
+        String instId = frozen.path("instId").asText();
+        String bar = frozen.path("bar").asText();
+        JsonNode raw = client.researchBacktest(frozen);
+        if (raw == null || !raw.isObject()) {
+            throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "量化服务返回了无效回测结果。");
+        }
+        if (!template.equals(raw.path("templateId").asText())
+                || raw.has("instId") && !instId.equals(raw.path("instId").asText())
+                || raw.has("bar") && !bar.equals(raw.path("bar").asText())) {
+            throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "量化服务返回的回测身份与冻结输入不一致。");
+        }
+        ObjectNode response = raw.deepCopy();
+        response.put("dataSource", frozen.path("dataSource").asText("provided"))
+                .put("actualBars", frozen.path("actualBars").asInt(frozen.path("candles").size()))
+                .put("bar", bar);
+        if (response.path("dataRange").isMissingNode() || !response.path("dataRange").isObject()) {
+            response.set("dataRange", frozen.path("dataRange").deepCopy());
+        }
+        if (frozen.has("dataWarning") && !response.has("dataWarning")) {
+            response.set("dataWarning", frozen.get("dataWarning").deepCopy());
+        }
+        return response;
+    }
+
     ObjectNode prepareLiveHistory(QuantBacktestRequest request) {
         History history = loadHistory(request);
         long expected = Math.floorDiv(clock.millis(), request.intervalMillis()) * request.intervalMillis() - request.intervalMillis();
@@ -65,6 +102,28 @@ public class QuantTradingService {
             throw dataError("最近已收盘 K 线尚未同步，策略暂不能启动，请稍后重试。");
         }
         return historyPayload(request, history);
+    }
+
+    ObjectNode prepareClosedHistory(QuantBacktestRequest request, Instant closedAt) {
+        long interval = request.intervalMillis();
+        if (closedAt == null || Math.floorMod(closedAt.toEpochMilli(), interval) != 0) {
+            throw dataError("原收盘时间未对齐所选周期，无法冻结历史输入。");
+        }
+        Instant last = closedAt.minusMillis(interval);
+        long latestClosedStart = Math.floorDiv(clock.millis(), interval) * interval - interval;
+        if (last.toEpochMilli() > latestClosedStart) {
+            throw dataError("原收盘周期尚未结束，无法冻结历史输入。");
+        }
+        Instant first = last.minusMillis((long) (request.bars() - 1) * interval);
+        ObjectNode payload = request.payload().deepCopy();
+        payload.put("startAt", first.toString()).put("endAt", last.toString());
+        QuantBacktestRequest bounded = new QuantBacktestRequest(request.templateId(), request.instId(),
+                request.bar(), request.bars(), payload);
+        History history = loadHistory(bounded);
+        if (!timestamp(history.candles().getLast()).equals(last)) {
+            throw dataError("原收盘时间之前的 " + request.bar() + " K 线尚未同步，稍后按原截止时间重试。");
+        }
+        return historyPayload(bounded, history);
     }
 
     ObjectNode prepareRobustnessHistory(QuantBacktestRequest request) {
@@ -96,6 +155,46 @@ public class QuantTradingService {
             before = pageStart;
         }
         return List.copyOf(candles);
+    }
+
+    /** Metadata-only readiness probe; never returns or computes holdout OHLCV. */
+    DatasetCoverage coverage(String instId, String bar, long start, long end, String dataset) {
+        if (!QuantOutOfSampleSupport.DATASET.equals(dataset)) {
+            throw dataError("保留期数据集不受支持：" + dataset + "。");
+        }
+        long interval = QuantBacktestRequest.intervalMillis(bar);
+        if (start >= end || start % interval != 0 || end % interval != 0) {
+            throw new IllegalArgumentException("Expected an aligned candle window");
+        }
+        long required = (end - start) / interval;
+        long available = market.coverageWindow(instId, bar, start, end);
+        boolean complete = available == required;
+        return new DatasetCoverage(complete, required, available, complete ? "" :
+                "保留期数据未备齐：需要 " + required + " 根，已确认 " + available
+                        + " 根；没有打开或计算任何留出数据。");
+    }
+
+    DatasetWindow confirmedDatasetWindow(String instId, String bar, long start, long end,
+            String dataset) {
+        if (!QuantOutOfSampleSupport.DATASET.equals(dataset)) {
+            throw dataError("保留期数据集不受支持：" + dataset + "。");
+        }
+        long interval = QuantBacktestRequest.intervalMillis(bar);
+        if (start >= end || start % interval != 0 || end % interval != 0) {
+            throw new IllegalArgumentException("Expected an aligned candle window");
+        }
+        var candles = new ArrayDeque<Candle>();
+        for (long before = end; before > start; ) {
+            int needed = (int) Math.min(300, (before - start) / interval);
+            long pageStart = before - needed * interval;
+            List<Candle> page = windowPage(instId, bar, pageStart, before, needed, "database");
+            if (!matchesWindow(page, needed, pageStart, interval)) {
+                throw dataError(bar + " 保留期行情缺少已收盘 K 线，无法完成独立验证。");
+            }
+            for (Candle candle : page.reversed()) candles.addFirst(candle);
+            before = pageStart;
+        }
+        return new DatasetWindow(List.copyOf(candles), dataset);
     }
 
     private List<Candle> windowPage(String instId, String bar, long start, long end, int count, String source) {
@@ -151,7 +250,12 @@ public class QuantTradingService {
         long interval = request.intervalMillis();
         long closedBoundary = Math.floorDiv(clock.millis(), interval) * interval;
         long latestClosedStart = closedBoundary - interval;
-        Long before = null;
+        Instant explicitStart = optionalInstant(request.payload().get("startAt"));
+        Instant explicitEnd = optionalInstant(request.payload().get("endAt"));
+        if (explicitEnd != null && explicitEnd.toEpochMilli() > latestClosedStart) {
+            throw dataError("回测区间包含尚未收盘的 K 线，请把 endAt 调整到最近已收盘 K 线。");
+        }
+        Long before = explicitEnd == null ? null : explicitEnd.toEpochMilli() + interval;
         for (int pageIndex = 0; pageIndex < 12 && byTime.size() < request.bars(); pageIndex++) {
             int needed = Math.min(300, request.bars() - byTime.size());
             CandleHistoryPage page = readPage(request, before, "database");
@@ -185,11 +289,24 @@ public class QuantTradingService {
         if (!continuous(selected, interval)) {
             throw dataError("历史 K 线存在时间缺口，无法执行连续回测。请更换周期或稍后重试。");
         }
-        if (timestamp(selected.getLast()).toEpochMilli() < latestClosedStart) {
+        if (explicitStart != null && (timestamp(selected.getFirst()).toEpochMilli() != explicitStart.toEpochMilli()
+                || timestamp(selected.getLast()).toEpochMilli() != explicitEnd.toEpochMilli())) {
+            throw dataError("已收盘行情未完整覆盖所选起止时间，无法固定本次回测输入。");
+        }
+        if (explicitStart == null && timestamp(selected.getLast()).toEpochMilli() < latestClosedStart) {
             warnings.add("最近已收盘 K 线尚未同步，回测范围截至 " + selected.getLast().datetime());
         }
         String source = sources.size() > 1 ? "mixed" : sources.contains("api") ? "api" : "database";
         return new History(selected, source, List.copyOf(warnings));
+    }
+
+    private static Instant optionalInstant(JsonNode node) {
+        if (node == null || node.isNull()) return null;
+        try {
+            return Instant.parse(node.asText());
+        } catch (RuntimeException exception) {
+            throw dataError("回测区间时间格式无效，无法回测。");
+        }
     }
 
     private CandleHistoryPage readPage(QuantBacktestRequest request, Long before, String source) {
@@ -254,4 +371,6 @@ public class QuantTradingService {
     }
 
     private record History(List<Candle> candles, String source, List<String> warnings) { }
+    public record DatasetCoverage(boolean complete, long requiredBars, long availableBars, String reason) { }
+    public record DatasetWindow(List<Candle> candles, String dataset) { }
 }

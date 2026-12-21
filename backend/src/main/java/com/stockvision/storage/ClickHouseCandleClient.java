@@ -14,8 +14,10 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.stream.Collectors;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -87,6 +89,20 @@ public class ClickHouseCandleClient {
         return decode(execute("SELECT " + StoredCandle.COLUMNS + " FROM market_candle_history FINAL WHERE "
                 + "(instrument_id,interval_id,price_basis,open_time) IN (" + keys + ") FORMAT JSONEachRow"))
                 .stream().collect(Collectors.toMap(StoredCandle::key, row -> row));
+    }
+    public Set<Long> confirmedTimes(long instrumentId, int intervalId, long start, long end) {
+        String query = "SELECT DISTINCT open_time FROM market_candle_history FINAL WHERE instrument_id=" + instrumentId
+                + " AND interval_id=" + intervalId + " AND price_basis=0 AND state=2"
+                + " AND open_time>=" + start + " AND open_time<" + end + " FORMAT JSONEachRow";
+        var result = new HashSet<Long>();
+        try {
+            for (String line : execute(query).split("\n")) {
+                if (!line.isBlank()) result.add(mapper.readTree(line).path("open_time").asLong());
+            }
+        } catch (IOException exception) {
+            throw new IllegalStateException("Cannot decode archive coverage response", exception);
+        }
+        return result;
     }
     public long count() { return Long.parseLong(execute("SELECT count() FROM market_candle_history FINAL").trim()); }
     public void ping() { execute("SELECT 1"); }

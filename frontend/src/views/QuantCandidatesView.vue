@@ -3,16 +3,19 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import BtcBreakoutEvents from '../components/BtcBreakoutEvents.vue'
 import BtcMonthlyReview from '../components/BtcMonthlyReview.vue'
-import QuantFactorScan from '../components/QuantFactorScan.vue'
+import FusionExperiment from '../components/LegacyFusionExperiment.vue'
+import StrategyCompetitionPanel from '../components/StrategyCompetitionPanel.vue'
 import { useMarketStore } from '../stores/market'
 import { useWatchlistPerpetuals } from '../composables/useWatchlistPerpetuals'
 import { allowedQuantBars, quantBars, quantTemplateParametersValidation, quantTemplateRetired } from '../utils/quantBacktest'
-import { quantSelectionQuery, readQuantSelection } from '../utils/quantSelection'
+import { executionLink, readQuantSelection } from '../utils/quantSelection'
 import { getCurrentUser } from '../utils/authSession'
 import api from '../utils/api'
 
+defineProps({ visible: { type: Boolean, default: true } })
 const route = useRoute()
-const seed = readQuantSelection(route.query)
+const seed = readQuantSelection(route.query) || (route.query.fusion==='btc'
+  ? {instId:'BTC-USDT-SWAP',bar:'4H',parameters:{}} : null)
 const user = computed(() => getCurrentUser())
 const { options, status, unavailable, retry } = useWatchlistPerpetuals(useMarketStore())
 const templates = ref([])
@@ -41,6 +44,7 @@ const available = computed(() => templates.value.filter(item => allowedQuantBars
 const retiredPreset = computed(() => seed?.instId === form.instId && seed.bar === form.bar
   && quantTemplateRetired(templates.value.find(item => item.id === seed.templateId), form.instId, form.bar))
 const selected = computed(() => available.value.filter(item => checked.value.includes(item.id)))
+const competitionCandidates = computed(() => selected.value.map(item => ({ id: item.id, name: item.name })))
 const hasDoubleMa = computed(() => selected.value.some(item => item.id === 'double-ma'))
 const minimumBars = computed(() => Math.max(300, ...selected.value.map(item =>
   Math.max(item.minimumBars?.[form.bar] || 300, (item.warmupBars?.[form.bar] || 0) + 300))))
@@ -65,6 +69,9 @@ const delta = computed(() => Number.isFinite(control.value?.stressNetPnl) && Num
   ? experiment.value.stressNetPnl - control.value.stressNetPnl : null)
 const labels = { database: '项目历史库', api: '项目行情接口', mixed: '项目历史库与行情接口' }
 const barsPerDay = { '15m': 96, '1H': 24, '4H': 6 }
+watch([minimumBars, maximumBars,()=>selected.value.length], ([min,max])=>{
+  if(selected.value.length && min<=max)form.bars=Math.min(max,Math.max(min,form.bars))
+})
 let active, catalogRequest
 
 function clearReport() {
@@ -165,10 +172,10 @@ function download() {
   link.click()
   setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
-function tradeLink(row, name) {
-  return { name, hash: '#strategy-setup', query: quantSelectionQuery({
+function demoLink(row) {
+  return executionLink({
     templateId: row.templateId, instId: report.value.instId, bar: report.value.bar, parameters: row.parameters,
-  }) }
+  })
 }
 function reviewFactor(instId, bar) {
   form.instId = instId
@@ -176,34 +183,25 @@ function reviewFactor(instId, bar) {
   reviewForm.value?.scrollIntoView({ block: 'start' })
   reviewForm.value?.querySelector('select')?.focus({ preventScroll: true })
 }
-const realEligible = row => user.value?.canTrade
-  && available.value.some(item => item.id === row.templateId && !item.paperOnly)
+defineExpose({ reviewFactor })
 onMounted(loadCatalog)
 onBeforeUnmount(() => { catalogRequest?.abort(); clearReport() })
 </script>
 
 <template>
-  <section class="real-quant" aria-labelledby="real-quant-title">
-    <header class="real-quant-heading">
-      <div><h1 id="real-quant-title">候选策略</h1><p>用项目当前的策略、合约规格和已收盘行情进行同批复测。</p></div>
-      <div class="real-heading-actions">
-        <RouterLink class="outline-action" :to="{ name: 'quant-strategies' }">模拟盘量化</RouterLink>
-        <RouterLink v-if="user?.canTrade" class="outline-action" :to="{ name: 'quant-real' }">实盘量化</RouterLink>
-      </div>
-    </header>
+  <section class="real-quant" aria-label="候选策略复测">
+    <FusionExperiment v-if="visible" id="btc-fusion" compact :candidate="report" @settings="reviewForm?.scrollIntoView({block:'start'})" />
+    <RouterLink class="outline-action" :to="{name:'quant-research',query:{...route.query,tab:'factors'},hash:'#factor-scan-title'}">自选因子扫描 →</RouterLink>
+    <BtcBreakoutEvents v-if="visible" id="btc-breakout-events" />
+    <BtcMonthlyReview v-if="visible" id="btc-monthly-review" :operator="user?.canTrade === true" />
 
-    <QuantFactorScan :options="options" :status="status" :unavailable="unavailable" @retry="retry" @review="reviewFactor" />
-
-    <BtcBreakoutEvents id="btc-breakout-events" />
-    <BtcMonthlyReview id="btc-monthly-review" :operator="user?.canTrade === true" />
-
-    <form ref="reviewForm" class="panel candidate-result candidate-baseline" @submit.prevent="run">
+    <form id="candidate-settings" ref="reviewForm" class="panel candidate-result candidate-baseline" @submit.prevent="run">
       <h2>复测设置</h2>
       <p v-if="retiredPreset" role="status">该策略已从 BTC 永续 4 小时候选列表下架。</p>
       <div class="candidate-fields">
         <label>合约<select v-model="form.instId"><option disabled value="">选择自选永续合约</option><option v-for="item in candidateOptions" :key="item.instId" :value="item.instId">{{ item.label }}</option></select></label>
         <label>周期<select v-model="form.bar" aria-label="周期"><option v-for="bar in quantBars" :key="bar.value" :value="bar.value">{{ bar.label }}</option></select></label>
-        <label>K 线根数（含预热）<input v-model.number="form.bars" type="number" :min="minimumBars" :max="maximumBars" required /></label>
+      <label>K 线根数（{{minimumBars}}–{{maximumBars}}，含预热）<input v-model.number="form.bars" type="number" :min="minimumBars" :max="maximumBars" required /></label>
         <label>每单位合约张数<input v-model.number="form.unitVolume" type="number" :min="instrument?.minSz" max="100" :step="instrument?.lotSz || 'any'" required /></label>
         <label>回放资金（USDT）<input v-model.number="form.capital" type="number" min="10000" max="100000000" step="any" required /></label>
         <label>单边手续费（%）<input v-model.number="form.ratePercent" type="number" min="0.0001" max="1" step="any" required /></label>
@@ -242,7 +240,9 @@ onBeforeUnmount(() => { catalogRequest?.abort(); clearReport() })
     </form>
 
     <section v-if="report" class="panel candidate-result candidate-baseline" aria-labelledby="candidate-report-title">
-      <div class="real-strategy-heading"><h2 id="candidate-report-title">本次复测</h2><button class="outline-action" @click="download">下载报告</button></div>
+      <div class="real-strategy-heading"><h2 id="candidate-report-title">本次复测</h2>
+        <a v-if="report.instId==='BTC-USDT-SWAP'&&report.bar==='4H'" class="outline-action" href="#btc-fusion">查看融合对照</a>
+        <button class="outline-action" @click="download">下载报告</button></div>
       <p>{{ report.instId }} · {{ report.bar }} · {{ labels[report.dataSource] || report.dataSource }}。{{ date.format(new Date(report.start)) }} 至 {{ date.format(new Date(report.end)) }}（北京时间，末根开盘时间）。{{ report.bars }} 根中前 {{ report.warmupBars }} 根用于统一预热。</p>
       <p>压力成本为单边 {{ amount.format(report.costBps * 2).replace(/^\+/, '') }} bps。<template v-if="report.includesFunding">资金费以 {{ report.fundingEvents }} 次历史结算费率、所在 K 线开盘价与此前持仓估算。</template><template v-else>本次口径为仅交易成本。</template>净收益采用两种 Maker 回放路径的较低值。</p>
       <p v-if="report.dataWarning" role="status">{{ report.dataWarning }}</p>
@@ -262,8 +262,8 @@ onBeforeUnmount(() => { catalogRequest?.abort(); clearReport() })
                 <td>
                   <details class="real-raw"><summary>分段结果</summary><p v-for="segment in item.segments" :key="segment.start">{{ date.format(new Date(segment.start)) }} 至 {{ date.format(new Date(segment.end)) }} · {{ amount.format(segment.stressNetPnl) }} USDT · 平仓 {{ segment.closedTradeCount }} 笔</p><p v-for="reason in item.assessment.reasons" :key="reason">{{ reason }}</p></details>
                   <div v-if="item.id !== 'breakout-filter'" class="candidate-transfer">
-                    <RouterLink v-if="user?.canTrade || user?.canTradeDemo" :to="tradeLink(item, 'quant-strategies')">填入模拟盘</RouterLink>
-                    <RouterLink v-if="realEligible(item)" :to="tradeLink(item, 'quant-real')">填入实盘</RouterLink>
+                    <RouterLink v-if="(user?.canTrade || user?.canTradeDemo) && demoLink(item)" :to="demoLink(item)">配置模拟自动交易</RouterLink>
+                    <span v-if="item.assessment?.status!=='NO_FAILURE_DETECTED'">复测证据不足或表现脆弱，仅作模拟观察</span>
                   </div>
                 </td>
               </template>
@@ -272,7 +272,17 @@ onBeforeUnmount(() => { catalogRequest?.abort(); clearReport() })
         </table>
       </div>
     </section>
+
+    <StrategyCompetitionPanel
+      :base-payload="ready ? payload : null"
+      :candidates="competitionCandidates"
+      :ready="ready"
+    />
   </section>
 </template>
 
 <style scoped src="./QuantRealView.css"></style>
+<style scoped>
+.real-quant{max-width:none}
+#candidate-settings,#btc-fusion{scroll-margin-top:84px}
+</style>

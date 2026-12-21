@@ -1,0 +1,60 @@
+# V12 items 20A/20B independent dependency lock for research API and worker.
+#
+# The numerical and vn.py runtime packages mirror quant/requirements.txt so the
+# new service computes the same values as the existing quant:8091 research
+# endpoint. FastAPI, Pydantic, Uvicorn and their transitive packages are pinned
+# here instead of reusing the legacy service environment.
+#
+# Target: CPython 3.13 (quant/Dockerfile.research-v12). Install with:
+#   pip install --no-cache-dir -r quant/research_v12/requirements.txt
+
+# HTTP surface
+fastapi==0.138.0
+pydantic==2.13.4
+uvicorn==0.49.0
+
+# Research computation and vn.py runtime dependencies
+numpy==2.5.3
+pandas==3.0.6
+TA-Lib==0.8.1
+plotly==7.1.0
+tqdm==4.70.1
+deap==1.4.4
+tzlocal==5.4.4
+loguru==0.7.3
+requests==2.34.2
+pyzmq==27.2.0
+qrcode==8.2
+pillow==12.3.0
+
+# Transitive pins of the packages above
+annotated-doc==0.0.7
+annotated-types==0.8.0
+anyio==4.16.0
+certifi==2026.11.20
+cffi==2.1.1
+charset-normalizer==3.5.3
+click==8.5.1
+colorama==0.4.6
+h11==0.16.0
+httpcore==1.0.9
+idna==3.22
+moocore==0.3.2
+narwhals==2.31.0
+packaging==26.4
+platformdirs==4.16.0
+pycparser==3.12
+pydantic_core==2.46.4
+python-dateutil==4.0.0
+starlette==1.10.0
+typing_extensions==4.16.0
+typing-inspection==0.4.5
+tzdata==2026.6
+urllib3==2.8.1
+
+# Test client only; kept in the lock so local and image checks agree.
+httpx==0.28.1
+
+# Dedicated research-job database only; no trading datasource is configured.
+PyMySQL==1.2.4
+cryptography==47.0.0

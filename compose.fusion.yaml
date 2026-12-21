@@ -1,0 +1,36 @@
+services:
+  fusion:
+    build:
+      context: .
+      dockerfile: quant/fusion.Dockerfile
+    init: true
+    restart: unless-stopped
+    cpus: 2.0
+    mem_limit: 2g
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    environment:
+      OKX_HTTP_PROXY: ${OKX_HTTP_PROXY:-}
+    tmpfs:
+      - /tmp:rw,nosuid,size=256m,mode=1777
+    healthcheck:
+      test: ["CMD", "python", "-m", "fusion_health"]
+      interval: 2m
+      timeout: 10s
+      retries: 2
+      start_period: 20m
+    volumes:
+      - fusion-reports:/reports
+    logging:
+      driver: json-file
+      options:
+        max-size: 5m
+        max-file: "2"
+  backend:
+    environment:
+      FUSION_REPORT_PATH: /reports/fusion/report.json
+    volumes:
+      - fusion-reports:/reports:ro
+volumes:
+  fusion-reports:

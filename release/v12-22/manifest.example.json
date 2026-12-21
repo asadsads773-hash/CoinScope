@@ -1,0 +1,141 @@
+{
+  "schemaVersion": 1,
+  "releaseId": "v12-22-price-behavior-20261218",
+  "task": "22",
+  "status": "CANDIDATE_NOT_DEPLOYABLE",
+  "createdAt": null,
+  "platform": "linux/amd64",
+  "target": {
+    "composeProject": "coinscope-v12-22-isolated",
+    "backendService": "backend",
+    "backendPort": 18082,
+    "frontendService": "frontend",
+    "frontendPort": 15175,
+    "loopbackOnly": true
+  },
+  "change": {
+    "affectedServices": ["backend", "frontend"],
+    "migrations": ["V12_22__price_behavior_research.sql"],
+    "restartTradingCore": false,
+    "backendRestartRequired": true,
+    "tradingImpact": "Research-only price behavior evaluation. The new backend routes read the existing 07/08 market_structure_observation records and closed market bars, persist evaluation samples, and never receive trading credentials, call private exchange endpoints, or place, cancel, close or leverage orders. The backend image is replaced, so active demo/real sessions, positions and pending orders must be verified zero before apply.",
+    "rollbackStrategy": "Set COINSCOPE_PRICE_BEHAVIOR_READ_ENABLED, COINSCOPE_PRICE_BEHAVIOR_RUN_ENABLED and COINSCOPE_PRICE_BEHAVIOR_SCHEDULE_ENABLED to false, disable the PRICE_BEHAVIOR type, restore the previous backend and frontend images, keep all six price_behavior tables and rows, and do not delete data volumes. The original /api/crypto/opportunities route and quant:8091 remain unchanged."
+  },
+  "source": {
+    "gitDirty": true,
+    "gitHead": null,
+    "buildInputDigest": null,
+    "buildInputs": {}
+  },
+  "compatibility": {
+    "taskType": "PRICE_BEHAVIOR",
+    "algorithmVersion": "price-behavior-v1",
+    "javaEndpoints": [
+      "/api/quant/research/price-behavior/status",
+      "/api/quant/research/price-behavior/summary",
+      "/api/quant/research/price-behavior/observations",
+      "/api/quant/research/price-behavior/observations/{id}",
+      "/api/quant/research/price-behavior/tasks",
+      "/api/quant/research/price-behavior/tasks/{id}",
+      "/api/quant/research/price-behavior/tasks/{id}/events",
+      "/api/quant/research/price-behavior/types",
+      "/api/quant/research/price-behavior/types/PRICE_BEHAVIOR/enable",
+      "/api/quant/research/price-behavior/types/PRICE_BEHAVIOR/disable"
+    ],
+    "upstream": {
+      "opportunityTable": "market_structure_observation",
+      "zoneVersion": "zones-v1",
+      "preservesQuant8091": true,
+      "preservesLiveRoutes": true
+    },
+    "featureFlags": {
+      "COINSCOPE_PRICE_BEHAVIOR_READ_ENABLED": false,
+      "COINSCOPE_PRICE_BEHAVIOR_RUN_ENABLED": false,
+      "COINSCOPE_PRICE_BEHAVIOR_SCHEDULE_ENABLED": false,
+      "COINSCOPE_PRICE_BEHAVIOR_FORWARD_BARS": 6,
+      "COINSCOPE_PRICE_BEHAVIOR_MAX_OBSERVATIONS": 200,
+      "COINSCOPE_PRICE_BEHAVIOR_MAX_RANGE_DAYS": 31,
+      "COINSCOPE_PRICE_BEHAVIOR_LEASE_MS": 120000,
+      "COINSCOPE_PRICE_BEHAVIOR_MAX_ATTEMPTS": 3
+    },
+    "evidence": null
+  },
+  "images": {
+    "backend": {
+      "service": "backend",
+      "reference": "coinscope-backend:v12-22-20261218",
+      "imageId": null,
+      "digest": null,
+      "platform": "linux/amd64",
+      "archive": null,
+      "archiveSha256": null
+    },
+    "backendRollback": {
+      "service": "backend",
+      "reference": "coinscope-backend:v12-20-20261218",
+      "imageId": null,
+      "digest": null,
+      "platform": "linux/amd64",
+      "archive": null,
+      "archiveSha256": null
+    },
+    "frontend": {
+      "service": "frontend",
+      "reference": "coinscope-frontend:v12-22-20261218",
+      "imageId": null,
+      "digest": null,
+      "platform": "linux/amd64",
+      "archive": null,
+      "archiveSha256": null,
+      "serverCommand": ["node", "server.mjs"]
+    },
+    "frontendRollback": {
+      "service": "frontend",
+      "reference": "coinscope-frontend:v12-20-20261218",
+      "imageId": null,
+      "digest": null,
+      "platform": "linux/amd64",
+      "archive": null,
+      "archiveSha256": null,
+      "serverCommand": ["node", "server.mjs"]
+    }
+  },
+  "artifacts": {
+    "files": {},
+    "buildContext": null
+  },
+  "migrations": [
+    {
+      "id": "V12_22__price_behavior_research.sql",
+      "file": "migrations/V12_22__price_behavior_research.sql",
+      "sha256": null,
+      "appliedAt": null,
+      "statement": "CREATE TABLE IF NOT EXISTS price_behavior_task, price_behavior_task_event, price_behavior_type_setting, price_behavior_observation, price_behavior_observation_revision, price_behavior_task_sample"
+    }
+  ],
+  "verification": {
+    "backendTargetedTests": null,
+    "backendFullPackage": null,
+    "frontendTypecheck": null,
+    "frontendUnitTests": null,
+    "frontendBuild": null,
+    "browserTests": null,
+    "migrationDdlRehearsal": null,
+    "dockerAvailable": null,
+    "isolatedDeploy": null,
+    "rollbackRehearsal": null,
+    "reUpgradeRehearsal": null,
+    "deployable": false,
+    "recordedAt": null,
+    "notes": null
+  },
+  "previousRelease": {
+    "releaseId": null,
+    "manifestSha256": null
+  },
+  "_fieldGuide": [
+    "Replace every null with a measured value. Never invent image digests, checksums or test results.",
+    "status may change to DEPLOYABLE only after the isolated install/upgrade, persistence check, rollback and re-upgrade evidence all exist.",
+    "compatibility.evidence must record the observed response fields of the isolated rehearsal."
+  ]
+}

@@ -36,7 +36,11 @@ def public_fetch(proxy=None):
     return fetch
 
 
-def collect_history(fetch, path, first, end, stamp_of, accept, **params):
+def collect_history(fetch, path, first, end, stamp_of, accept, *, cached=(), **params):
+    # Reuse a prefix only after a fresh page confirms the overlap. A revised
+    # observation forces normal pagination all the way to the window start.
+    prefix = {stamp_of(row): row for row in cached if first <= stamp_of(row) < end}
+    anchor = max(prefix, default=None)
     rows = {}
     cursor = end
     for _ in range(12):
@@ -47,27 +51,40 @@ def collect_history(fetch, path, first, end, stamp_of, accept, **params):
         for row in page:
             stamp = stamp_of(row)
             if first <= stamp < end and accept(row):
+                if stamp in rows and rows[stamp] != row:
+                    raise ValueError(f'Conflicting observations at {stamp}: {path}')
                 rows[stamp] = row
+        if anchor is not None and oldest <= anchor:
+            overlap = {stamp: row for stamp, row in prefix.items() if stamp >= oldest}
+            if overlap == {stamp: row for stamp, row in rows.items() if stamp <= anchor}:
+                rows.update(prefix)
+                break
+            anchor = None
         if oldest <= first:
             break
         cursor = oldest
     return [rows[key] for key in sorted(rows)]
 
 
-def capture(fetch, end=None):
-    now = int(fetch('public/time')[0]['ts'])
+def capture(fetch, end=None, *, previous=None, now=None):
+    if now is None:
+        now = int(fetch('public/time')[0]['ts'])
     latest = now // STEP * STEP
     end = latest if end is None else end
     if end > latest or end % STEP:
         raise ValueError('The snapshot end must be a closed 4H boundary')
     start = end - 3 * WINDOW * STEP
     (instrument,) = fetch('public/instruments', instType='SWAP', instId=SYMBOL)
+    cached = previous or {}
     candles = collect_history(fetch, 'market/history-candles', start - WARM_RESERVE * STEP, end,
-                              lambda row: int(row[0]), lambda row: row[8] == '1', bar=BAR)
+                              lambda row: int(row[0]), lambda row: row[8] == '1',
+                              cached=cached.get('candles', ()), bar=BAR)
     marks = collect_history(fetch, 'market/history-mark-price-candles', start, end,
-                            lambda row: int(row[0]), lambda row: row[5] == '1', bar=BAR)
+                            lambda row: int(row[0]), lambda row: row[5] == '1',
+                            cached=cached.get('markCandles', ()), bar=BAR)
     funding = collect_history(fetch, 'public/funding-rate-history', start, end,
-                              lambda row: int(row['fundingTime']), lambda row: row['instId'] == SYMBOL)
+                              lambda row: int(row['fundingTime']), lambda row: row['instId'] == SYMBOL,
+                              cached=cached.get('funding', ()))
     snapshot = {'start': start, 'end': end, 'asOf': now, 'instrument': instrument,
                 'candles': candles, 'markCandles': marks, 'funding': funding}
     validate_snapshot(snapshot)

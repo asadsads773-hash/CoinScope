@@ -31,11 +31,11 @@ const drawdown = value => robustnessPercent(Math.abs(value))
 <template>
   <section class="panel quant-robustness" aria-label="策略稳健性验证" :aria-busy="loading">
     <button class="robustness-toggle" type="button" :aria-expanded="open" aria-controls="quant-robustness-body" @click="open = !open">
-      <span class="robustness-heading"><AppIcon name="chart" /><span><strong>策略稳健性验证</strong><small>时间分段 · 双倍交易成本</small></span></span>
+      <span class="robustness-heading"><AppIcon name="chart" /><span><strong>普通时间分段测试</strong><small>固定参数诊断 · 非独立样本外</small></span></span>
       <span class="robustness-toggle-end"><span v-if="data" :class="['robustness-status', `assessment-${data.assessment.status.toLowerCase()}`]">{{ assessmentLabel }}</span><AppIcon :name="open ? 'arrowUp' : 'arrowDown'" /></span>
     </button>
     <div v-if="open" id="quant-robustness-body" class="robustness-body">
-      <p class="robustness-method">使用最近已收盘 K 线，以当前固定参数检查全区间和连续三个时间段。各段独立从空仓开始，只用此前 K 线预热。</p>
+      <p class="robustness-method">使用最近已收盘 K 线，以当前固定参数检查全区间和连续三个时间段。各段独立从空仓开始，只用此前 K 线预热；这里不是先锁定后查看的独立样本外验证。</p>
       <p class="robustness-selection"><strong>{{ template?.name || '等待策略模板' }}</strong><span>{{ form.instId }} · {{ form.bar }}</span></p>
       <div class="robustness-cost-inputs">
         <label><span>验证每单位数量 <small>张</small></span><input v-model="unitVolume" aria-label="验证每单位合约张数" type="number" :min="instrument?.minSz" max="100" :step="instrument?.lotSz || 'any'" /></label>
@@ -60,7 +60,7 @@ const drawdown = value => robustnessPercent(Math.abs(value))
         <p v-if="data.dataWarning" class="robustness-data-warning" role="status">{{ data.dataWarning }}</p>
         <ul v-if="data.warnings.length" class="robustness-warnings"><li v-for="warning in data.warnings" :key="warning">{{ warning }}</li></ul>
       </template>
-      <p class="robustness-boundary">固定参数的时间分段不等于独立样本外验证；反复依据结果调参会引入选择偏差。结果未计历史资金费率和强平，不能证明未来盈利。</p>
+      <p class="robustness-boundary">普通三段测试不能替代独立样本外验证。需要先锁定训练、滚动验证、间隔和未查看的最终保留期时，请前往“量化研究 → 样本外验证”。反复查看同一保留窗口不会生成新的独立样本；结果未计历史资金费率和强平，不能证明未来盈利。</p>
     </div>
   </section>
 </template>

@@ -74,11 +74,10 @@ public class Jin10Properties {
     }
 
     public static class Gateway {
-        /** 首选网关地址，支持 wss:// 与 ws://。 */
+        /** 首选网关地址，必须使用 wss://。 */
         private String url = "wss://tm-qtg.jiaoyixia.com:7201";
-        /** 首选通道连不上时依次尝试的备用地址（官方明文网关 IP）。 */
-        private List<String> fallbackUrls = new ArrayList<>(List.of(
-                "ws://118.31.104.116:7201", "ws://121.199.1.228:7201"));
+        /** 首选通道连不上时依次尝试的备用地址，必须使用 wss://。 */
+        private List<String> fallbackUrls = new ArrayList<>();
         /** 直接指定网关密钥；留空则走游客注册登录自动获取。 */
         private String key = "";
         /** 使用既有密钥时对应的游客 ID / 用户 ID，网关鉴权需要。 */

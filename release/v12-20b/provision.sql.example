@@ -1,0 +1,37 @@
+-- V12 item 20B dedicated research database provisioning template.
+-- Replace every <...> value on the protected host before execution. Never
+-- grant these research identities privileges on the trading database.
+
+CREATE DATABASE IF NOT EXISTS coinscope_research
+  CHARACTER SET utf8mb4 COLLATE utf8mb4_bin;
+
+CREATE USER '<migration_user>'@'<research_host_pattern>'
+  IDENTIFIED BY '<migration_password>';
+CREATE USER '<api_user>'@'<research_host_pattern>'
+  IDENTIFIED BY '<api_password>';
+CREATE USER '<worker_user>'@'<research_host_pattern>'
+  IDENTIFIED BY '<worker_password>';
+
+-- Migration identity: DDL and migration ledger only in the research schema.
+GRANT ALL PRIVILEGES ON coinscope_research.* TO '<migration_user>'@'<research_host_pattern>';
+
+-- API identity: enqueue/query/cancel in the research schema, no DELETE/DDL.
+GRANT SELECT, INSERT ON coinscope_research.research_inputs TO '<api_user>'@'<research_host_pattern>';
+GRANT SELECT, INSERT, UPDATE ON coinscope_research.research_jobs TO '<api_user>'@'<research_host_pattern>';
+GRANT SELECT, INSERT ON coinscope_research.research_events TO '<api_user>'@'<research_host_pattern>';
+GRANT SELECT, INSERT ON coinscope_research.research_results TO '<api_user>'@'<research_host_pattern>';
+GRANT SELECT, UPDATE ON coinscope_research.research_worker_lanes TO '<api_user>'@'<research_host_pattern>';
+GRANT SELECT ON coinscope_research.research_workers TO '<api_user>'@'<research_host_pattern>';
+GRANT SELECT ON coinscope_research.schema_migrations TO '<api_user>'@'<research_host_pattern>';
+
+-- Worker identity: claim/lease/checkpoint/result writes, no DELETE/DDL.
+GRANT SELECT ON coinscope_research.research_inputs TO '<worker_user>'@'<research_host_pattern>';
+GRANT SELECT, UPDATE ON coinscope_research.research_jobs TO '<worker_user>'@'<research_host_pattern>';
+GRANT SELECT, INSERT ON coinscope_research.research_events TO '<worker_user>'@'<research_host_pattern>';
+GRANT SELECT, INSERT ON coinscope_research.research_results TO '<worker_user>'@'<research_host_pattern>';
+GRANT SELECT, INSERT ON coinscope_research.research_checkpoints TO '<worker_user>'@'<research_host_pattern>';
+GRANT SELECT, UPDATE ON coinscope_research.research_worker_lanes TO '<worker_user>'@'<research_host_pattern>';
+GRANT SELECT, INSERT, UPDATE ON coinscope_research.research_workers TO '<worker_user>'@'<research_host_pattern>';
+GRANT SELECT ON coinscope_research.schema_migrations TO '<worker_user>'@'<research_host_pattern>';
+
+FLUSH PRIVILEGES;

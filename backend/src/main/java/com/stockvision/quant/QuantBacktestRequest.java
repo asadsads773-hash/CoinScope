@@ -156,6 +156,10 @@ record QuantBacktestRequest(String templateId, String instId, String bar, int ba
     }
 
     static QuantBacktestRequest parse(JsonNode input, ObjectMapper mapper) {
+        return parse(input, mapper, new BigDecimal("10000"));
+    }
+
+    static QuantBacktestRequest parse(JsonNode input, ObjectMapper mapper, BigDecimal minCapital) {
         if (input == null || !input.isObject()) throw invalid("回测请求必须是 JSON 对象。");
         input.fieldNames().forEachRemaining(name -> {
             if (!FIELDS.contains(name)) throw invalid("不支持的回测字段：" + name + "。");
@@ -181,7 +185,8 @@ record QuantBacktestRequest(String templateId, String instId, String bar, int ba
         if (bars < minimumBars) throw invalid("所选模板的 " + bar + " 回测至少需要 " + minimumBars + " 根 K 线用于预热。");
         var payload = mapper.createObjectNode().put("templateId", template).put("instId", symbol)
                 .put("bar", bar).put("bars", bars);
-        number(input, payload, "capital", "100000", "10000", "100000000");
+        number(input, payload, "capital", "100000",
+                minCapital.stripTrailingZeros().toPlainString(), "100000000");
         number(input, payload, "rate", "0.001", "0", "0.01");
         number(input, payload, "slippage", "0", "0", "100000");
         number(input, payload, "size", "1", "0.000001", "100");

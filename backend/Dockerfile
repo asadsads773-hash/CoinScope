@@ -6,7 +6,8 @@ RUN --mount=type=cache,target=/root/.m2 mvn -B -ntp -f backend/pom.xml -DskipTes
 
 FROM eclipse-temurin:21-jre
 WORKDIR /app
-RUN groupadd --gid 10001 app && useradd --uid 10001 --gid app --create-home app
+RUN groupadd --gid 10001 app && useradd --uid 10001 --gid app --create-home app \
+    && install -d -m 700 -o app -g app /app/okx-settings
 COPY --from=build --chown=app:app /workspace/backend/target/coinscope-api-0.0.1-SNAPSHOT.jar app.jar
 USER app
 EXPOSE 8080

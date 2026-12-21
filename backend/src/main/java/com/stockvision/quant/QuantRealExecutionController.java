@@ -28,6 +28,11 @@ public class QuantRealExecutionController {
         this.mapper = mapper;
     }
 
+    @GetMapping(value = "/state", params = "view=summary")
+    public java.util.List<QuantLiveModels.SessionSummary> summaries(@RequestHeader("X-Paper-Account") String accountId) {
+        return execution.summaries(accountId);
+    }
+
     @GetMapping("/state")
     public QuantLiveModels.State state(@RequestHeader("X-Paper-Account") String accountId) {
         return execution.state(accountId);
@@ -64,13 +69,15 @@ public class QuantRealExecutionController {
         return execution.stop(accountId, sessionId);
     }
 
+    @PostMapping("/sessions/close-batch")
+    public JsonNode closeBatch(@RequestHeader("X-Paper-Account") String accountId, @RequestBody JsonNode input) {
+        return execution.closeBatch(accountId, input);
+    }
+
     @PostMapping("/sessions/{sessionId}/stop-and-close")
-    public QuantLiveModels.SessionData stopAndClose(@RequestHeader("X-Paper-Account") String accountId,
+    public JsonNode stopAndClose(@RequestHeader("X-Paper-Account") String accountId,
             @PathVariable String sessionId, @RequestBody JsonNode input) {
-        if (input == null || !input.path("confirmReal").isBoolean() || !input.path("confirmReal").asBoolean()) {
-            throw bad("请确认停止实盘策略并平仓。");
-        }
-        return execution.stopAndClose(accountId, sessionId);
+        return execution.stopAndClose(accountId, sessionId, input);
     }
 
     @PostMapping("/reconciliation/{instId}/confirm-flat")

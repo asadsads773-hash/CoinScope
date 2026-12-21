@@ -1,6 +1,9 @@
 .env
 .env.*
 !.env.example
+!.env.research.example
+!.env.research-v12.example
+/research-data/
 **/node_modules/
 **/dist/
 **/target/
@@ -11,4 +14,6 @@
 output/
 .playwright-cli/
 **/__pycache__/
-ml-service/models/
+
+/state/ai-review/
+/state/ai-secrets/

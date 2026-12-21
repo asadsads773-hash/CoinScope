@@ -51,6 +51,8 @@ services:
     image: real-time-quotes-quant:strategy-candidate
     restart: unless-stopped
     logging: *research-bounded-logging
+    environment:
+      QUANT_SERVICE_TOKEN: ${QUANT_SERVICE_TOKEN:?Set QUANT_SERVICE_TOKEN in .env}
     networks: [market-research]
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8091/health', timeout=3).read()"]
@@ -77,11 +79,11 @@ services:
       AUTH_BOOTSTRAP_USERNAME: ${AUTH_BOOTSTRAP_USERNAME:-}
       AUTH_BOOTSTRAP_PASSWORD: ${AUTH_BOOTSTRAP_PASSWORD:-}
       AUTH_GUEST_PASSWORD: ${AUTH_GUEST_PASSWORD:-}
-      AUTH_COOKIE_SECURE: ${AUTH_COOKIE_SECURE:-false}
+      AUTH_COOKIE_SECURE: ${AUTH_COOKIE_SECURE:?Set AUTH_COOKIE_SECURE in .env}
       # Share users and Cookie sessions with the trading API; research data stays separate.
       AUTH_DATASOURCE_URL: ${AUTH_DATASOURCE_URL:-jdbc:mysql://mysql:3306/${MYSQL_DATABASE:-stockvision}?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC}
       AUTH_DATASOURCE_USERNAME: ${AUTH_DATASOURCE_USERNAME:-${MYSQL_USER:-stockvision}}
-      AUTH_DATASOURCE_PASSWORD: ${AUTH_DATASOURCE_PASSWORD:-${MYSQL_PASSWORD:-stockvision_dev}}
+      AUTH_DATASOURCE_PASSWORD: ${AUTH_DATASOURCE_PASSWORD:-${MYSQL_PASSWORD:?Set MYSQL_PASSWORD in .env}}
       MARKET_STORAGE_ENABLED: "true"
       CLICKHOUSE_URL: http://clickhouse:8123
       CLICKHOUSE_DB: ${WATCHLIST_CLICKHOUSE_DB:-coinscope_watchlist}
@@ -91,6 +93,7 @@ services:
       OKX_API_BASE_URL: ${OKX_API_BASE_URL:-https://openapi.okx.com}
       OKX_HTTP_PROXY: ${OKX_HTTP_PROXY:-}
       QUANT_SERVICE_URL: http://market-research-quant:8091
+      QUANT_SERVICE_TOKEN: ${QUANT_SERVICE_TOKEN:?Set QUANT_SERVICE_TOKEN in .env}
       PUBLIC_MARKET_SOURCE_URL: http://market-research-quant:8091
     ports:
       - "127.0.0.1:8180:8080"

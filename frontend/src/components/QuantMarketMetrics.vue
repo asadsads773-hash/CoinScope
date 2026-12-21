@@ -1,11 +1,26 @@
 <script setup>
-import { computed } from 'vue'
+import { computed, defineAsyncComponent, ref, watch } from 'vue'
 import QuantLiquidations from './QuantLiquidations.vue'
-import OrderFlowChart from './OrderFlowChart.vue'
 import AdvancedMarketMetrics from './AdvancedMarketMetrics.vue'
 import { useQuantMarketMetrics } from '../composables/useQuantMarketMetrics'
 import { metricExpiry, metricIv, metricNumber, metricQuantity, metricSigned, metricTime, orderFlowCoverage, quantMetricInstId } from '../utils/quantMarketMetrics'
 
+// The market cards and research request do not depend on the chart renderer.
+const OrderFlowChart = defineAsyncComponent(() => import('./OrderFlowChart.vue'))
+const chartHost = ref(null)
+const chartVisible = ref(false)
+watch(chartHost, (element, _, cleanup) => {
+  if (!element || chartVisible.value) return
+  if (!window.IntersectionObserver) { chartVisible.value = true; return }
+  const observer = new IntersectionObserver(entries => {
+    if (entries.some(entry => entry.isIntersecting)) {
+      chartVisible.value = true
+      observer.disconnect()
+    }
+  }, { rootMargin: '160px' })
+  observer.observe(element)
+  cleanup(() => observer.disconnect())
+}, { flush: 'post' })
 const props = defineProps({ instId: { type: String, required: true } })
 const { metrics, refresh } = useQuantMarketMetrics(() => props.instId)
 const coin = computed(() => props.instId.split('-')[0])
@@ -100,7 +115,9 @@ const tone = value => typeof value !== 'number' ? '' : value > 0 ? 'positive' : 
         <div class="qmm-taker"><span class="qmm-flow-label">主动买卖成交量 <small>Taker Buy / Sell</small></span><div class="qmm-taker-pair"><div><span>主动买入</span><strong class="positive">{{ metricQuantity(flow?.buyVolume) }}</strong></div><div><span>主动卖出</span><strong class="negative">{{ metricQuantity(flow?.sellVolume) }}</strong></div></div><div v-if="flow" class="qmm-book-bar" aria-hidden="true"><i :style="{ width: `${flowBuyPercent}%` }"></i></div><p class="qmm-scope">当前连续窗口合计 · 单位 {{ coin }}</p></div>
         <div class="qmm-cvd"><span class="qmm-flow-label">累计成交量差 <small>CVD</small></span><strong :class="['qmm-value', tone(flow?.cvd)]">{{ metricSigned(flow?.cvd, 6) }}<small>{{ coin }}</small></strong><p class="qmm-scope">主动买入 − 主动卖出 · 从当前窗口起点归零</p></div>
       </div>
-      <OrderFlowChart v-if="flow?.points?.length" :points="flow.points" :unit="flow.unit" />
+      <div v-if="flow?.points?.length" ref="chartHost" style="min-height: 220px">
+        <OrderFlowChart v-if="chartVisible" :points="flow.points" :unit="flow.unit" />
+      </div>
       <p v-else-if="!metrics.orderFlow.error" class="qmm-flow-empty">{{ metrics.orderFlow.loading ? '正在读取主动成交…' : '等待主动成交数据。' }}</p>
       <p v-if="flow && !flowCoverage.complete" class="qmm-flow-partial" role="status">原统计窗口缺少 {{ flowCoverage.missing }} 个 5 分钟桶；当前展示最近连续 {{ flowCoverage.available }} / {{ flowCoverage.expected }} 个桶，CVD 从此连续窗口起点重新累计。</p>
       <p v-if="flow" class="qmm-flow-scope" :title="flow.scope">{{ flowScope }} · {{ flowCoverage.available }} 个连续桶{{ flowCoverage.complete ? ' · 窗口完整' : ' · 缩短后的可用窗口' }}<br />{{ metricTime(flow.windowStart) }} — {{ metricTime(flow.windowEnd) }} 北京时间</p>

@@ -33,4 +33,12 @@ class QuantNotionalSizingTest {
             assertThrows(ResponseStatusException.class, () -> QuantNotionalSizing.contracts(new BigDecimal("100"), bad, ticker(), now));
         }
     }
+    @Test void appliesVerifiedContractMultiplierAndDefaultsAbsentMultiplierToOne() {
+        assertEquals(0, new BigDecimal("0.16").compareTo(QuantNotionalSizing.contracts(
+                new BigDecimal("100"), instrument(), ticker(), now)));
+        assertEquals(0, new BigDecimal("0.08").compareTo(QuantNotionalSizing.contracts(
+                new BigDecimal("100"), instrument().put("ctMult", "2"), ticker(), now)));
+        assertThrows(ResponseStatusException.class, () -> QuantNotionalSizing.contracts(
+                new BigDecimal("100"), instrument().put("ctMult", "0"), ticker(), now));
+    }
 }

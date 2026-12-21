@@ -1,0 +1,310 @@
+{
+  "version": "v10.2",
+  "source": "79ae4f5639d128bec5fce063094f5063cb923001636d8c4251f3a0011359cc57",
+  "markets": [
+    {
+      "instId": "BTC-USDT-SWAP",
+      "cutoff": 1797220800000,
+      "start": 1788883200000,
+      "count": 997,
+      "settlements": 290,
+      "fingerprint": "a7b21e4015244fc66e6d9cad393a0b834f924afc6bc116ae2e730b12dca69064",
+      "results": [
+        {
+          "variant": "baseSide",
+          "bps": 14,
+          "n": 33,
+          "gross": -0.04051616560082205,
+          "fees": 0.045311001395831774,
+          "carry": -0.0001646612855463603,
+          "net": -0.08599182828219998,
+          "exitDrawdown": 0.12220946720336856
+        },
+        {
+          "variant": "baseSide",
+          "bps": 28,
+          "n": 33,
+          "gross": -0.038409663282460545,
+          "fees": 0.0886510921043987,
+          "carry": -0.00016157182528071456,
+          "net": -0.12722232721213989,
+          "exitDrawdown": 0.15019106916293667
+        },
+        {
+          "variant": "zoneSide",
+          "bps": 14,
+          "n": 26,
+          "gross": -0.023991155593264545,
+          "fees": 0.03580762298747302,
+          "carry": -0.00031396004876665636,
+          "net": -0.06011273862950417,
+          "exitDrawdown": 0.0733709865546135
+        },
+        {
+          "variant": "zoneSide",
+          "bps": 28,
+          "n": 26,
+          "gross": -0.023057635860000904,
+          "fees": 0.07038450814681452,
+          "carry": -0.0003102508739654698,
+          "net": -0.09375239488078102,
+          "exitDrawdown": 0.10024648866036945
+        }
+      ]
+    },
+    {
+      "instId": "XAU-USDT-SWAP",
+      "cutoff": 1797220800000,
+      "start": 1788883200000,
+      "count": 997,
+      "settlements": 290,
+      "fingerprint": "613a7394803d61ed868de840b9d78c8683f1e4370ed346405752813359ed06eb",
+      "results": [
+        {
+          "variant": "baseSide",
+          "bps": 14,
+          "n": 31,
+          "gross": -0.028036272119874583,
+          "fees": 0.04187687920021456,
+          "carry": -0.0005652167889028017,
+          "net": -0.07047836810899188,
+          "exitDrawdown": 0.07047836810899188
+        },
+        {
+          "variant": "baseSide",
+          "bps": 28,
+          "n": 31,
+          "gross": -0.027450688861793627,
+          "fees": 0.08203729263177534,
+          "carry": -0.0005562374734764874,
+          "net": -0.1100442189670453,
+          "exitDrawdown": 0.1100442189670453
+        },
+        {
+          "variant": "zoneSide",
+          "bps": 14,
+          "n": 26,
+          "gross": -0.03082088587687323,
+          "fees": 0.034884568274965944,
+          "carry": -0.00038166578725602003,
+          "net": -0.06608711993909488,
+          "exitDrawdown": 0.06608711993909488
+        },
+        {
+          "variant": "zoneSide",
+          "bps": 28,
+          "n": 26,
+          "gross": -0.03064911065476697,
+          "fees": 0.0685700582856839,
+          "carry": -0.0003758978623171556,
+          "net": -0.09959506680276775,
+          "exitDrawdown": 0.09959506680276775
+        }
+      ]
+    },
+    {
+      "instId": "QQQ-USDT-SWAP",
+      "cutoff": 1797220800000,
+      "start": 1788883200000,
+      "count": 997,
+      "settlements": 290,
+      "fingerprint": "79f8c0c31dd3dda6a46b9e0618baf3ea139deede43f316592ebebb96077e71f9",
+      "results": [
+        {
+          "variant": "baseSide",
+          "bps": 14,
+          "n": 38,
+          "gross": 0.02988125578366021,
+          "fees": 0.05256801536081525,
+          "carry": -0.0007391521571276591,
+          "net": -0.023425911734282656,
+          "exitDrawdown": 0.028706735108967596
+        },
+        {
+          "variant": "baseSide",
+          "bps": 28,
+          "n": 38,
+          "gross": 0.02910719129039262,
+          "fees": 0.10246494825018834,
+          "carry": -0.0007209299420153137,
+          "net": -0.07407868690181096,
+          "exitDrawdown": 0.07651359888911524
+        },
+        {
+          "variant": "zoneSide",
+          "bps": 14,
+          "n": 19,
+          "gross": -0.021848753799771026,
+          "fees": 0.026181578857963985,
+          "carry": -0.00004164033157999328,
+          "net": -0.04807197298931509,
+          "exitDrawdown": 0.04807197298931509
+        },
+        {
+          "variant": "zoneSide",
+          "bps": 28,
+          "n": 19,
+          "gross": -0.021357070761125807,
+          "fees": 0.05171354695312286,
+          "carry": -0.0000421837640295727,
+          "net": -0.07311280147827803,
+          "exitDrawdown": 0.07311280147827803
+        }
+      ]
+    }
+  ],
+  "factors": {
+    "days": 46,
+    "first": 1793232000000,
+    "last": 1797120000000,
+    "normal": {
+      "activeDays": 8,
+      "drawdownAtExit": 0.020727130968173912,
+      "net": -0.014967990651123197
+    },
+    "stress": {
+      "activeDays": 8,
+      "drawdownAtExit": 0.025158106591761986,
+      "net": -0.02093769450221261
+    },
+    "controls": [
+      {
+        "normal": {
+          "activeDays": 46,
+          "drawdownAtExit": 0.07761078063325899,
+          "net": -0.07208765586030386
+        },
+        "rule": [
+          6,
+          1,
+          false
+        ],
+        "stress": {
+          "activeDays": 46,
+          "drawdownAtExit": 0.13237427548011782,
+          "net": -0.1295943580033967
+        }
+      },
+      {
+        "normal": {
+          "activeDays": 19,
+          "drawdownAtExit": 0.02954304926086415,
+          "net": -0.009437232538631712
+        },
+        "rule": [
+          6,
+          1,
+          true
+        ],
+        "stress": {
+          "activeDays": 19,
+          "drawdownAtExit": 0.036083565041892696,
+          "net": -0.024078553508304235
+        }
+      },
+      {
+        "normal": {
+          "activeDays": 46,
+          "drawdownAtExit": 0.08502183251242212,
+          "net": -0.05467072037401832
+        },
+        "rule": [
+          6,
+          -1,
+          false
+        ],
+        "stress": {
+          "activeDays": 46,
+          "drawdownAtExit": 0.1309172283422977,
+          "net": -0.11322521352475912
+        }
+      },
+      {
+        "normal": {
+          "activeDays": 19,
+          "drawdownAtExit": 0.043949295488759255,
+          "net": -0.021203466301757623
+        },
+        "rule": [
+          6,
+          -1,
+          true
+        ],
+        "stress": {
+          "activeDays": 19,
+          "drawdownAtExit": 0.050611714747000214,
+          "net": -0.03566250774118196
+        }
+      },
+      {
+        "normal": {
+          "activeDays": 46,
+          "drawdownAtExit": 0.0802374906707558,
+          "net": -0.0802374906707558
+        },
+        "rule": [
+          30,
+          1,
+          false
+        ],
+        "stress": {
+          "activeDays": 46,
+          "drawdownAtExit": 0.13764848323158818,
+          "net": -0.13764848323158818
+        }
+      },
+      {
+        "normal": {
+          "activeDays": 19,
+          "drawdownAtExit": 0.03380671800256563,
+          "net": -0.019083495859207655
+        },
+        "rule": [
+          30,
+          1,
+          true
+        ],
+        "stress": {
+          "activeDays": 19,
+          "drawdownAtExit": 0.04547685005998903,
+          "net": -0.033588826359464585
+        }
+      },
+      {
+        "normal": {
+          "activeDays": 46,
+          "drawdownAtExit": 0.09714883383393502,
+          "net": -0.04693862906095558
+        },
+        "rule": [
+          30,
+          -1,
+          false
+        ],
+        "stress": {
+          "activeDays": 46,
+          "drawdownAtExit": 0.13544386016375642,
+          "net": -0.10637796389398024
+        }
+      },
+      {
+        "normal": {
+          "activeDays": 19,
+          "drawdownAtExit": 0.0313964552928786,
+          "net": -0.011569600872409547
+        },
+        "rule": [
+          30,
+          -1,
+          true
+        ],
+        "stress": {
+          "activeDays": 19,
+          "drawdownAtExit": 0.04025352998587994,
+          "net": -0.026164277675506553
+        }
+      }
+    ],
+    "digest": "48425ff7d1bdc31f2157432d3442d46a89b57be3ad03001f535821ea8b83049e"
+  }
+}

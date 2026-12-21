@@ -28,7 +28,7 @@ function runtime() {
     shallowRef, URL, Event, axios: { create: config => { client.config = config; return client } },
     window: { dispatchEvent: event => events.push(event.type), location: { pathname: '/quant-strategies', search: '?tab=live', hash: '', replace: path => navigations.push(path) } },
   })
-  vm.runInContext(`${source('utils/authSession.js')}\nglobalThis.auth = { authSession, refreshSession, getCurrentUser, getCsrfToken, login, logout, expireSession, finishLogin, safeReturnPath }`, context)
+  vm.runInContext(`${source('utils/authSession.js')}\nglobalThis.auth = { authSession, refreshSession, getCurrentUser, getCsrfToken, getSessionGeneration, login, logout, expireSession, finishLogin, safeReturnPath }`, context)
   return { ...context.auth, client, requests, navigations, events, server: value => { server = value }, fail: value => { failure = value } }
 }
 
@@ -51,6 +51,27 @@ test('login submits the current CSRF token once and retains the rotated token in
   assert.equal(auth.requests[1].config.headers['X-CSRF-TOKEN'], 'csrf-one')
   assert.equal(auth.getCurrentUser().accountId, accountId)
   assert.equal(auth.getCsrfToken(), 'csrf-two')
+})
+
+test('session generations advance on login, same-account re-login and session clearing', async () => {
+  const auth = runtime()
+  assert.equal(auth.getSessionGeneration(), 0)
+  await auth.refreshSession()
+  assert.equal(auth.getSessionGeneration(), 0)
+  await auth.login('admin', 'test password')
+  assert.equal(auth.getSessionGeneration(), 1)
+  await auth.refreshSession(true)
+  assert.equal(auth.getSessionGeneration(), 1)
+  await auth.login('admin', 'test password')
+  assert.equal(auth.getSessionGeneration(), 2)
+  auth.server(snapshot(user, 'csrf-three'))
+  await auth.refreshSession(true)
+  assert.equal(auth.getSessionGeneration(), 3)
+  auth.server(snapshot())
+  await auth.refreshSession(true)
+  assert.equal(auth.getSessionGeneration(), 3)
+  auth.expireSession()
+  assert.equal(auth.getSessionGeneration(), 4)
 })
 
 test('a failed login is never retried and does not create an authenticated user', async () => {
@@ -159,20 +180,77 @@ test('a changed Cookie account stops watchlist migration before sending the old 
   context.market.$dispose()
 })
 
-test('write CSRF failures check session safely and never replay the failed write', async () => {
+test('write CSRF failures check the matching session safely and never replay the failed write', async () => {
   let requestInterceptor, failureInterceptor
   let sessionReads = 0, expired = 0
+  let generation = 0
   const context = vm.createContext({
     axios: { create: () => ({ interceptors: { request: { use: value => { requestInterceptor = value } }, response: { use: (_success, value) => { failureInterceptor = value } } } }) },
-    getCsrfToken: () => 'csrf-current', getCurrentUser: () => user, refreshSession: async () => { sessionReads++; return { user: null } }, expireSession: () => { expired++ },
+    getCsrfToken: () => 'csrf-current',
+    getCurrentUser: () => user,
+    getSessionGeneration: () => generation,
+    refreshSession: async () => { sessionReads++; return { user: null } },
+    expireSession: () => { generation++; expired++ },
   })
   vm.runInContext(source('utils/api.js').replace('default api', ''), context)
   const headers = new Map()
   requestInterceptor({ method: 'post', headers })
   assert.equal(headers.get('X-Session-Account'), accountId)
+  assert.equal(headers.get('X-Session-Generation'), '0')
   assert.equal(headers.get('X-CSRF-TOKEN'), 'csrf-current')
-  const failure = { response: { status: 403 } }
+  const failure = { response: { status: 403 }, config: { headers } }
   await assert.rejects(failureInterceptor(failure), error => error === failure)
   assert.equal(sessionReads, 1)
   assert.equal(expired, 1)
+})
+
+test('late 401 and 403 only expire the session generation that sent the request', async () => {
+  let requestInterceptor, failureInterceptor
+  let expired = 0
+  let generation = 0
+  const context = vm.createContext({
+    axios: { create: () => ({ interceptors: { request: { use: value => { requestInterceptor = value } }, response: { use: (_success, value) => { failureInterceptor = value } } } }) },
+    getCsrfToken: () => 'csrf-current',
+    getCurrentUser: () => ({ accountId }),
+    getSessionGeneration: () => generation,
+    refreshSession: async () => ({ user: { accountId } }),
+    expireSession: () => { generation++; expired++ },
+  })
+  vm.runInContext(source('utils/api.js').replace('default api', ''), context)
+  const headers = new Map()
+  requestInterceptor({ method: 'get', headers })
+
+  generation++
+  await assert.rejects(failureInterceptor({ response: { status: 401 }, config: { headers } }))
+  await assert.rejects(failureInterceptor({ response: { status: 403 }, config: { headers } }))
+  assert.equal(expired, 0)
+  await assert.rejects(failureInterceptor({ response: { status: 401 }, config: { headers: new Map() } }))
+  assert.equal(expired, 0)
+
+  await assert.rejects(failureInterceptor({ response: { status: 401 }, config: { headers: new Map([['X-Session-Generation', String(generation)]]) } }))
+  assert.equal(expired, 1)
+})
+
+test('a 403 session check cannot expire a different session created while it was awaiting', async () => {
+  let requestInterceptor, failureInterceptor
+  let expired = 0
+  let generation = 0
+  const context = vm.createContext({
+    axios: { create: () => ({ interceptors: { request: { use: value => { requestInterceptor = value } }, response: { use: (_success, value) => { failureInterceptor = value } } } }) },
+    getCsrfToken: () => 'csrf-current',
+    getCurrentUser: () => ({ accountId }),
+    getSessionGeneration: () => generation,
+    refreshSession: async () => {
+      generation += 1
+      return { user: null }
+    },
+    expireSession: () => { expired += 1 },
+  })
+  vm.runInContext(source('utils/api.js').replace('default api', ''), context)
+  const headers = new Map()
+  requestInterceptor({ method: 'post', headers })
+  const failure = { response: { status: 403 }, config: { headers } }
+  await assert.rejects(failureInterceptor(failure), error => error === failure)
+  assert.equal(generation, 1)
+  assert.equal(expired, 0)
 })

@@ -30,7 +30,7 @@ public class OkxRealAccountService {
     private final ObjectMapper mapper;
     private final HttpClient client;
     private final URI origin;
-    private final OkxRestAuthentication authentication;
+    private OkxRestAuthentication authentication;
     private final Clock clock;
     private Snapshot cached;
     private Instant checkedAt;
@@ -54,6 +54,12 @@ public class OkxRealAccountService {
         Proxy proxy = OkxMarketConfiguration.parseHttpProxy(proxyUrl);
         return HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).followRedirects(HttpClient.Redirect.NEVER)
                 .proxy(ProxySelector.of(proxy == null ? null : (InetSocketAddress) proxy.address())).build();
+    }
+
+    synchronized void replaceAuthentication(OkxRestAuthentication replacement) {
+        authentication = replacement;
+        cached = null;
+        checkedAt = null;
     }
 
     public synchronized Snapshot snapshot() {

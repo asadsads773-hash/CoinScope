@@ -1,8 +1,11 @@
 <script setup>
+import { bindChartDismissal } from '../utils/chartTooltip.js'
+let unbindTooltip
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import * as echarts from 'echarts/core'
 import { CandlestickChart, BarChart } from 'echarts/charts'
-import { DataZoomInsideComponent, GridComponent, TooltipComponent, AxisPointerComponent } from 'echarts/components'
+import { DataZoomInsideComponent, GridComponent, TooltipComponent, AxisPointerComponent, MarkAreaComponent } from 'echarts/components'
+import { structure4h } from '../utils/structure4h.js'
 import { CanvasRenderer } from 'echarts/renderers'
 import { useMarketStore } from '../stores/market'
 import api from '../utils/api'
@@ -15,7 +18,7 @@ import { chartPriceWindow } from '../utils/chartPriceWindow'
 import { marketChartGrids } from '../utils/marketChartLayout'
 import { candleAnalysisSelection } from '../utils/candleSelection'
 
-echarts.use([CandlestickChart, BarChart, GridComponent, TooltipComponent, AxisPointerComponent, DataZoomInsideComponent, CanvasRenderer])
+echarts.use([CandlestickChart, BarChart, GridComponent, TooltipComponent, AxisPointerComponent, DataZoomInsideComponent, CanvasRenderer, MarkAreaComponent])
 
 const LIVE_ANIMATION_MS = 180
 const HISTORY_EDGE_EPSILON = 0.000001
@@ -29,7 +32,8 @@ const ranges = [
   { value: '15m', label: '15分钟' },
   { value: '1H', label: '1小时' },
   { value: '4H', label: '4小时' },
-  { value: 'bar:1W', bar: '1W', label: '1周' },
+  { value: '1D', label: '日线' },
+  { value: 'bar:1W', bar: '1W', label: '周线' },
 ]
 const range = ref('15m')
 const activityMetric = ref('volume')
@@ -38,6 +42,22 @@ const chartElement = ref(null)
 const chartError = ref('')
 const chartLoading = ref(false)
 const candles = ref([])
+const layer = ref('')
+const asOf = ref(Date.now())
+let clockTimer
+const showStructure = computed(() => currentBar.value === '4H' && /^(BTC|QQQ|XAU)-USDT-SWAP$/.test(props.instId))
+const analysis = computed(() => showStructure.value && layer.value ? structure4h(candles.value.slice(-63), asOf.value, props.instId) : null)
+const levels = computed(() => {
+  const pair = analysis.value?.[layer.value]
+  return [['support','支撑','#008363'],['resistance','阻力','#c24255']].flatMap(([key,label,color]) =>
+    pair?.[key] ? [{ ...pair[key], label, color }] : [])
+})
+function overlay() {
+  return { silent:true, animation:false, label:{ show:false }, data:levels.value.map(p => [
+    { yAxis:p.lower, itemStyle:{ color:p.color, opacity:0.16 } }, { yAxis:p.upper },
+  ]) }
+}
+function levelPrice(value) { return value.toLocaleString('zh-CN',{maximumFractionDigits:2}) }
 const olderLoading = ref(false)
 const hasMore = ref(false)
 const historyNote = ref('')
@@ -59,6 +79,7 @@ const intervalByRange = {
   '15m': 15 * 60_000,
   '1H': 60 * 60_000,
   '4H': 4 * 60 * 60_000,
+  '1D': 86_400_000,
   'bar:1W': 7 * 24 * 60 * 60_000,
   '1W': 60 * 60_000,
   '1M': 4 * 60 * 60_000,
@@ -130,6 +151,9 @@ function syncMotionPreference() {
 }
 
 function defaultZoomStart() {
+  const size = candles.value.length
+  if (size >= 5 && size <= 100 && !selectedHistoryRange.value)
+    return Math.floor(size / 5) * 100 / (size - 1)
   return defaultChartZoomStart(candles.value, range.value)
 }
 
@@ -188,6 +212,7 @@ function selectHistoryRange(value) {
 }
 
 function historyParams() {
+  if (range.value === '1D') return { range: '1Y', limit: 300 }
   return ranges.some(item => item.value === range.value) ? { bar: currentBar.value } : { range: range.value }
 }
 
@@ -294,7 +319,7 @@ function renderChart() {
     grid: marketChartGrids(),
     axisPointer: { link: [{ xAxisIndex: 'all' }] },
     tooltip: {
-      trigger: 'axis',
+      trigger: 'axis', hideDelay: 0, enterable: false,
       confine: true,
       axisPointer: { type: 'cross', lineStyle: { color: '#94a3b8', type: 'dashed' }, label: { backgroundColor: '#334155', fontFamily: axisFont, fontSize: 12 } },
       backgroundColor: '#172735', borderColor: '#172735', padding: [14, 16],
@@ -321,14 +346,14 @@ function renderChart() {
       axisTick: { show: false },
       axisLabel: {
         show: false, color: '#64748b', fontFamily: axisFont, fontSize: 13, hideOverlap: true, margin: 14,
-        formatter: (value) => formatDate(value, currentBar.value === '1W' ? 'date' : intervalByRange[range.value] < 60 * 60_000 ? 'time' : 'short'),
+        formatter: (value) => formatDate(value, ['1W','1D'].includes(currentBar.value) ? 'date' : intervalByRange[range.value] < 60 * 60_000 ? 'time' : 'short'),
       },
       splitLine: { show: false },
     }, {
       type: 'category', gridIndex: 1, data: dates, boundaryGap: true,
       axisLine: { lineStyle: { color: '#e4e9ef' } }, axisTick: { show: false },
       axisLabel: { color: '#64748b', fontFamily: axisFont, fontSize: 12, hideOverlap: true,
-        formatter: value => formatDate(value, currentBar.value === '1W' ? 'date' : intervalByRange[range.value] < 3_600_000 ? 'time' : 'short') },
+        formatter: value => formatDate(value, ['1W','1D'].includes(currentBar.value) ? 'date' : intervalByRange[range.value] < 3_600_000 ? 'time' : 'short') },
     }],
     yAxis: [{
       ...priceWindow, scale: true, position: 'right',
@@ -343,6 +368,7 @@ function renderChart() {
     dataZoom: [{ type: 'inside', xAxisIndex: [0, 1], start: defaultZoomStart(), end: 100, minValueSpan: 2, throttle: 0 }],
     series: [{
       id: 'market-candles',
+      markArea: overlay(),
       type: 'candlestick', data,
       large: false,
       animationDuration: 0,
@@ -493,12 +519,24 @@ async function loadHistory() {
 function selectAnalysisCandle(event) {
   if (!props.analysisSelectable || chartLoading.value) return
   const selection = candleAnalysisSelection(event, candles.value, currentBar.value)
-  if (selection) emit('candle-select', selection)
+  if (selection) {
+    layer.value = ''
+    emit('candle-select', selection)
+  }
 }
 
 watch(currentBar, (bar) => {
   if (props.analysisSelectable) emit('bar-change', bar)
 })
+watch(levels, () => {
+  if (chart && !chartLoading.value && candles.value.length) chart.setOption({series:[{id:'market-candles',markArea:overlay()}]})
+})
+watch(layer, value => {
+  clearInterval(clockTimer)
+  asOf.value = Date.now()
+  if (value) clockTimer = setInterval(() => { asOf.value = Date.now() }, 15000)
+})
+watch(() => [props.instId, currentBar.value], () => { layer.value = '' })
 watch(activityMetric, () => { if (chart && !chartLoading.value && candles.value.length) renderUpdatedCandles({ ...visibleZoom }) })
 watch(() => [props.instId, range.value], loadHistory)
 watch(() => market.streamCandles[`${props.instId}|${currentBar.value}`], updateOfficialCandle)
@@ -515,6 +553,7 @@ onMounted(() => {
   motionPreference = window.matchMedia('(prefers-reduced-motion: reduce)')
   motionPreference.addEventListener('change', syncMotionPreference)
   chart = echarts.init(chartElement.value)
+  unbindTooltip = bindChartDismissal(chart)
   chart.on('datazoom', updateZoomWindow)
   chart.on('click', selectAnalysisCandle)
   chart.getZr().on('mousedown', startHistoryDrag)
@@ -526,6 +565,8 @@ onMounted(() => {
   loadHistory()
 })
 onBeforeUnmount(() => {
+  clearInterval(clockTimer)
+  unbindTooltip?.()
   historyRequestId += 1
   historyController?.abort()
   olderController?.abort()
@@ -554,6 +595,19 @@ onBeforeUnmount(() => {
       </div>
     </div>
     <div class="activity-toolbar"><span>下方柱状图 · {{ activityUnit }}</span><select v-model="activityMetric" aria-label="切换 K 线成交指标"><option value="volume">成交量</option><option value="quoteVolume">成交额</option></select></div>
+    <div v-if="showStructure" class="structure-tools">
+      <label>4H 研究图层
+        <select v-model="layer"><option value="">关闭</option><option value="base">前 20 根高低点</option><option value="zones">量价聚类</option></select>
+      </label>
+      <template v-if="layer">
+        <span v-if="!analysis">等待最新 61 根连续、已收盘且有成交的 K 线</span>
+        <span v-else-if="!levels.length">暂无重复确认的区域</span>
+        <span v-for="p in levels" :key="p.label" :style="{borderColor:p.color}">
+          {{ p.label }} {{ levelPrice(p.lower) }} – {{ levelPrice(p.upper) }} <template v-if="p.count">· {{ p.count }} 个枢轴</template>
+        </span>
+        <small v-if="analysis">截至 {{ new Date(analysis.end).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false}) }} 北京时间 · 色带仅表示当前区域，历史时点请关闭图层。</small>
+      </template>
+    </div>
     <p v-if="analysisSelectable" class="chart-history-note">点击已收盘 K 线，查看截至该根收盘时的行情研判。</p>
     <div class="chart-canvas-wrap" :aria-busy="chartLoading">
       <div ref="chartElement" class="chart-canvas" :aria-label="`${props.instId} ${currentViewLabel}图`" role="img"></div>
@@ -569,3 +623,9 @@ onBeforeUnmount(() => {
     <div class="session-ruler"><span class="chart-footer-label">{{ currentViewLabel }}<span class="chart-axis-unit"> · {{ props.instId.split('-')[1] }}</span></span><span class="chart-date mono">{{ latestLabel }}</span></div>
   </div>
 </template>
+<style scoped>
+.structure-tools {display:flex;flex-wrap:wrap;align-items:center;gap:10px;padding:9px 0;font-size:12px;color:var(--muted)}
+.structure-tools select {padding:5px;background:var(--surface);color:var(--ink);border:1px solid var(--line);border-radius:4px}
+.structure-tools span {padding-left:7px;border-left:3px solid var(--line);font-variant-numeric:tabular-nums}
+.structure-tools small {width:100%;font-size:12px}
+</style>

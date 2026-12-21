@@ -8,14 +8,17 @@ import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.regex.Pattern;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.databind.JsonNode;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
@@ -227,6 +230,11 @@ public class CryptoMarketDataService {
         return getHistoryPage(instId, "1M", bar, before, limit, source, true);
     }
 
+    /** Metadata-only count of confirmed closed candles in [startMs, endMs). */
+    public long coverageWindow(String instId, String bar, long startMs, long endMs) {
+        return candleHistoryRepository.coverage(instId, bar, startMs, endMs);
+    }
+
     private CandleHistoryPage getHistoryPage(String rawInstId, String rawRange, String rawBar,
             Long before, Integer rawLimit, String source, boolean serverOnly) {
         String instId = validateInstId(rawInstId);
@@ -249,6 +257,7 @@ public class CryptoMarketDataService {
         readCachedCandles(instId, selection.bar(), before, limit, serverOnly)
                 .forEach(candle -> byTime.put(candle.datetime(), candle));
         var apiByTime = new TreeMap<String, Candle>();
+        var apiChosen = new HashSet<String>();
         String warning = null;
         boolean upstreamHasMore = false;
 
@@ -264,7 +273,7 @@ public class CryptoMarketDataService {
                     int previousSize = apiByTime.size();
                     var fetchedPage = new TreeMap<String, Candle>();
                     addCandles(fetchedPage, values);
-                    validateWeeklyCandles(selection.bar(), fetchedPage.values());
+                    validateAlignedCandles(selection.bar(), fetchedPage.values());
                     if (fetchedPage.isEmpty()) {
                         if (!historical) {
                             // The recent endpoint only exposes 1440 candles. Its
@@ -302,7 +311,7 @@ public class CryptoMarketDataService {
             } catch (ResponseStatusException exception) {
                 // A failed older-page read must remain retryable, even when the
                 // saved page happens to be the last one in the local database.
-                if (before != null) throw exception;
+                if (exception instanceof CandleConflictException || before != null) throw exception;
                 if (byTime.isEmpty() && apiByTime.isEmpty()) throw exception;
                 warning = "实时行情暂不可用，显示已保存的 K 线。";
                 upstreamHasMore = true;
@@ -310,15 +319,20 @@ public class CryptoMarketDataService {
             List<Candle> fetched = apiByTime.values().stream()
                     .filter(candle -> before == null || Instant.parse(candle.datetime()).toEpochMilli() < before)
                     .toList();
-            candleHistoryWriter.upsert(instId, selection.bar(), fetched);
-            fetched.forEach(candle -> byTime.put(candle.datetime(), candle));
+            for (Candle candle : fetched) {
+                Candle selected = mergeSnapshot(byTime.get(candle.datetime()), candle, now, selection.intervalMillis());
+                byTime.put(candle.datetime(), selected);
+                if (selected == candle) apiChosen.add(candle.datetime());
+            }
+            candleHistoryWriter.upsert(instId, selection.bar(),
+                    fetched.stream().map(candle -> byTime.get(candle.datetime())).toList());
         }
 
         List<Candle> available = byTime.values().stream()
                 .filter(candle -> window == null || Instant.parse(candle.datetime()).toEpochMilli() >= window.start())
                 .toList();
         List<Candle> candles = List.copyOf(available.subList(Math.max(0, available.size() - limit), available.size()));
-        int apiCount = (int) candles.stream().filter(candle -> apiByTime.containsKey(candle.datetime())).count();
+        int apiCount = (int) candles.stream().filter(candle -> apiChosen.contains(candle.datetime())).count();
         int databaseCount = candles.size() - apiCount;
         String actualSource = apiCount == 0 ? "database" : databaseCount == 0 ? "api" : "mixed";
         Long nextBefore = candles.isEmpty() ? null : Instant.parse(candles.get(0).datetime()).toEpochMilli();
@@ -352,9 +366,10 @@ public class CryptoMarketDataService {
                 case "15m" -> new HistorySelection("15m", 300, 900_000L);
                 case "1H" -> new HistorySelection("1H", 300, 3_600_000L);
                 case "4H" -> new HistorySelection("4H", 300, 14_400_000L);
+                case "1D" -> new HistorySelection("1D", 300, 86_400_000L);
                 case "1W" -> new HistorySelection("1W", 300, 604_800_000L);
                 default -> throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
-                        "Bar must be one of 15m, 1H, 4H or 1W.");
+                        "Bar must be one of 15m, 1H, 4H, 1D or 1W.");
             };
         } else {
             String range = rawRange == null ? "1M" : rawRange.toUpperCase(Locale.ROOT);
@@ -381,6 +396,7 @@ public class CryptoMarketDataService {
         var byTime = new TreeMap<String, Candle>();
         addCandles(byTime, values);
         List<Candle> candles = new ArrayList<>(byTime.values());
+        validateAlignedCandles(bar, candles);
 
         String nextAfter = values.isArray() && !values.isEmpty()
                 ? values.get(values.size() - 1).path(0).asText(null)
@@ -394,18 +410,46 @@ public class CryptoMarketDataService {
         List<Candle> candles = cached.stream()
                 .sorted(java.util.Comparator.comparing(Candle::datetime))
                 .toList();
-        validateWeeklyCandles(bar, candles);
+        validateAlignedCandles(bar, candles);
         return candles;
     }
 
-    private static void validateWeeklyCandles(String bar, java.util.Collection<Candle> candles) {
-        if (!"1W".equals(bar)) return;
+    private static void validateAlignedCandles(String bar, java.util.Collection<Candle> candles) {
+        if (!Set.of("1D", "1W").contains(bar)) return;
+        long interval = "1D".equals(bar) ? 86_400_000L : 604_800_000L;
         for (Candle candle : candles) {
-            if (!CandleTimeframes.aligned(Instant.parse(candle.datetime()), bar, 604_800_000L)) {
+            if (!CandleTimeframes.aligned(Instant.parse(candle.datetime()), bar, interval)) {
                 throw new ResponseStatusException(HttpStatus.BAD_GATEWAY,
-                        "Weekly candles must open at Monday 00:00 in Asia/Shanghai.");
+                        "1D candles must open at 00:00 and 1W candles at Monday 00:00 in Asia/Shanghai.");
             }
         }
+    }
+
+    private static Candle mergeSnapshot(Candle existing, Candle incoming, Instant now, long intervalMillis) {
+        if (existing == null) return incoming;
+        boolean existingConfirmed = Boolean.TRUE.equals(existing.confirmed());
+        boolean incomingConfirmed = Boolean.TRUE.equals(incoming.confirmed());
+        if (existingConfirmed && incomingConfirmed) {
+            if (!sameCandleValues(existing, incoming)) throw new CandleConflictException();
+            return incoming;
+        }
+        if (existingConfirmed) return existing;
+        if (incomingConfirmed) return incoming;
+        if (sameCandleValues(existing, incoming)) return incoming;
+        if (evolved(incoming, existing) && !closedBucket(incoming, now, intervalMillis)) return incoming;
+        return existing;
+    }
+
+    private static boolean evolved(Candle incoming, Candle existing) {
+        return incoming.open().compareTo(existing.open()) == 0
+                && decimalAtLeast(incoming.volume(), existing.volume())
+                && decimalAtLeast(incoming.quoteVolume(), existing.quoteVolume())
+                && incoming.high().compareTo(existing.high()) >= 0
+                && incoming.low().compareTo(existing.low()) <= 0;
+    }
+
+    private static boolean closedBucket(Candle candle, Instant now, long intervalMillis) {
+        return Instant.parse(candle.datetime()).toEpochMilli() + intervalMillis <= now.toEpochMilli();
     }
 
     private JsonNode requestData(String path, String instId, String bar, Integer limit, String after) {
@@ -447,13 +491,61 @@ public class CryptoMarketDataService {
                 if (high.compareTo(open.max(close)) < 0 || low.compareTo(open.min(close)) > 0) {
                     throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Candle OHLC values are inconsistent.");
                 }
-                parsed.put(time.toString(), new Candle(time.toString(), open, high, low, close,
-                        volume.toPlainString(), quoteVolume.toPlainString(), "1".equals(row.path(8).asText())));
+                Candle candle = new Candle(time.toString(), open, high, low, close,
+                        volume.toPlainString(), quoteVolume.toPlainString(), "1".equals(row.path(8).asText()));
+                Candle previous = parsed.get(time.toString());
+                if (previous == null) {
+                    parsed.put(time.toString(), candle);
+                } else if (!sameCandleValues(previous, candle)) {
+                    throw new CandleConflictException();
+                } else if (!Boolean.TRUE.equals(previous.confirmed()) && Boolean.TRUE.equals(candle.confirmed())) {
+                    parsed.put(time.toString(), candle);
+                }
+            } catch (CandleConflictException conflict) {
+                throw conflict;
             } catch (ResponseStatusException exception) {
                 throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Market data service returned invalid candle values.", exception);
             }
         });
-        destination.putAll(parsed);
+        for (Candle candle : parsed.values()) {
+            Candle previous = destination.get(candle.datetime());
+            if (previous == null) {
+                destination.put(candle.datetime(), candle);
+            } else if (!sameCandleValues(previous, candle)) {
+                throw new CandleConflictException();
+            } else if (!Boolean.TRUE.equals(previous.confirmed()) && Boolean.TRUE.equals(candle.confirmed())) {
+                destination.put(candle.datetime(), candle);
+            }
+        }
+    }
+
+    private static final class CandleConflictException extends ResponseStatusException {
+        private CandleConflictException() {
+            super(HttpStatus.BAD_GATEWAY, "Market data service returned conflicting duplicate candles.");
+        }
+    }
+
+    private static boolean sameCandleValues(Candle left, Candle right) {
+        return Objects.equals(left.datetime(), right.datetime())
+                && left.open().compareTo(right.open()) == 0 && left.high().compareTo(right.high()) == 0
+                && left.low().compareTo(right.low()) == 0 && left.close().compareTo(right.close()) == 0
+                && decimalText(left.volume(), right.volume()) && decimalText(left.quoteVolume(), right.quoteVolume());
+    }
+
+    private static boolean decimalText(String left, String right) {
+        try {
+            return new BigDecimal(left).compareTo(new BigDecimal(right)) == 0;
+        } catch (RuntimeException exception) {
+            return left != null && left.equals(right);
+        }
+    }
+
+    private static boolean decimalAtLeast(String left, String right) {
+        try {
+            return new BigDecimal(left).compareTo(new BigDecimal(right)) >= 0;
+        } catch (RuntimeException exception) {
+            return left != null && left.equals(right);
+        }
     }
 
     static String validateInstId(String rawInstId) {
@@ -508,6 +600,7 @@ public class CryptoMarketDataService {
     private record HistorySelection(String bar, int limit, long intervalMillis) { }
     private record RangeWindow(long start, int capacity) { }
 
+    @JsonInclude(JsonInclude.Include.ALWAYS)
     public record CandleHistoryPage(List<Candle> candles, String instId, String bar, String source,
             int apiCandles, int databaseCandles, Long nextBefore, boolean hasMore, String warning) { }
 

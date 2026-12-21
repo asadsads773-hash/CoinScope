@@ -66,6 +66,41 @@ class QuantLivePortfolioTest {
         when(gateway.order(eq(SYMBOL), anyString())).thenThrow(new ResponseStatusException(HttpStatus.NOT_FOUND, "Fixture order not found"));
     }
 
+    @Test void demoHedgeLegsReconcileIndependentlyEvenWhenNetIsZero() {
+        Session a=session("a","RUNNING"), b=session("b","RUNNING");
+        own(a,order("long","LONG","1","1","ALLTRADED").put("posSide","long"),null);
+        ObjectNode raw=snapshot("1");
+        raw.putObject("connection").put("environment","DEMO").put("posMode","long_short_mode");
+        ((ObjectNode)raw.path("positions").get(0)).put("posSide","long");
+        var before=portfolio.refresh(SYMBOL,raw);
+        assertEquals("short",route(b,intent("short","SHORT","OPEN","1"),before).path("posSide").asText());
+        assertConflict(()->portfolio.route(a,intent("reverse","SHORT","OPEN","1"),before));
+        own(b,order("short","SHORT","1","1","ALLTRADED").put("posSide","short"),null);
+        ((ArrayNode)raw.path("positions")).addObject().put("instId",SYMBOL).put("posSide","short")
+                .put("marginMode","isolated").put("volume",-1);
+        var book=portfolio.refresh(SYMBOL,raw);
+        portfolio.requireManaged(book,true);
+        assertFalse(book.exchangeFlat());
+        decimal("0",book.actual());
+        assertEquals("long",route(a,intent("close-a","SHORT","CLOSE","1"),book).path("posSide").asText());
+        assertEquals("short",route(b,intent("close-b","LONG","CLOSE","1"),book).path("posSide").asText());
+        ((ObjectNode)raw.path("positions").get(0)).put("volume",2);
+        ((ObjectNode)raw.path("positions").get(1)).put("volume",-2);
+        var changed=portfolio.refresh(SYMBOL,raw);
+        assertTrue(changed.mismatch());
+        assertConflict(()->portfolio.requireManaged(changed,true));
+    }
+
+    @Test void realNetModeBlocksOppositeOpenButAllowsReduceOnlyExit() {
+        var real = new QuantLivePortfolio(repository, gateway, mapper, Clock.systemUTC(), OkxTradingEnvironment.REAL);
+        Session a = session("owner-a", "RUNNING");
+        own(a, order("open", "LONG", "1", "1", "ALLTRADED"), null);
+        var book = real.refresh(SYMBOL, snapshot("1"));
+        assertTrue(real.conflictsWithOpening(book, intent("short", "SHORT", "OPEN", "1")));
+        assertFalse(real.conflictsWithOpening(book, intent("exit", "SHORT", "CLOSE", "1")));
+        assertFalse(real.conflictsWithOpening(book, intent("add", "LONG", "OPEN", "1")));
+    }
+
     @Test void offsettingFillsAcrossOwnersKeepSeparatePositionsOrdersAndTrades() {
         Session a = session("owner-a", "RUNNING"), b = session("owner-b", "RUNNING");
         ObjectNode aOrder = order("a-open", "LONG", "1", "1", "ALLTRADED");
@@ -113,6 +148,18 @@ class QuantLivePortfolioTest {
         verify(repository, never()).saveOrder(any(), any());
     }
 
+    @Test void needsReconciliationOrderBlocksStrategiesInsteadOfBecomingAnEmptyOrderList() {
+        ObjectNode conflict = order("unresolved-client", "LONG", "1", "0", "NEEDS_RECONCILIATION")
+                .put("orderId", "conflict-order").put("conflictReason", "CONTRADICTORY_ORDER_STATE");
+        var book = portfolio.refresh(SYMBOL, snapshot("0", conflict));
+
+        assertTrue(book.hasOpenOrders());
+        assertTrue(book.hasReconciliation());
+        assertConflict(() -> portfolio.requireManaged(book, true));
+        assertThrows(com.stockvision.common.TransientReadException.class,
+                () -> portfolio.requireManaged(book, false));
+    }
+
     @Test void reusedExternalClientIdCannotHideAnotherExchangeOrder() {
         ObjectNode pending = order("manual-reused", "LONG", "1", "0", "NOTTRADED").put("orderId", "manual-new");
         ObjectNode filled = order("manual-reused", "LONG", "2", "2", "ALLTRADED").put("orderId", "manual-old");
@@ -138,7 +185,11 @@ class QuantLivePortfolioTest {
         own(a, order("a-open", "LONG", "2", "2", "ALLTRADED"), null);
         var book = portfolio.refresh(SYMBOL, snapshot("2"));
         assertTrue(route(a, intent("close-half", "SHORT", "CLOSE", "0.5"), book).path("exchangeReduceOnly").asBoolean());
-        assertFalse(route(a, intent("open-short", "SHORT", "OPEN", "0.25"), book).path("exchangeReduceOnly").asBoolean());
+        assertConflict(() -> route(a, intent("open-short", "SHORT", "OPEN", "0.25"), book));
+        assertFalse(route(a, intent("open-long", "LONG", "OPEN", "0.25"), book).path("exchangeReduceOnly").asBoolean());
+        assertConflict(() -> route(a, intent("bad", "SHORT", "UNKNOWN", "0.25"), book));
+        var flat = portfolio.refresh(SYMBOL, snapshot("0"));
+        assertConflict(() -> route(a, intent("stale", "SHORT", "CLOSE", "0.5"), flat));
         assertConflict(() -> route(a, intent("over-close", "SHORT", "CLOSE", "2.01"), book));
         assertConflict(() -> route(a, intent("wrong-side", "LONG", "CLOSE", "0.1"), book));
     }
@@ -151,9 +202,9 @@ class QuantLivePortfolioTest {
         assertDoesNotThrow(() -> portfolio.requireManaged(book, true));
         assertDoesNotThrow(() -> portfolio.requireStart(book, "ema-cross", a.bar()));
         assertConflict(() -> portfolio.requireStart(book, a.templateId(), a.bar()));
-        assertTrue(portfolio.conflictsWithDemoOpening(book, intent("new-short", "SHORT", "OPEN", "1")));
-        assertFalse(portfolio.conflictsWithDemoOpening(book, intent("new-long", "LONG", "OPEN", "1")));
-        assertFalse(portfolio.conflictsWithDemoOpening(book, intent("close-1", "SHORT", "CLOSE", "1")));
+        assertTrue(portfolio.conflictsWithOpening(book, intent("new-short", "SHORT", "OPEN", "1")));
+        assertFalse(portfolio.conflictsWithOpening(book, intent("new-long", "LONG", "OPEN", "1")));
+        assertFalse(portfolio.conflictsWithOpening(book, intent("close-1", "SHORT", "CLOSE", "1")));
         assertTrue(route(a, intent("close-1", "SHORT", "CLOSE", "1"), book).path("exchangeReduceOnly").asBoolean());
         assertConflict(() -> route(a, intent("close-2", "SHORT", "CLOSE", "1.01"), book));
     }
@@ -163,8 +214,8 @@ class QuantLivePortfolioTest {
         var pending = order("short-pending", "SHORT", "1", "0", "NOTTRADED").put("reduceOnly", false);
         own(a, pending, null);
         var book = portfolio.refresh(SYMBOL, snapshot("0", pending));
-        assertTrue(portfolio.conflictsWithDemoOpening(book, intent("new-long", "LONG", "OPEN", "1")));
-        assertFalse(portfolio.conflictsWithDemoOpening(book, intent("new-short", "SHORT", "OPEN", "1")));
+        assertTrue(portfolio.conflictsWithOpening(book, intent("new-long", "LONG", "OPEN", "1")));
+        assertFalse(portfolio.conflictsWithOpening(book, intent("new-short", "SHORT", "OPEN", "1")));
     }
 
     @Test void sharedLegacyStrategiesMustPauseNewOrders() {
@@ -202,13 +253,17 @@ class QuantLivePortfolioTest {
         Session a = session("owner-a", "RUNNING");
         own(a, order("a-open", "LONG", "1", "1", "ALLTRADED"), null);
         ObjectNode request = intent("durable-close", "SHORT", "CLOSE", "0.5").put("postOnly", true).put("exchangePrice", 100);
+        request.putObject("costReference").put("source","ARRIVAL_BOOK").put("bid",100).put("ask",101).put("quoteAt",NOW.toString());
         ObjectNode committed = route(a, request, portfolio.refresh(SYMBOL, snapshot("1")));
         assertTrue(committed.path("exchangeReduceOnly").asBoolean());
         session("owner-b", "RUNNING");
         var shared = portfolio.refresh(SYMBOL, snapshot("1"));
-        ObjectNode retried = portfolio.route(a, request.deepCopy().put("exchangePrice", 200), shared);
+        ObjectNode retriedRequest = request.deepCopy().put("exchangePrice", 200);
+        ((ObjectNode) retriedRequest.path("costReference")).put("bid",99);
+        ObjectNode retried = portfolio.route(a, retriedRequest, shared);
         assertEquals(committed, retried);
         assertTrue(retried.path("exchangeReduceOnly").asBoolean());
+        assertEquals(100,retried.at("/costReference/bid").asInt());
         verify(repository, times(1)).saveIntent(eq(a), eq("durable-close"), any());
         assertConflict(() -> portfolio.route(a, request.deepCopy().put("volume", new BigDecimal("0.6")), shared));
     }
@@ -232,6 +287,20 @@ class QuantLivePortfolioTest {
         verify(gateway, times(25)).order(eq(SYMBOL), anyString());
         for (int index = 100; index < 125; index++) verify(gateway).order(SYMBOL, "own-pending-" + index);
         verify(gateway, never()).place(any()); verify(gateway, never()).cancel(anyString(), anyString());
+    }
+
+    @Test void ownedOrderStillMissingAfterGraceRecordsTimeoutEvent() {
+        Session a = session("owner-a", "RUNNING");
+        String client = "missing-after-grace";
+        ObjectNode pending = order(client, "LONG", "1", "0", "NOTTRADED");
+        entries(a).put(client, new QuantLiveRepository.Owned(client, pending, NOW.minusSeconds(30),
+                intent(client, "LONG", "OPEN", "1")));
+
+        var book = portfolio.refresh(SYMBOL, snapshot("0"));
+
+        assertTrue(book.absent().contains(client));
+        verify(repository).recordTimeout(a, client, NOW);
+        assertEquals(0, book.managed().signum());
     }
 
     @Test void projectionBoundsTerminalHistoryWithoutLosingPersistentFillsOrAnyActiveOrder() {

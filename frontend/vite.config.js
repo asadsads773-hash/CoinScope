@@ -1,12 +1,17 @@
 import { defineConfig } from 'vite'
 import vue from '@vitejs/plugin-vue'
 import { createOkxWebSocketProxy } from './config/okxWebSocketProxy.js'
+import { createResearchProxyRoutes } from './config/proxyRoutes.js'
+import { roundReportRoute } from './config/roundOne.js'
 
 const apiTarget = process.env.VITE_API_PROXY_TARGET || 'http://localhost:8080'
 const researchTarget = process.env.VITE_RESEARCH_API_PROXY_TARGET || apiTarget
 
 export default defineConfig({
-  plugins: [vue()],
+  plugins: [vue(), {
+    name: 'coinscope-local-research',
+    configureServer(server) { server.middlewares.use(roundReportRoute(apiTarget)) },
+  }],
   build: {
     rollupOptions: {
       output: {
@@ -25,7 +30,7 @@ export default defineConfig({
       interval: 400,
     },
     proxy: {
-      '/api/quant/research': { target: researchTarget, changeOrigin: true },
+      ...createResearchProxyRoutes({ apiTarget, researchTarget }),
       '^/api/quant/factors/scan(\\?|$)': { target: researchTarget, changeOrigin: true },
       '^/api/quant/live/instruments/': { target: researchTarget, changeOrigin: true },
       '^/api/crypto/watchlist(/|\\?|$)': { target: researchTarget, changeOrigin: true },

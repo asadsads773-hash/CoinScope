@@ -51,6 +51,29 @@ test('adding and removing favourites reacts immediately and late metadata cannot
   } finally { scope.stop() }
 })
 
+test('a catalog timeout retries only unknown contracts and never restores removed favourites', async t => {
+  const scope = effectScope()
+  const market = reactive({ watchlist: ['BTC-USDT', 'ETH-USDT', 'SOL-USDT'] })
+  const calls = []
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  try {
+    const selection = scope.run(() => useWatchlistPerpetuals(market, async ids => {
+      calls.push(ids)
+      return calls.length === 1 ? { 'BTC-USDT-SWAP': 'available', 'ETH-USDT-SWAP': 'unavailable', 'SOL-USDT-SWAP': 'inactive' }
+        : { 'ETH-USDT-SWAP': 'available' }
+    }))
+    await Promise.resolve()
+    assert.deepEqual(selection.options.value.map(item => item.instId), ['BTC-USDT-SWAP'])
+    t.mock.timers.tick(2000)
+    await Promise.resolve()
+    assert.deepEqual(calls[1], ['ETH-USDT-SWAP'])
+    assert.equal(selection.unavailable.value, false)
+    assert.equal(selection.options.value.length, 2)
+    market.watchlist = []
+    assert.deepEqual(selection.options.value, [])
+  } finally { scope.stop() }
+})
+
 test('new favourite live contracts require their own active USDT specification, never another instrument metadata', () => {
   const template = { id: 'tsmom', allowedBars: ['15m'], parameters: [] }
   const form = { instId: 'DOGE-USDT-SWAP', bar: '15m', unitVolume: 1 }
@@ -60,4 +83,23 @@ test('new favourite live contracts require their own active USDT specification, 
   assert.match(quantLiveValidation(template, form, {}, { ...spec, instId: 'BTC-USDT-SWAP' }), /不一致/)
   assert.match(quantLiveValidation(template, form, {}, { ...spec, state: 'suspend' }), /不支持/)
   assert.match(quantLiveValidation(template, form, {}, { ...spec, settleCcy: 'BTC' }), /不支持/)
+})
+
+test('only read-only research can preview the same watchlist, and a failed check removes the preview', async () => {
+  const market = reactive({watchlist:['BTC-USDT']})
+  const scope = effectScope()
+  const pending = []
+  const visit = (preview=true)=>scope.run(()=>useWatchlistPerpetuals(market,()=>new Promise(resolve=>pending.push(resolve)),preview))
+  try {
+    visit()
+    pending.shift()({'BTC-USDT-SWAP':'available'})
+    await Promise.resolve()
+    assert.equal(visit(false).options.value.length,0)
+    const preview=visit()
+    assert.equal(preview.options.value.length,1)
+    pending.at(-1)({'BTC-USDT-SWAP':'inactive'})
+    await Promise.resolve()
+    assert.equal(preview.options.value.length,0)
+    assert.equal(visit().options.value.length,0)
+  } finally { scope.stop() }
 })

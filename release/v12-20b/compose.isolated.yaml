@@ -1,0 +1,85 @@
+# TEST ONLY. Never load this file for a shared or production stack.
+#
+# It adds a dedicated MySQL sidecar with its own volume, removes research
+# containers from the base default network, and exposes research-api only on
+# a loopback-only port. The sidecar initializes separate migration/API/worker
+# users from protected secret files.
+
+secrets:
+  research_mysql_root_password:
+    file: "${RESEARCH_MYSQL_ROOT_PASSWORD_FILE:?Set RESEARCH_MYSQL_ROOT_PASSWORD_FILE for isolated rehearsal}"
+
+services:
+  research-mysql-isolated:
+    profiles: ["research-v12-isolated"]
+    image: mysql:8.4.13
+    pull_policy: never
+    restart: "no"
+    environment:
+      MYSQL_ROOT_PASSWORD_FILE: /run/secrets/research_mysql_root_password
+      RESEARCH_DB_NAME: "${RESEARCH_DB_NAME:-coinscope_research}"
+      RESEARCH_MIGRATION_DB_USER: "${RESEARCH_MIGRATION_DB_USER:-research_migration}"
+      RESEARCH_API_DB_USER: "${RESEARCH_API_DB_USER:-research_api}"
+      RESEARCH_WORKER_DB_USER: "${RESEARCH_WORKER_DB_USER:-research_worker}"
+    secrets:
+      - research_mysql_root_password
+      - research_migration_db_password
+      - research_api_db_password
+      - research_worker_db_password
+    volumes:
+      - research-v12-20b-mysql-isolated:/var/lib/mysql
+      - ./provision-isolated.sh:/docker-entrypoint-initdb.d/20-research-v12-provision.sh:ro
+    networks:
+      - research-v12-isolated-db
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    healthcheck:
+      test: ["CMD-SHELL", "MYSQL_PWD=$$(cat /run/secrets/research_mysql_root_password) mysqladmin ping -h 127.0.0.1 -uroot --silent"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  research-migrate:
+    networks: !override
+      - research-v12-internal
+      - research-v12-isolated-db
+    environment:
+      RESEARCH_DB_HOST: research-mysql-isolated
+      RESEARCH_DB_PORT: "3306"
+      RESEARCH_DB_NAME: "${RESEARCH_DB_NAME:-coinscope_research}"
+      RESEARCH_DB_USER: "${RESEARCH_MIGRATION_DB_USER:-research_migration}"
+
+  research-api:
+    networks: !override
+      - research-v12-internal
+      - research-v12-isolated-db
+    environment:
+      RESEARCH_DB_HOST: research-mysql-isolated
+      RESEARCH_DB_PORT: "3306"
+      RESEARCH_DB_NAME: "${RESEARCH_DB_NAME:-coinscope_research}"
+      RESEARCH_DB_USER: "${RESEARCH_API_DB_USER:-research_api}"
+      RESEARCH_INTAKE_ENABLED: "${RESEARCH_INTAKE_ENABLED:-false}"
+      RESEARCH_V12_DIAGNOSTICS_ENABLED: "true"
+    ports: !override
+      - "127.0.0.1:${RESEARCH_V12_TEST_PORT:?Set RESEARCH_V12_TEST_PORT to an isolated loopback port}:8100"
+
+  research-worker:
+    networks: !override
+      - research-v12-internal
+      - research-v12-isolated-db
+    environment:
+      RESEARCH_DB_HOST: research-mysql-isolated
+      RESEARCH_DB_PORT: "3306"
+      RESEARCH_DB_NAME: "${RESEARCH_DB_NAME:-coinscope_research}"
+      RESEARCH_DB_USER: "${RESEARCH_WORKER_DB_USER:-research_worker}"
+      RESEARCH_CLAIM_ENABLED: "${RESEARCH_CLAIM_ENABLED:-false}"
+
+volumes:
+  research-v12-20b-mysql-isolated:
+
+networks:
+  research-v12-isolated-db:
+    internal: true

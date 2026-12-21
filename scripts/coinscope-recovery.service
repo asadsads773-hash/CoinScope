@@ -1,0 +1,26 @@
+[Unit]
+Description=CoinScope guarded startup after Docker
+Requires=docker.service
+PartOf=docker.service
+Wants=coinscope-market.service coinscope-build-proxy.socket
+After=docker.service coinscope-market.service coinscope-build-proxy.socket
+ConditionPathExists=!/etc/coinscope-recovery.pause
+StartLimitIntervalSec=20min
+StartLimitBurst=3
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/lib/coinscope-recovery/boot-v12.sh
+TimeoutStartSec=15min
+Restart=on-failure
+RestartPreventExitStatus=78
+RestartSec=30
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+Environment=PATH=/usr/bin:/bin
+
+[Install]
+WantedBy=docker.service

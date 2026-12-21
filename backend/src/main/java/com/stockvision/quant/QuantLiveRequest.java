@@ -9,9 +9,10 @@ import org.springframework.http.HttpStatus;
 import org.springframework.web.server.ResponseStatusException;
 
 record QuantLiveRequest(QuantBacktestRequest history, BigDecimal unitVolume, BigDecimal priceTick, BigDecimal unitNotionalUsdt,
-                        BigDecimal leverage) {
+                        BigDecimal leverage, String lifecycleVersionId) {
     static final BigDecimal MAX_LEVERAGE = BigDecimal.valueOf(20);
-    private static final Set<String> FIELDS = Set.of("templateId", "instId", "bar", "parameters", "unitVolume", "unitNotionalUsdt", "priceTick", "leverage");
+    private static final Set<String> FIELDS = Set.of("templateId", "instId", "bar", "parameters",
+            "unitVolume", "unitNotionalUsdt", "priceTick", "leverage", "lifecycleVersionId");
 
     static boolean allowsLeverage(BigDecimal leverage) {
         return leverage != null && leverage.compareTo(BigDecimal.ONE) >= 0 && leverage.compareTo(MAX_LEVERAGE) <= 0;
@@ -27,6 +28,8 @@ record QuantLiveRequest(QuantBacktestRequest history, BigDecimal unitVolume, Big
         BigDecimal unit = notional != null ? null : input.has("unitVolume") ? decimal(input, "unitVolume", "100") : BigDecimal.ONE;
         BigDecimal tick = decimal(input, "priceTick", "10000");
         BigDecimal leverage = input.has("leverage") ? decimal(input, "leverage", "逐仓杠杆", "1", MAX_LEVERAGE.toPlainString()) : null;
+        String lifecycleVersionId = input.has("lifecycleVersionId")
+                ? uuidText(input.get("lifecycleVersionId"), "lifecycleVersionId") : null;
         ObjectNode base = mapper.createObjectNode();
         for (String key : Set.of("templateId", "instId", "bar", "parameters", "priceTick")) {
             if (input.has(key)) base.set(key, input.get(key));
@@ -42,7 +45,16 @@ record QuantLiveRequest(QuantBacktestRequest history, BigDecimal unitVolume, Big
         base.put("bars", QuantBacktestRequest.minimumBars(validated.templateId(), validated.bar()));
         QuantBacktestRequest parsed = QuantBacktestRequest.parse(base, mapper);
         ObjectNode payload = parsed.payload().deepCopy().put("instId", swap);
-        return new QuantLiveRequest(new QuantBacktestRequest(parsed.templateId(), swap, parsed.bar(), parsed.bars(), payload), unit, tick, notional, leverage);
+        return new QuantLiveRequest(new QuantBacktestRequest(parsed.templateId(), swap, parsed.bar(),
+                parsed.bars(), payload), unit, tick, notional, leverage, lifecycleVersionId);
+    }
+    private static String uuidText(JsonNode node, String field) {
+        if (node == null || !node.isTextual()) throw invalid(field + " 必须是 UUID。");
+        try {
+            return java.util.UUID.fromString(node.asText()).toString();
+        } catch (IllegalArgumentException exception) {
+            throw invalid(field + " 必须是 UUID。");
+        }
     }
     private static BigDecimal decimal(JsonNode input, String key, String max) {
         return decimal(input, key, key, "0.00000001", max);
