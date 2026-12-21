@@ -1,12 +1,12 @@
 # CoinScope
 
-一个现货与永续合约行情工作台，包含 Vue 3 前端、Spring Boot API、按时点技术分析、金十快讯、vn.py CTA 策略服务，以及 MySQL 和 ClickHouse 分层存储。行情来自 OKX V5 公共接口。点击品种可选择 K 线周期和日期，查看截至该时点的技术研判。
+CoinScope 是一个面向现货与永续合约的行情、研究和量化交易工作台。项目由 Vue 3 前端、Spring Boot API、Python quant 服务、MySQL、ClickHouse 和 vn.py CTA 运行环境组成，默认接入 OKX V5 公共行情。
 
-当前部署、数据流、数据库和 AI 接入方式见 [架构说明](docs/ARCHITECTURE.md)；全部业务源文件职责见 [代码索引](docs/CODE_MAP.md)。数万个品种的表结构、容量和迁移见 [数据库设计](docs/DATABASE_DESIGN.md)。
+主要功能包括实时行情、历史 K 线、按历史时点的技术研判、金十快讯、自选品种管理、策略回测、市场研究、共享模拟盘和受控的 OKX 实盘执行。模拟盘与实盘使用独立环境、账户凭证和风险校验，量化服务通过内部 token 与 Spring Boot API 通信。
 
-服务器需要通过订阅代理访问公共行情 REST 与 WebSocket 时，按 [公共行情代理部署](docs/MARKET_PROXY.md) 配置独立代理容器。
+项目使用 Docker Compose 启动完整本地环境。快速入口如下，详细部署、数据流、数据库和 AI 接入方式见 [架构说明](docs/ARCHITECTURE.md)，源文件职责见 [代码索引](docs/CODE_MAP.md)，数据库结构见 [数据库设计](docs/DATABASE_DESIGN.md)。
 
-本文的共享模拟盘、实盘量化和逐仓杠杆限制对应线上运行的发布包。使用 Gitee 源码重新构建时，请按所检出版本核对 Compose 环境变量和可用功能。
+服务器需要通过订阅代理访问公共行情 REST 与 WebSocket 时，请按 [公共行情代理部署](docs/MARKET_PROXY.md) 配置独立代理容器。生产环境请使用随机数据库密码、量化服务 token 和 HTTPS Cookie 配置。
 
 ## 快速启动
 
